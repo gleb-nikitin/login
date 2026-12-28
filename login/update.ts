@@ -17,7 +17,7 @@ export const sha = (data: string | Uint8Array) => createHash("sha256").update(da
 export function filesIn(folder: string, at = ""): string[] {
   return readdirSync(join(folder, at), { withFileTypes: true }).flatMap((entry) => {
     const path = at ? `${at}/${entry.name}` : entry.name;
-    if (entry.name === "node_modules" || entry.name === ".data" || entry.name === ".DS_Store" || path === "release.json") return [];
+    if (["node_modules", ".data", ".build", ".swiftpm", ".DS_Store"].includes(entry.name) || path === "release.json") return [];
     return entry.isDirectory() ? filesIn(folder, path) : [path];
   }).sort();
 }
@@ -161,8 +161,8 @@ async function concerns(folder: string, mine: Release, releases: Found[], from: 
       const held = changed.filter((path) => existsSync(join(folder, path)) || (!before?.files[path] && existsSync(join(folder, dirname(path)))));
       if (held.length) found.push(`Fixed in ${fixed}, which changes ${held.slice(0, 3).join(", ")}${held.length > 3 ? " and more" : ""}. ${why}`);
     }
+    // Every library the fix lists, also one the release before did not name: an indirect one may be listed to raise it.
     for (const [library, wanted] of Object.entries(now.libraries)) {
-      if (!before || before.libraries[library] === wanted || !before.libraries[library]) continue;
       const have = locked(folder, library);
       if (have === null) found.push(`Fixed in ${fixed} by ${library} ${wanted}, and there is no bun.lock to check. ${why}`);
       else if (have.some((v) => order(v, wanted) < 0)) found.push(`Raise ${library} to ${wanted}: bun add ${library}@${wanted} (fixed in ${fixed}). ${why}`);

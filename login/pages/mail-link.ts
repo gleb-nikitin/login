@@ -7,14 +7,15 @@ import { parseCookies } from "../web/kit";
 import { type Look } from "../web/html";
 import * as view from "../web/views";
 
-export function mailLink(core: Core, calls: ReturnType<typeof api>, log: Log) {
+/** `anywhere`: the caller has matched the address, one an app claims for its links. */
+export function mailLink(core: Core, calls: ReturnType<typeof api>, log: Log, anywhere = false) {
   const look: Look = { company: core.settings.company };
   const host = core.settings.apps.find((a) => a.kind === "host");
   const home = host && "address" in host ? host.address.replace(/\/$/, "") : "";
 
   return async function (req: Request, server?: Server<unknown>): Promise<Response | null> {
     const url = new URL(req.url);
-    if (url.pathname !== "/mail-link") return null;
+    if (!anywhere && url.pathname !== "/mail-link") return null;
     const headers = {
       "cache-control": "no-store", "referrer-policy": "no-referrer", "x-frame-options": "DENY",
       "content-security-policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
@@ -34,7 +35,8 @@ export function mailLink(core: Core, calls: ReturnType<typeof api>, log: Log) {
       label: labelOf(app, req.headers.get("user-agent") ?? ""), session: null,
     };
     const answer = await calls.inside("/api/link", { token }, caller);
-    const back = app.kind !== "host" && app.kind !== "web" ? app.returns?.[0] : undefined;
+    // A claimed https address would lead back to this page, so only an app's own scheme gets the button.
+    const back = app.kind !== "host" && app.kind !== "web" ? app.returns?.find((r) => !r.startsWith("https://")) : undefined;
     const panel = "ask" in answer && answer.ask === "show_code"
       ? view.linkCode(answer.code!, back ? { name: app.name, address: `${back}#${token}` } : undefined)
       : view.linkSaid("no" in answer ? answer.say : "Open this mail on the device where you are signing in.", home);

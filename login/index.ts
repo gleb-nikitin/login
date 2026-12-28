@@ -28,7 +28,9 @@ import { check, type Hooks, type Settings } from "./settings";
 import { addresses, appleRevoke, type Addresses, type Fetch } from "./providers";
 import { loginPages } from "./pages";
 import { hostPort } from "./web/host";
-import { webPages } from "./web/kit";
+import { asset, webPages } from "./web/kit";
+import { ASSETS } from "./web/html";
+import { mailLink } from "./pages/mail-link";
 
 export type { Settings, Hooks, Mail, NewAccount } from "./settings";
 export { rememberSource } from "./web/kit";
@@ -81,6 +83,7 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
   const host = settings.apps.find((a) => a.kind === "host");
   const forms = host ? webPages(hostPort(core, calls, log, host, options)) : undefined;
   const loginPage = loginPages(core, calls, log);
+  const claimedPage = mailLink(core, calls, log, true);
   // Where the login has a host name of its own, the operators sign in and work there.
   const atHost = !!host && new URL(host.address).hostname === settings.loginHost;
   // An app under a name no setting can have (a colon is refused there), so its mails lead back to the login's own address
@@ -126,7 +129,6 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
     operator.applyRecoveries(core);
     await withdraw();
     await core.outbox.sendDue();
-    await newAccounts();
     log.flush();
     const everyMs = settings.backupMinutes * minute;
     const made = await backup(db, settings.folder, store, everyMs);
@@ -150,8 +152,12 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
       if (db.meta("backup_ok_at") && !(await opens(settings.folder, store))) warn("backup-broken");
     }
   }
-  const tick = () => (working ??= work().finally(() => (working = null)));
-  const timer = options.timer === false ? undefined : setInterval(() => tick().catch((error) => console.error(error)), 1000);
+  const chores = () => (working ??= work().finally(() => (working = null)));
+  // Side by side: the hook after a new account never delays a mail or a backup.
+  const tick = async () => void (await Promise.all([chores(), newAccounts.run()]));
+  const timer = options.timer === false ? undefined : setInterval(() => {
+    for (const run of [chores, newAccounts.run]) run().catch((error) => console.error(error));
+  }, 1000);
 
   const who = (s: Session): Who => {
     const a = accounts.get(db, s.account)!;
@@ -164,6 +170,8 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
   };
   const hostApp = host?.name;
   const hostAt = host ? new URL(host.address).hostname : undefined;
+  // Addresses an installed app claims for its mailed links: opened in a browser, without the app, they show the code.
+  const claimed = settings.apps.flatMap((a) => (a.kind === "host" || a.kind === "web" ? [] : (a.returns ?? []).filter((r) => r.startsWith("https://")).map((r) => new URL(r))));
 
   async function route(req: Request, server?: Server<unknown>): Promise<Response | null> {
     const url = new URL(req.url);
@@ -172,6 +180,10 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
     if (file) return Response.json(file);
     const answered = await calls.answer(req, server, url.pathname);
     if (answered) return answered;
+    // `/mail-link` itself is a page of the forms or of the login's host already.
+    if (claimed.some((c) => c.hostname === url.hostname && c.pathname === url.pathname && url.pathname !== "/mail-link")) return claimedPage(req, server);
+    if (url.pathname.startsWith(ASSETS) && url.hostname !== hostAt && url.hostname !== settings.loginHost && claimed.some((c) => c.hostname === url.hostname))
+      return asset(url.pathname, settings.stylesheet);
     // The login's own host name shows only what a mail or a provider needs; the forms are on the host's address.
     // There is no sign-up on the login's own host name: a page that offers one is the host's.
     if (url.hostname === settings.loginHost && operatorSite && req.method === "GET" && (url.pathname === "/sign-up" || url.pathname === "/create"))
@@ -208,6 +220,7 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
     tick,
     async stop(): Promise<void> {
       if (timer) clearInterval(timer);
+      await newAccounts.stop();
       await working;
       log.close();
       db.close();

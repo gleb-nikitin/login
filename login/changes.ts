@@ -13,10 +13,11 @@ export const OLD = "old";
 
 /** The accounts made after `n`, for the hook that follows one. `last` is where the list ends now. */
 export function madeSince(db: Db, n: number): { last: number; made: { n: number; account: string }[] } {
+  // The end is read first: what another server writes meanwhile stays ahead of it, or comes in the batch.
+  const latest = db.get<{ seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'changes'")?.seq ?? 0;
   const made = db.all<{ n: number; account: string }>(
     "SELECT n, account_id account FROM changes WHERE n > ? AND kind = 'new' AND detail IS NOT ? ORDER BY n LIMIT 100", n, OLD);
-  const latest = db.get<{ seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'changes'")?.seq ?? 0;
-  return { last: made.length === 100 ? made.at(-1)!.n : latest, made };
+  return { last: made.at(-1)?.n ?? latest, made };
 }
 
 /** Inside the transaction of the change itself. */

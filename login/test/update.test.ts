@@ -72,7 +72,7 @@ const reset = (...more: (typeof releases)[number][]) => {
   down = false;
 };
 const hole = (range: string, patched: string) => ({ ghsa_id: "GHSA-test", summary: "A test hole", html_url: "https://example.test", state: "published", vulnerabilities: [{ vulnerable_version_range: range, patched_versions: patched }] });
-const fix = (version: string, files: Tree, libraries = { [library]: "1.0.0" }, notes = "Fixes.") => ({ version, files, libraries, notes });
+const fix = (version: string, files: Tree, libraries: Record<string, string> = { [library]: "1.0.0" }, notes = "Fixes.") => ({ version, files, libraries, notes });
 
 describe("the update check", () => {
   test("is green for a release with nothing against it, and for a newer release that fixes no hole", async () => {
@@ -173,6 +173,15 @@ describe("the update check", () => {
     advisories = [hole(">= 1.1.0, < 1.1.1", "1.1.1")];
     expect(await (await project()).run()).toBe(0);
     expect(await (await project(releases[1])).run()).toBe(1);
+  });
+
+  test("checks a library the release before did not name: an indirect one raised by a fix", async () => {
+    reset();
+    const p = await project();
+    releases.push(fix("1.0.1", one, { [library]: "1.0.0", nested: "1.1.28" }, "Security fix: a test."));
+    writeFileSync(join(p.root, "bun.lock"), `{ "packages": { "${library}": ["${library}@1.0.0"], "nested": ["nested@1.1.27"] } }`);
+    expect(await p.run()).toBe(1);
+    expect(p.said()).toContain("nested@1.1.28");
   });
 
   test("is red for a version GitHub never released", async () => {

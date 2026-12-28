@@ -6,7 +6,9 @@ import { command } from "../command";
 import { domainFile } from "../domain-files";
 import { check, type Mail, type NewAccount, type Settings } from "../settings";
 import { scripted } from "../words";
-import { host, minute } from "./support";
+import { host, minute, world } from "./support";
+import * as changes from "../changes";
+import { openDb } from "../db";
 import { browser, PASSWORD } from "./web-support";
 import { passkeyDevice } from "./passkey-device";
 
@@ -83,6 +85,8 @@ describe("the files that name native apps", () => {
     expect(read("company.com", ANDROID)).toHaveLength(1);
     expect(domainFile({ settings: check(settings, hooks) }, "other.com", APPLE)).toBeNull();
     expect(said).toHaveLength(4);
+    // A second run into the same folder is refused: a removed app's file must not stay.
+    await expect(command(["domain-files", join(h.dir, "out")], () => {}, async () => ({ settings: check(settings, hooks), hooks }))).rejects.toThrow("not empty");
   });
 
   test("a team id or fingerprint of the wrong shape stops the start", async () => {
@@ -221,5 +225,62 @@ describe("a password forgotten before the address was confirmed", () => {
     expect((await h.call("/api/sign-in/password", { email: "rita@company.com", password: PASSWORD })).no).toBeDefined();
     const back = await h.call("/api/sign-in/password", { email: "rita@company.com", password: "a brand new passphrase here" });
     expect(back.done.session.user).toBe(made.done.session.user);
+  });
+});
+
+describe("the hook after a new account, under load", () => {
+  test("one that never answers holds up no mail, and stopping doesn't wait for it", async () => {
+    const h = await open({ hooks: { newAccount: () => new Promise<void>(() => {}) } });
+    await h.call("/api/sign-up", { email: "rita@company.com", password: PASSWORD });
+    void h.login.tick();
+    await Bun.sleep(20);
+    await h.call("/api/sign-in/code", { email: "tom@company.com" });
+    void h.login.tick();
+    for (let i = 0; i < 100 && !h.mails.some((m) => m.to === "tom@company.com"); i++) await Bun.sleep(10);
+    expect(h.mails.some((m) => m.to === "tom@company.com")).toBe(true);
+  });
+
+  test("an account written while the list is read is handed out, then or next", () => {
+    const w = world();
+    const other = openDb(join(w.dir, "login.db"), w.clock.now);
+    let late = true;
+    // Another server writes right after whichever of the two reads comes first.
+    const between = <T>(read: T) => {
+      if (late) (late = false), other.tx(() => changes.add(other, { kind: "new", account: "usr_late" }));
+      return read;
+    };
+    const db = {
+      ...w.db,
+      get: ((sql: string, ...args: never[]) => between(w.db.get(sql, ...args))) as typeof w.db.get,
+      all: ((sql: string, ...args: never[]) => between(w.db.all(sql, ...args))) as typeof w.db.all,
+    };
+    w.db.tx(() => changes.add(w.db, { kind: "new", account: "usr_first" }));
+    const one = changes.madeSince(db, 0), two = changes.madeSince(db, one.last);
+    expect([...one.made, ...two.made].map((m) => m.account)).toEqual(["usr_first", "usr_late"]);
+    other.close();
+    w.close();
+  });
+});
+
+describe("an address an app claims for its mailed links", () => {
+  test("shows the code in a browser without the app", async () => {
+    const h = await open({ settings: { apps: [
+      { name: "phone", kind: "ios", returns: ["https://app.company.com/phone/link"] },
+      { name: "mac", kind: "macos", returns: ["https://files.company.com/open"] },
+      { name: "notes", kind: "host", address: "https://app.company.com" },
+    ] } });
+    for (const [app, path, at] of [["phone", "/phone/link", "https://app.company.com"], ["mac", "/open", "https://files.company.com"]] as const) {
+      const email = `${app}@company.com`;
+      await h.call("/api/sign-in/code", { email }, { app });
+      await h.login.tick();
+      const link = h.mails.findLast((m) => m.to === email)!.text.match(/(https:\/\/\S+)#(\S+)/)!;
+      expect(link[1]).toBe(at + path);
+      const page = (await h.login.handle(new Request(link[1]!)))!;
+      expect(page.status).toBe(200);
+      expect(await page.text()).toContain("data-link");
+      expect((await h.login.handle(new Request(`${at}/login-assets/enhance.js`)))!.status).toBe(200);
+      const opened = (await h.login.handle(new Request(link[1]!, { method: "POST", headers: { origin: at }, body: new URLSearchParams({ form: "page", token: link[2]! }) })))!;
+      expect((await opened.json()).panel).toContain("Type this code where you started");
+    }
   });
 });

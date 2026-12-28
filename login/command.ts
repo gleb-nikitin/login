@@ -1,5 +1,5 @@
 // The commands somebody with access to the server runs: bun login/command.ts <command>. Stop the server before `restore`.
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { openDb } from "./db";
 import { backup, folderBackups } from "./db/backup";
@@ -74,6 +74,8 @@ export async function command(args: string[], say: (line: string) => void, load 
     }
   } else if (name === "domain-files") {
     if (!argument) throw new Wrong("domain-files needs a folder to write into.");
+    // Only what this run writes is in it, so a removed app leaves no file behind to be published.
+    if (existsSync(argument) && readdirSync(argument).length) throw new Wrong(`${argument} is not empty. Give a new folder, and publish what is in it in place of the old files.`);
     let written = 0;
     for (const host of hosts(settings)) {
       for (const path of paths) {
