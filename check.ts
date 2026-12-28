@@ -1,5 +1,5 @@
 // The check every change passes: `bun run check`. Also writes a release's list of files: `bun check.ts release 1.0.1`.
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { filesIn, sha, type Release } from "./login/update";
@@ -53,7 +53,7 @@ async function faults(): Promise<string[]> {
   const found: string[] = [];
   const listed = git("ls-files", "--cached", "--others", "--exclude-standard");
   if (listed === null) return ["This is not a git repository."];
-  const files = listed.split("\n").filter((path) => existsSync(join(root, path)));
+  const files = listed.split("\n").filter((path) => existsSync(join(root, path)) && statSync(join(root, path)).isFile());
   const readmes = files.filter((path) => basename(path) === "README.md").map(read).join("\n");
   for (const path of files) {
     const text = read(path);
