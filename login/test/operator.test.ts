@@ -126,6 +126,8 @@ describe("the strong proof (R-SEC-6)", () => {
     expect((await act(boss, "/operator/user", { id: "usr_x", do: "block" }, "/account")).status).toBe(403);
     await prove(w, boss, secret);
     expect((await boss.send(`${LOGIN}/operator`)).status).toBe(200);
+    expect((await boss.send(`${LOGIN}/operator/status`)).text).toContain("This request came from 198.51.100.7.");
+    expect((await boss.send(`${LOGIN}/operator/status`)).text).toContain("0 networks are stopped now");
     w.clock.wait(hour + minute);
     expect((await boss.send(`${LOGIN}/operator`)).status).toBe(403);
   });
