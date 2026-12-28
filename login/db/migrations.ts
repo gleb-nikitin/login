@@ -79,6 +79,20 @@ const steps: string[] = [
   -- R-IMP-1: what an import brought and nobody has used or changed here since. Only these may be imported again.
   CREATE TABLE replaceable (account_id TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
   `,
+  `
+  -- One sign-in for the web apps (R-WEB-1, R-WEB-2).
+  CREATE TABLE browsers (id TEXT PRIMARY KEY, cookie_digest TEXT NOT NULL UNIQUE, account_id TEXT, created_at INTEGER NOT NULL, used_at INTEGER NOT NULL) STRICT;
+  CREATE TABLE trips (
+    id TEXT PRIMARY KEY, address_digest TEXT NOT NULL, app TEXT NOT NULL, state TEXT NOT NULL, purpose TEXT NOT NULL,
+    session_id TEXT, pass_id TEXT, path TEXT, code_digest TEXT, expires_at INTEGER NOT NULL, spent_at INTEGER, traded_at INTEGER
+  ) STRICT;
+  CREATE TABLE passes (
+    id TEXT PRIMARY KEY, digest TEXT NOT NULL, account_id TEXT NOT NULL, from_session TEXT NOT NULL, app TEXT NOT NULL, path TEXT,
+    browser_id TEXT, over_session TEXT, expires_at INTEGER NOT NULL, held_until INTEGER, taken_at INTEGER, code_digest TEXT,
+    session_id TEXT, dead_at INTEGER
+  ) STRICT;
+  CREATE INDEX sessions_browser ON sessions (browser_id);
+  `,
 ];
 
 type Handle = {

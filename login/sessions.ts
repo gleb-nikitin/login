@@ -11,6 +11,8 @@ export type Start = {
   account: string; app: string; kind: Kind; device?: string; browser?: string; label: string; way: string; version: number;
   /** A session an import brings over keeps its times and always has tokens (R-IMP-1). */
   earlier?: { signedIn: number; used: number };
+  /** Carried over by a pass: nobody proved anything here (R-WEB-2). */
+  unproved?: boolean;
 };
 export type Tokens = { access: string; refresh: string; until: number };
 export type Started = { id: string; cookie?: string } & Partial<Tokens>;
@@ -101,7 +103,7 @@ export function sessions(db: Db, keys: Keys, limits: Limits) {
         family && keys.digest("family", family), made && keys.digest("refresh", made.refresh), made && keys.digest("access", made.access),
         made?.until ?? null, cookie && keys.digest("cookie", cookie));
       if (s.earlier) db.run("UPDATE sessions SET signed_in_at = ?, used_at = ? WHERE id = ?", s.earlier.signedIn, s.earlier.used, id);
-      if (!s.earlier) db.run("UPDATE sessions SET proved_at = ? WHERE id = ?", now, id);
+      if (!s.earlier && !s.unproved) db.run("UPDATE sessions SET proved_at = ? WHERE id = ?", now, id);
       usedApp(db, s.app, s.account);
       return made ? { id, ...made } : { id, cookie: cookie! };
     },
@@ -158,7 +160,15 @@ export function sessions(db: Db, keys: Keys, limits: Limits) {
 
     /** Each of these inside the caller's transaction; repeating one changes nothing. */
     end,
-    endBrowser: (browser: string, reason: string): void => told(finish("browser_id = ?", browser, reason)),
+    /** Every web app of one browser, of one account or of all but one (R-SES-3, R-SES-8). */
+    endInBrowser: (browser: string, reason: string, of: { account: string } | { but: string }): void =>
+      told(db.all<{ id: string; account_id: string }>(
+        `UPDATE sessions SET ended_at = ?, "end" = ? WHERE browser_id = ? AND account_id ${"account" in of ? "=" : "<>"} ? AND ended_at IS NULL
+         RETURNING id, account_id`, db.now(), reason, browser, "account" in of ? of.account : of.but)),
+    /** The sessions open in one browser, the latest used first. */
+    inBrowser: (browser: string): Session[] => live("s.browser_id = ?", browser).map(session),
+    /** This session is in that browser. Inside the caller's transaction. */
+    tie: (id: string, browser: string): void => void db.run("UPDATE sessions SET browser_id = ? WHERE id = ?", browser, id),
     endAccount: (account: string, reason: string): void => endAccountSessions(db, account, reason),
     prune(): void {
       const before = db.now() - 30 * 24 * 60 * 60_000;

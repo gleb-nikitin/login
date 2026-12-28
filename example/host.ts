@@ -30,7 +30,7 @@ Bun.serve({
     if (url.pathname === "/") {
       return page("Notes", it.signedOut
         ? `<p>Notes are for signed-in people.</p><a class="button main" href="/sign-in">Sign in</a><a class="button" href="/sign-up">Sign up</a>`
-        : `<p>Hello${it.name ? `, ${esc(it.name)}` : ""}. Your user id is <code>${esc(it.user)}</code>.</p><a class="button" href="/account">Your account</a><a class="button" href="${photosAt}/">Open Photos</a>`);
+        : `<p>Hello${it.name ? `, ${esc(it.name)}` : ""}. Your user id is <code>${esc(it.user)}</code>.</p><a class="button" href="/account">Your account</a><a class="button" href="${photosAt}/">Open Photos</a>`, it.signedOut);
     }
     return new Response("Not found", { status: 404 });
   },

@@ -36,7 +36,7 @@ describe.skipIf(!chromium)("a screen 320 wide", () => {
       expect(await lines(".switch .button")).toEqual([1, 1]);
     }
     const said = [
-      "Easy to guess.", "Short, so easy to guess.", "Try again in 15 minutes.", "Try again in 20 hours.", "Is this an email address?",
+      "Easy to guess.", "Short, so easy to guess.", "This code expired.", "Try again in 15 minutes.", "Try again in 20 hours.", "Is this an email address?",
       sentences.wrong_password, sentences.wrong_code, sentences.taken, sentences.email_long, sentences.codes_stopped,
     ];
     for (const sentence of said) {

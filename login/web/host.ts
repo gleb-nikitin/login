@@ -2,12 +2,13 @@
 import type { Server } from "bun";
 import * as accounts from "../accounts";
 import { labelOf, networkOf, type api } from "../api";
+import { loginOrigin } from "../letters";
 import type { Caller, Core } from "../core";
 import * as signIn from "../sign-in";
 import type { Session } from "../sessions";
 import type { Log } from "../log";
 import type { App } from "../settings";
-import { signOutAgain, type Port } from "./kit";
+import { onDomain, signOutAgain, type Port } from "./kit";
 
 type HostApp = Extract<App, { kind: "host" }>;
 
@@ -19,6 +20,14 @@ export function hostPort(core: Core, calls: ReturnType<typeof api>, log: Log, ap
     home: look.home ?? "/",
     network: (req: Request, server?: Server<unknown>) => networkOf(core, req, server) ?? "unknown",
 
+    web: {
+      app: app.name,
+      login: () => loginOrigin(core),
+      sameDomain: onDomain(new URL(app.address).hostname, core.settings.domain),
+      async endOwn(held) {
+        core.db.tx(() => core.sessions.end(held.session, "signed-in-again"));
+      },
+    },
     async call(path, body, person, held) {
       const device = core.limits.device(person.device);
       const session = held ? core.sessions.live(held.user, held.session) : null;

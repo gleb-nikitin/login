@@ -24,6 +24,8 @@ export type Entry = Form & {
   warnings?: Warning[];
   notice?: string;
   signUp: boolean;
+  /** The page may sign itself in, if the browser already is at the login. */
+  ask?: boolean;
 };
 
 const tabs = (up: boolean, query: string) => {
@@ -53,7 +55,7 @@ function entry(look: Look, up: boolean, o: Entry) {
       ? `<button class="button main kept" name="accept" value="${esc(ids)}" data-kept="${esc(o.email ?? "")}"><span class="anyway">Continue anyway</span><span class="usual">${usual}</span></button>`
       : `<button class="button main">${usual}</button>`;
   const source = Object.entries(o.source).map(([k, v]) => hidden(k, v)).join("");
-  const body = `<h1 class="unseen">${up ? "Sign up" : "Sign in"}</h1>
+  const body = `<h1 class="unseen">${up ? "Sign up" : "Sign in"}</h1>${o.ask ? "<span data-ask hidden></span>" : ""}
 ${status(o.notice)}
 ${form(o, up ? "/sign-up" : "/sign-in", `${source}${onEmail ? hidden("warned", o.email ?? "") : ""}
 <fieldset aria-label="Ways"><div class="ways">${ways}</div></fieldset>
@@ -73,6 +75,17 @@ ${buttons}
   const help = up ? "" : `<div class="help"><a class="button" href="/forgot">Forgot password?</a></div>`;
   return page(look, up ? "Sign up" : "Sign in", body, { wide: true, before: tabs(up, o.query), after: help });
 }
+
+/** Pages that only carry a sign-in along. Each says what it is doing and is filled in by its script. */
+const passing = (look: Look, name: string, data: Record<string, string>) =>
+  page(look, "One moment", `<div ${name}${Object.entries(data).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("")}>${title("One moment")}<p class="quiet" role="status">Signing you in…</p>
+<noscript><p class="notice" role="alert">This page needs scripts.</p></noscript></div>`);
+export const jump = (look: Look) => passing(look, "data-jump", {});
+export const join = (look: Look, o: { login: string; app: string; pass: string; next: string }) =>
+  page(look, "One moment", `<div data-join ${Object.entries(o).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("")}>${title("One moment")}
+<p class="quiet" role="status">Signing you in…</p><a class="button main" href="${esc(o.next)}">Continue</a></div>`);
+export const arrival = (look: Look, o: { login: string; app: string; form: string; next: string; same: string }) => passing(look, "data-arrive", o);
+export const returning = (look: Look, form: string) => passing(look, `data-return="${esc(form)}"`, {});
 
 export const signIn = (look: Look, o: Entry) => entry(look, false, o);
 export const signUp = (look: Look, o: Entry) =>
@@ -185,14 +198,15 @@ export function account(look: Look, o: AccountPage) {
       : `<p class="quiet">No email address.</p>`;
   const devices = a.devices.map((d) => `<li class="item"><span><strong>${esc(d.label)}</strong><br><span class="quiet">${d.current ? "This browser" : `Last used ${when(d.used)}`}</span></span>${d.current ? ""
     : form(o, "/account/devices/end", `${as}${hidden("session", d.session)}<button class="button" aria-label="Sign out ${esc(d.label)}">Sign out</button>`)}</li>`).join("");
-  return page(look, "Your account", `<div hidden data-account="${esc(a.user)}"></div>${o.home === "/account" ? "" : back(o.home, look.company)}${title("Your account")}${status(o.notice)}${status(a.only_way)}
+  // What goes with a warning stands beside its choice, not at the end of the card.
+  return page({ ...look, also: o.warning ? undefined : look.also }, "Your account", `<div hidden data-account="${esc(a.user)}"></div>${o.home === "/account" ? "" : back(o.home, look.company)}${title("Your account")}${status(o.notice)}${status(a.only_way)}
 <section class="stack" aria-label="Name">${form(o, "/account/name", `${as}${field({ name: "name", label: "Name", value: a.name ?? "", autocomplete: "name", maxlength: 64, note: esc(o.nameError ?? ""), invalid: !!o.nameError })}<button class="button">Save name</button>`)}</section>
 <section class="stack" aria-label="Email"><h2 class="heading">Email</h2>${address}</section>
 <section class="stack" aria-label="Password"><h2 class="heading">Password</h2>
 ${form(o, "/account/password", `${as}<input type="email" autocomplete="username" value="${esc(email)}" hidden readonly>
 ${field({ name: "password", label: a.password ? "New password" : "Password", type: "password", autocomplete: "new-password", newPassword: true, maxlength: 512, value: o.password, invalid: !!o.passwordError, note: esc(o.warning?.say ?? o.passwordError ?? "") })}
 ${o.warning
-    ? `<button class="button main" name="choose" value="1">Choose another</button><button class="button" name="accept" value="${esc(o.warning.id)}">Continue anyway</button>`
+    ? `<button class="button main" name="choose" value="1">Choose another</button><button class="button" name="accept" value="${esc(o.warning.id)}">Continue anyway</button>${look.also ? `<p class="quiet also" role="status">${esc(look.also)}</p>` : ""}`
     : `<button class="button">${a.password ? "Change password" : "Set password"}</button>`}`)}</section>
 <section class="stack" aria-label="Devices"><h2 class="heading">Where you’re signed in</h2><ul class="plain">${devices}</ul></section>
 <section class="stack" aria-label="Recent activity"><h2 class="heading">Recent activity</h2>

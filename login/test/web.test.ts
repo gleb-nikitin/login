@@ -1,138 +1,12 @@
 // The web kit's pages, driven as a browser drives them: in the host, on a second server and in an app of the user's computer.
 import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { makeSecretFile, randomToken } from "../db/keys";
-import { openDb } from "../db";
-import { backup, folderBackups } from "../db/backup";
-import { restore } from "../db/restore";
-import { createLogin } from "../index";
-import type { Letter } from "../mail";
 import { command } from "../command";
-import { createWebKit, rememberSource } from "../web";
+import { rememberSource } from "../web";
 import { openStore } from "../web/store";
 import { day, hour, minute } from "./support";
-
-const HOST = "https://app.company.com", LOGIN = "https://login.company.com", PHOTOS = "https://photos.company.com", FILES = "http://127.0.0.1:4703";
-const PASSWORD = "lighthouse keeper on duty";
-
-const open: (() => Promise<void>)[] = [];
-afterEach(async () => {
-  for (const close of open.splice(0).reverse()) await close();
-});
-
-type Handle = (req: Request) => Promise<Response | null>;
-
-/** A browser: it keeps cookies per host, and sends the page's own origin with a form. */
-function browser(sites: Record<string, Handle>) {
-  const jars = new Map<string, Map<string, string>>();
-  const jar = (origin: string) => jars.get(origin) ?? jars.set(origin, new Map()).get(origin)!;
-  async function send(url: string, init: { form?: Record<string, string>; origin?: string | null; referer?: string } = {}) {
-    const at = new URL(url), cookies = jar(at.origin);
-    const headers: Record<string, string> = { "user-agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0" };
-    if (cookies.size) headers.cookie = [...cookies].map(([k, v]) => `${k}=${v}`).join("; ");
-    if (init.referer) headers.referer = init.referer;
-    let body: string | undefined;
-    if (init.form) {
-      body = new URLSearchParams(init.form).toString();
-      headers["content-type"] = "application/x-www-form-urlencoded";
-      if (init.origin !== null) headers.origin = init.origin ?? at.origin;
-    }
-    const response = (await sites[at.origin]!(new Request(url, { method: init.form ? "POST" : "GET", headers, body })))!;
-    for (const line of response.headers.getSetCookie()) {
-      const [, name, value] = line.match(/^([^=]+)=([^;]*)/)!;
-      if (value) cookies.set(name!, value);
-      else cookies.delete(name!);
-      expect(line).toContain("__Host-");
-      expect(line).toContain("Path=/; HttpOnly; Secure; SameSite=Lax");
-    }
-    return { status: response.status, to: response.headers.get("location"), text: await response.text(), headers: response.headers };
-  }
-  /** Opens the page, then posts its form with the token it carries. */
-  async function post(url: string, form: Record<string, string>, from?: string, more: { origin?: string | null } = {}) {
-    const page = await send(from ?? url);
-    const token = page.text.match(/name="form" value="([^"]+)"/)?.[1] ?? page.text.match(/data-link="([^"]+)"/)?.[1] ?? jar(new URL(url).origin).get("__Host-login-form") ?? "";
-    return send(url, { form: { form: token, ...form }, ...more });
-  }
-  return { send, post, jar };
-}
-
-async function world(options: { home?: string } = { home: "/" }) {
-  const dir = mkdtempSync(join(tmpdir(), "login-web-"));
-  let at = Date.UTC(2026, 0, 1);
-  const clock = { now: () => at, wait: (ms: number) => void (at += ms) };
-  makeSecretFile(join(dir, "secret"));
-  mkdirSync(join(dir, "away"));
-  const key = randomToken();
-  const mails: Letter[] = [];
-  const make = () => createLogin({
-    company: "Company", contact: "help@company.com", domain: "company.com", loginHost: "login.company.com", proxy: "x-forwarded-for",
-    folder: join(dir, "data"), secretFile: join(dir, "secret"), backupFolder: join(dir, "away"), backupMinutes: 1e9,
-    apps: [
-      { name: "notes", kind: "host", address: HOST },
-      { name: "photos", kind: "web", address: PHOTOS, key },
-      { name: "files", kind: "linux", returns: [`${FILES}/mail-link`] },
-    ],
-  }, { sendMail: async (letter) => void mails.push(letter) }, { now: clock.now, timer: false, home: options.home });
-  let login = await make();
-  /** A backup, then later the server is stopped and that backup put back. */
-  const restoreFrom = async (between: () => Promise<void> = async () => {}) => {
-    const store = folderBackups(join(dir, "away")), folder = join(dir, "data"), db = openDb(join(folder, "login.db"), clock.now);
-    await backup(db, folder, store, 0);
-    db.close();
-    clock.wait(minute);
-    await between();
-    await login.stop();
-    await restore({ folder, store, lists: [], blocked: [], apply: true, now: clock.now });
-    login = await make();
-  };
-  let away = false;
-  const network = async (url: string | URL | Request, init?: RequestInit) => {
-    if (away) throw new Error("no route");
-    return (await login.handle(new Request(url as string, init)))!;
-  };
-  const photos = await createWebKit(
-    { address: LOGIN, app: "photos", key, origin: PHOTOS, company: "Company", file: join(dir, "photos", "web.db"), proxy: "x-forwarded-for", home: "/" },
-    { fetch: network as typeof fetch, now: clock.now, timer: false });
-  const files = await createWebKit(
-    { address: LOGIN, app: "files", origin: FILES, company: "Company", file: ":memory:", proxy: "none", home: "/" },
-    { fetch: network as typeof fetch, now: clock.now, timer: false });
-  open.push(async () => {
-    await files.stop();
-    await photos.stop();
-    await login.stop();
-    rmSync(dir, { recursive: true, force: true });
-  });
-  const sites = {
-    [HOST]: (r: Request) => login.handle(r), [LOGIN]: (r: Request) => login.handle(r),
-    [PHOTOS]: (r: Request) => photos.handle(r), [FILES]: (r: Request) => files.handle(r),
-  };
-  const mail = async (to = "rita@company.com") => {
-    await login.tick();
-    const letter = mails.findLast((m) => m.to === to)!;
-    return { code: letter.text.match(/Code: (\d+)\s(\d+)/)!.slice(1).join(""), link: letter.text.match(/(https?:\/\/\S+#\S+)/)![1]! };
-  };
-  const signUp = async (b: ReturnType<typeof browser>, site = HOST) =>
-    b.post(`${site}/sign-up`, { way: "password", email: "rita@company.com", password: PASSWORD });
-  /** Signed up, the address confirmed with the mailed code. */
-  const confirmed = async (b: ReturnType<typeof browser>, site = HOST) => {
-    await signUp(b, site);
-    await b.post(`${site}/account/confirm/code`, { code: (await mail()).code }, `${site}/check-mail`);
-  };
-  const request = (origin: string, b: ReturnType<typeof browser>) =>
-    new Request(`${origin}/`, { headers: { cookie: [...b.jar(origin)].map(([k, v]) => `${k}=${v}`).join("; ") } });
-  const tags = () => new Database(join(dir, "data", "login.db")).query("SELECT email, utm_source, signup_way FROM accounts ORDER BY email").all();
-  return { tags, dir, restoreFrom, file: join(dir, "photos", "web.db"), get login() { return login; }, photos, files, sites, clock, mails, mail, signUp, confirmed, request, cut: (now: boolean) => (away = now) };
-}
-
-/** What a mailed link does in a browser: the page opens, then its script hands the token in. */
-async function openLink(b: ReturnType<typeof browser>, link: string) {
-  const [address, token] = link.split("#") as [string, string];
-  const answer = await b.post(address, { token });
-  return JSON.parse(answer.text) as { next?: string; panel?: string };
-}
+import { browser, closing, FILES, HOST, LOGIN, openLink, PASSWORD, PHOTOS, world } from "./web-support";
 
 describe("in the host", () => {
   test("sign up is in at once; the mailed code confirms the address (R-NEW-1)", async () => {
@@ -384,6 +258,13 @@ async function inBoth(w: Awaited<ReturnType<typeof world>>) {
   return { b, user: who.user };
 }
 
+/** The same account in a second browser: another device. */
+async function elsewhere(w: Awaited<ReturnType<typeof world>>, site: string) {
+  const c = browser(w.sites);
+  await c.post(`${site}/sign-in`, { way: "password", email: "rita@company.com", password: PASSWORD });
+  return c;
+}
+
 describe("sign-out that the login has not heard of (R-SES-7)", () => {
   test("ending a device without an answer says that it is still signed in", async () => {
     const w = await world(), { b, user } = await inBoth(w);
@@ -396,7 +277,7 @@ describe("sign-out that the login has not heard of (R-SES-7)", () => {
   });
 
   test("everywhere, after an hour offline: said at once as not done, and never sent later", async () => {
-    const w = await world(), { b, user } = await inBoth(w);
+    const w = await world(), { b, user } = await inBoth(w), other = await elsewhere(w, HOST);
     w.cut(true);
     w.clock.wait(61 * minute);
     expect(w.photos.who(w.request(PHOTOS, b))).toMatchObject({ noAnswer: true });
@@ -406,11 +287,13 @@ describe("sign-out that the login has not heard of (R-SES-7)", () => {
     expect(w.photos.who(w.request(PHOTOS, b))).toEqual({ signedOut: true });
     w.cut(false);
     await w.photos.tick();
-    expect(w.login.who(w.request(HOST, b))).toMatchObject({ user });
+    expect(w.login.who(w.request(HOST, other))).toMatchObject({ user });
+    // This browser's own sign-ins end with the one of this app (R-SES-3).
+    expect(w.login.who(w.request(HOST, b))).toEqual({ signedOut: true });
   });
 
   test("everywhere, interrupted when another device ends this sign-in: nothing is queued and nothing claimed (R-SES-7)", async () => {
-    const w = await world(), { b, user } = await inBoth(w);
+    const w = await world(), { b, user } = await inBoth(w), other = await elsewhere(w, HOST);
     const files = browser(w.sites);
     await files.post(`${FILES}/sign-in`, { way: "password", email: "rita@company.com", password: PASSWORD });
     const there = (w.photos.who(w.request(PHOTOS, b)) as { session: string }).session;
@@ -418,12 +301,12 @@ describe("sign-out that the login has not heard of (R-SES-7)", () => {
     w.cut(true);
     const result = await b.send(`${PHOTOS}/sign-out`, { form: { form: token, as: user, everywhere: "1" } });
     expect((await b.send(`${PHOTOS}${result.to}`)).text).toContain("Other devices are NOT signed out.");
-    await b.post(`${HOST}/account/devices/end`, { as: user, session: there }, `${HOST}/account`);
+    await other.post(`${HOST}/account/devices/end`, { as: user, session: there }, `${HOST}/account`);
     w.cut(false);
     await w.photos.tick();
     w.clock.wait(7 * minute);
     await w.files.tick();
-    expect(w.login.who(w.request(HOST, b))).toMatchObject({ user });
+    expect(w.login.who(w.request(HOST, other))).toMatchObject({ user });
     expect(w.files.who(w.request(FILES, files))).toMatchObject({ user });
     const db = new Database(w.file, { readonly: true });
     expect(db.query("SELECT count(*) AS n FROM sessions WHERE sign_out IS NOT NULL").get()).toEqual({ n: 0 });
@@ -531,17 +414,18 @@ describe("what a page claims", () => {
 
   for (const [stale, other] of [[HOST, PHOTOS], [PHOTOS, HOST]] as const)
     test(`"Sign out on all devices" from a sign-in already ended claims nothing (${new URL(stale).hostname})`, async () => {
-      const w = await world(), { b } = await inBoth(w);
-      const held = await formOf(b, stale);
-      // The other app ends the first one's line in the device list.
-      const page = (await b.send(`${other}/account`)).text;
-      const session = [...page.matchAll(/name="session" value="([^"]+)"/g)].map((m) => m[1]!);
-      expect(session).toHaveLength(1);
-      await b.post(`${other}/account/devices/end`, { as: held.as, session: session[0]! }, `${other}/account`);
-      await b.send(`${stale}/sign-out`, { form: { ...held, everywhere: "1" } });
-      expect((await b.send(`${stale}/sign-in`)).text).toContain(AGAIN);
+      const w = await world(), b = browser(w.sites);
+      await w.confirmed(b);
+      const first = await elsewhere(w, stale), second = await elsewhere(w, other);
       await w.photos.tick();
-      const survivor = other === HOST ? w.login.who(w.request(HOST, b)) : w.photos.who(w.request(PHOTOS, b));
+      const held = await formOf(first, stale);
+      const line = w[stale === HOST ? "login" : "photos"].who(w.request(stale, first)) as { session: string };
+      // Another device ends the first one's line in the device list.
+      await second.post(`${other}/account/devices/end`, { as: held.as, session: line.session }, `${other}/account`);
+      await first.send(`${stale}/sign-out`, { form: { ...held, everywhere: "1" } });
+      expect((await first.send(`${stale}/sign-in`)).text).toContain(AGAIN);
+      await w.photos.tick();
+      const survivor = other === HOST ? w.login.who(w.request(HOST, second)) : w.photos.who(w.request(PHOTOS, second));
       expect(survivor).toMatchObject({ user: held.as });
     });
 
@@ -592,7 +476,7 @@ describe("what a page claims", () => {
   test("an ended sign-in whose browser never returns leaves no row for good", () => {
     let at = Date.UTC(2026, 0, 1);
     const store = openStore(":memory:", "k".repeat(40), () => at);
-    open.push(async () => store.close());
+    closing.push(async () => store.close());
     store.add("cookie", { session: "ses_1", user: "usr_1", access: "a", refresh: "r", until: at, confirmed: false });
     store.end(store.digest("cookie"));
     store.apply({ number: "0.1", changes: [] }, at + 29 * day);

@@ -7,11 +7,11 @@ yours beside it: settings and hooks. The rules it follows are in `RULES.md`, the
 ## What is built
 
 Built: email and password, mailed code or link, forgotten password, sessions and refresh, sign-out here and everywhere,
+one sign-in for all your web apps (also on further domains), opening a web app signed in from an installed app,
 the account screen (name, confirmation, password, devices, activity), web forms, a kit for a second server, a kit for an
 app on the user's computer (Linux, Electron, Tauri), import from an older login, backup and restore, the request log.
 
-Not built yet, although `api.json` and `RULES.md` describe it: single sign-on between web apps and passes (rules E),
-passkeys, authenticator app, second step, changing the address, secure and close, providers (Google, Apple, Facebook),
+Not built yet, although `api.json` and `RULES.md` describe it: passkeys, authenticator app, second step, changing the address, secure and close, providers (Google, Apple, Facebook),
 operator pages and statistics, iPhone and Mac kit, release checks.
 
 ## Build it in
@@ -99,6 +99,18 @@ const kit = await createWebKit({
 It asks for the changes of its users every 15 seconds, so an ended session or a blocked user is seen within 30. Without an answer
 it trusts what it has for 60 minutes. `onChange` hears each change: stop what an earlier owner left running when an account
 `changed_hands`. A server in another language makes the calls of `api.json` itself.
+
+## One sign-in for the web apps
+
+It works by itself between the apps of your settings: a sign-in in one counts in the others, and the login's own pages ask
+"Switch from A to B?" where another account is open. Further domains of your company go into `moreDomains`. There, opening
+`/sign-in` goes to the login's name and straight back.
+
+- A page of your own for somebody signed out can sign in by itself: put `<span data-ask hidden></span>` on it and load
+  `<script type="module" src="/login-assets/sso.js"></script>`. It shows at once and asks meanwhile (`example/page.ts`).
+- A content security policy of your own must let those pages connect to `https://<loginHost>`.
+- An installed app opens a web app already signed in: with its access token, `POST /api/web/pass` `{ app, path? }` answers an
+  address. Open it in the browser; it works once, within 60 seconds.
 
 ## An app on the user's computer
 

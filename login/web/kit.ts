@@ -23,7 +23,17 @@ export type Port = {
   network(req: Request, server?: Server<unknown>): string;
   call(path: string, body: object, person: Person, held: Held | null): Promise<{ answer: Answer; device?: string }>;
   /** The sign-in behind the cookie. `gone` is a sentence to show once. `unsure`: the login can't be asked just now. */
-  held(cookie: string): Promise<Held | { gone?: string; unsure?: boolean }>;
+  held(cookie: string): Promise<Held | { gone?: string; unsure?: boolean; /** A sign-out not yet confirmed. */ waiting?: boolean }>;
+  /** What one sign-in for the web apps needs (R-WEB-1); left out by an app on the user's own computer. */
+  web?: {
+    app: string;
+    /** The login's address, as the browser reaches it. */
+    login(): string;
+    /** Whether this app is on the company's domain, where the browser hands the login its cookie. */
+    sameDomain: boolean;
+    /** Ends this one session, when the same account signs in here again. */
+    endOwn(held: Held): Promise<void>;
+  };
   /** Keeps a new session and returns what the browser's cookie holds. */
   keep(session: Signed, person: Person): string | Promise<string>;
   /**
@@ -37,7 +47,7 @@ export type Port = {
   openLink?: (token: string) => { name: string; address: string } | undefined;
 };
 
-const COOKIE = { gone: "__Host-login-gone", session: "__Host-login", device: "__Host-login-device", form: "__Host-login-form", step: "__Host-login-step", note: "__Host-login-note", source: "__Host-login-source" };
+const COOKIE = { gone: "__Host-login-gone", trip: "__Host-login-trip", asked: "__Host-login-asked", session: "__Host-login", device: "__Host-login-device", form: "__Host-login-form", step: "__Host-login-step", note: "__Host-login-note", source: "__Host-login-source" };
 const minute = 60, year = 365 * 24 * 60 * minute;
 
 /** What a sign-in under way needs from one page to the next. Kept by the browser that began it. */
@@ -55,13 +65,14 @@ export const ENDED = new Set(["signed_out", "restored", "blocked"]);
 export const safeNext = (next: string | null | undefined): string | undefined =>
   next && /^\/(?![/\\])[^\\\s]*$/.test(next) ? next : undefined;
 
-const headersOf = (referrer: "no-referrer" | "same-origin") => ({
+const headersOf = (referrer: "no-referrer" | "same-origin", login = "") => ({
   "content-type": "text/html; charset=utf-8",
   "cache-control": "no-store",
   "referrer-policy": referrer,
   "x-frame-options": "DENY",
   "x-content-type-options": "nosniff",
-  "content-security-policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  // A form's answer may lead on to the login's address (R-WEB-1), and a browser holds `form-action` against that too.
+  "content-security-policy": `default-src 'self'; connect-src 'self'${login ? ` ${login}` : ""}; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'${login ? ` ${login}` : ""}`,
 });
 
 export function parseCookies(req: Request): Record<string, string> {
@@ -73,6 +84,8 @@ export function parseCookies(req: Request): Record<string, string> {
   }
   return found;
 }
+/** Whether `host` is the domain or under it. */
+export const onDomain = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`);
 export const sessionCookie = (req: Request) => parseCookies(req)[COOKIE.session];
 
 const SOURCE = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "referrer"] as const;
@@ -108,7 +121,7 @@ const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(
 const PAGES = new Set([
   "/sign-in", "/sign-up", "/create-account", "/forgot", "/check-mail", "/code", "/resend", "/waiting", "/continue", "/create", "/whose",
   "/earlier", "/new-password", "/mail-link", "/account", "/account/name", "/account/confirm", "/account/confirm/code", "/account/password",
-  "/account/devices/end", "/prove", "/sign-out",
+  "/account/devices/end", "/prove", "/sign-out", "/login-pass", "/login-join", "/login-trip", "/login-config",
 ]);
 
 /** The script and the style the pages use, all from this server. */
@@ -153,7 +166,8 @@ export function webPages(port: Port) {
       for (const cookie of out) all.append("set-cookie", cookie);
       return new Response(body, { status, headers: all });
     };
-    const html = (text: string, status = 200) => respond(text, status, headersOf(path === "/mail-link" ? "no-referrer" : "same-origin"));
+    const web = port.web, login = web ? new URL(web.login()).origin : "";
+    const html = (text: string, status = 200) => respond(text, status, headersOf(path === "/mail-link" || path === "/login-pass" ? "no-referrer" : "same-origin", login));
     const go = (location: string) => respond(null, 303, { location, "cache-control": "no-store" });
     const plain = (text: string, status = 200) => respond(text, status, { "content-type": "text/plain", "cache-control": "no-store" });
 
@@ -166,14 +180,16 @@ export function webPages(port: Port) {
 
     const person: Person = { network: port.network(req, server), agent: req.headers.get("user-agent") ?? "", device: jar[COOKIE.device] };
     const cookie = jar[COOKIE.session];
-    let held: Held | null = null, gone: string | undefined, unsure = false;
+    let held: Held | null = null, gone: string | undefined, unsure = false, waiting = false;
     if (cookie) {
       const found = await port.held(cookie);
       if ("user" in found) held = found;
       else {
         unsure = !!found.unsure;
         gone = found.gone;
-        if (!unsure) drop(COOKIE.session);
+        waiting = !!found.waiting;
+        // Until a sign-out is confirmed the cookie stays: it opens nothing, and nothing signs in again by itself (R-SES-7).
+        if (!unsure && !waiting) drop(COOKIE.session);
         // Why it ended waits for the sign-in form, however many pages and checks come before it (R-RST-2).
         if (gone) put(COOKIE.gone, pack({ say: gone }), 30 * 24 * 60 * minute);
       }
@@ -184,8 +200,8 @@ export function webPages(port: Port) {
     const say = (text: string) => put(COOKIE.note, pack({ say: text }), 5 * minute);
     if (note && get && path !== "/waiting") drop(COOKIE.note);
 
-    const call = async (at: string, body: object) => {
-      const { answer, device } = await port.call(at, body, person, held);
+    const call = async (at: string, body: object, as: Held | null = held) => {
+      const { answer, device } = await port.call(at, body, person, as);
       if (device) {
         put(COOKIE.device, device, year);
         person.device = device;
@@ -198,10 +214,16 @@ export function webPages(port: Port) {
     /** The session an answer carries goes into the cookie; whoever was signed in here before is replaced (R-SES-8). */
     const signedIn = async (session: Signed) => {
       if (jar[COOKIE.gone]) drop(COOKIE.gone);
-      if (cookie && held && held.session !== session.session) await port.signOut(held, cookie, false, person);
+      // Another account that was open goes, in this whole browser; the same one only swaps its session here (R-SES-8).
+      if (cookie && held && held.session !== session.session) {
+        if (web && held.user === session.user) await web.endOwn(held);
+        else await port.signOut(held, cookie, false, person);
+      }
       put(COOKIE.session, await port.keep(session, person), 180 * 24 * 60 * minute);
       drop(COOKIE.step);
     };
+    /** After a sign-in by form the login is told which account this browser has, then on to the page. */
+    const arrive = (next: string) => (web ? `/login-join?next=${encodeURIComponent(next)}` : next);
     /** Where an answer that is not a refusal goes. null: the page that made the call shows it itself. */
     async function lead(answer: Answer, at: Step): Promise<string | null> {
       if ("done" in answer) {
@@ -210,13 +232,13 @@ export function webPages(port: Port) {
           await signedIn(done.session);
           if (done.session.offer === "confirm_email") {
             keepStep({ purpose: "confirm", email: done.session.email_unconfirmed ?? at.email, next: at.next });
-            return "/check-mail";
+            return arrive("/check-mail");
           }
           if (done.session.said) {
             say(done.session.said);
-            return "/account";
+            return arrive("/account");
           }
-          return at.next ?? port.home;
+          return arrive(at.next ?? port.home);
         }
         drop(COOKIE.step);
         if (done.proved) say("Confirmed. Make your change now.");
@@ -245,6 +267,70 @@ export function webPages(port: Port) {
       return found;
     };
 
+    // --- one sign-in for the web apps (R-WEB-1, R-WEB-2) ---
+    /** Returns the login's address to send the browser to, or null if it gave none. */
+    async function startTrip(of: { purpose: "ask" | "set"; session?: string; pass?: string }, next: string): Promise<string | null> {
+      const state = randomBytes(18).toString("base64url");
+      const answer = await call("/api/web/trip", { state, ...of }, null);
+      if (!("done" in answer)) return null;
+      put(COOKIE.trip, pack({ state, next }), 10 * minute);
+      return answer.done.url as string;
+    }
+    const json = (body: object) => respond(JSON.stringify(body), 200, { "content-type": "application/json", "cache-control": "no-store" });
+    const sorry = (answer: Answer) => json({ say: "no" in answer ? answer.say : "Something went wrong. Open the link again." });
+
+    if (path === "/login-config") {
+      return json({
+        ask: !!web && web.sameDomain && !held && !waiting && !unsure, login, app: web?.app, form: formToken, home: port.home,
+      });
+    }
+    if (web && path === "/login-join") {
+      const next = safeNext(url.searchParams.get("next")) ?? port.home;
+      if (!held) return go(next);
+      if (!web.sameDomain) return go((await startTrip({ purpose: "set", session: held.session }, next)) ?? next);
+      const answer = await call("/api/web/pass", { app: web.app });
+      return "done" in answer ? html(view.join(port.look, { login, app: web.app, pass: answer.done.pass as string, next })) : go(next);
+    }
+    if (web && path === "/login-pass") {
+      const next = safeNext(get ? url.searchParams.get("next") : val("next")) ?? port.home;
+      if (get) return html(view.arrival(port.look, { login, app: web.app, form: formToken, next, same: web.sameDomain ? "1" : "" }));
+      let code: string | undefined;
+      if (val("switch")) {
+        const answer = await call("/api/web/pass/answer", { switch: val("switch"), go: !!val("go") }, null);
+        if (!("done" in answer)) return sorry(answer);
+        code = answer.done.code as string | undefined;
+        // "Stay": the app opens as before.
+        if (!code) return json({ next });
+      } else if (val("trip")) {
+        const to = await startTrip({ purpose: "set", pass: val("pass") }, next);
+        return to ? json({ next: to }) : sorry({ no: "refused", say: "That link is over. Open the app again." });
+      } else {
+        const answer = await call("/api/web/pass/take", { pass: val("pass"), ...(held ? { session: held.session } : {}) }, null);
+        if ("ask" in answer) return json({ ask: { from: answer.from, to: answer.to, switch: answer.switch } });
+        if (!("done" in answer)) return sorry(answer);
+        code = answer.done.code as string;
+      }
+      const answer = await call("/api/web/pass/trade", { code }, null);
+      if (!("done" in answer)) return sorry(answer);
+      await signedIn(answer.done.session as Signed);
+      return json({ next });
+    }
+    if (web && path === "/login-trip") {
+      if (get) return html(view.returning(port.look, formToken));
+      const trip = unpack<{ state: string; next: string }>(jar[COOKIE.trip]);
+      const next = safeNext(trip?.next) ?? port.home;
+      drop(COOKIE.trip);
+      const answer = trip ? await call("/api/web/trip/trade", { code: val("code"), state: trip.state }, null) : null;
+      if (answer && "done" in answer && answer.done.session) {
+        await signedIn(answer.done.session as Signed);
+        return json({ next });
+      }
+      // Nobody is signed in at the login: show the form, and don't ask again right away.
+      if (held) return json({ next });
+      put(COOKIE.asked, "1", minute);
+      return json({ next: next === port.home ? "/sign-in" : `/sign-in?next=${encodeURIComponent(next)}` });
+    }
+
     // --- the two forms ---
     // What the first visit brought wins, if the project kept it; else what this address carries.
     const sourceFrom = (params: URLSearchParams) => unpack<Record<string, string>>(jar[COOKIE.source]) ?? tagsOf(req, params, own);
@@ -269,12 +355,18 @@ export function webPages(port: Port) {
       if (get) {
         if (held) return go(next ?? port.home);
         if (unsure) return html(view.unavailable(look), 503);
+        const kept = gone ?? unpack<{ say: string }>(jar[COOKIE.gone])?.say;
+        // On another listed domain, opening this page counts as pressing "Sign in": to the login and straight back (R-WEB-1).
+        if (!up && web && !web.sameDomain && !waiting && !jar[COOKIE.asked] && !note && !kept) {
+          const to = await startTrip({ purpose: "ask" }, next ?? port.home);
+          if (to) return go(to);
+        }
+        if (jar[COOKIE.asked]) drop(COOKIE.asked);
         // Where to go after, kept for the mailed link and the code.
         if (next) keepStep({ next });
         else if (step.signIn || step.next) drop(COOKIE.step);
-        const kept = gone ?? unpack<{ say: string }>(jar[COOKIE.gone])?.say;
         if (kept) drop(COOKIE.gone);
-        return html(show(look, { ...(await entryBase(url.searchParams, up ? "sign-up" : "sign-in")), email: url.searchParams.get("email") ?? "", way: url.searchParams.get("way") ?? "", notice: kept ?? note }));
+        return html(show(look, { ...(await entryBase(url.searchParams, up ? "sign-up" : "sign-in")), email: url.searchParams.get("email") ?? "", way: url.searchParams.get("way") ?? "", notice: kept ?? note, ask: true }));
       }
       const way = val("way") === "link" ? "link" : "password";
       const email = (val("use") || val("email")).trim(), password = val("password");
@@ -337,7 +429,7 @@ export function webPages(port: Port) {
     }
     if (path === "/continue") {
       drop(COOKIE.step);
-      return go(held ? home() : "/sign-in");
+      return go(held ? arrive(home()) : "/sign-in");
     }
     if (path === "/code" || path === "/resend") {
       if (get) return go("/check-mail");
@@ -418,7 +510,9 @@ export function webPages(port: Port) {
       const everywhere = !!val("everywhere");
       // A sign-in that has ended already can't end the others: nothing is claimed that did not happen.
       const pending = cookie && (held || unsure) ? await port.signOut(held, cookie, everywhere, person) : everywhere ? AGAIN : undefined;
-      drop(COOKIE.session);
+      // Until the sign-out of this app is confirmed the cookie stays, so that nothing signs in again by itself (R-SES-7).
+      const left = cookie ? await port.held(cookie) : {};
+      if (!("waiting" in left)) drop(COOKIE.session);
       drop(COOKIE.step);
       const then = val("then");
       if (pending) say(pending);

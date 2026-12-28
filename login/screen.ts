@@ -5,6 +5,7 @@ import type { Caller, Core } from "./core";
 import { hints } from "./hints";
 import * as passwords from "./passwords";
 import { no, refusal, sentences, type Answer } from "./say";
+import type { Session } from "./sessions";
 
 /** R-ACC-5: what a user reads of what happened. */
 const said: Record<string, string> = {
@@ -12,6 +13,17 @@ const said: Record<string, string> = {
   "signed-in": "Signed in", "password-changed": "Password changed", "name-changed": "Name changed", "changed-hands": "Removed the earlier ways to sign in",
   "closed": "Closed the account", "reopened": "Took the account back", "blocked": "Blocked by an operator", "imported": "Account moved here",
 };
+
+/** One line for each installed app, and one for each browser with all its web apps (R-SES-3). This session stands for its browser. */
+function lines(sessions: Session[], current: string): Session[] {
+  const own = sessions.find((d) => d.id === current)?.browser;
+  const seen = new Set<string>();
+  return sessions.filter((d) => {
+    if (!d.browser) return true;
+    if (d.browser === own) return d.id === current;
+    return !seen.has(d.browser) && !!seen.add(d.browser);
+  });
+}
 
 export function view(core: Core, caller: Caller): Answer {
   const s = caller.session!, a = accounts.get(core.db, s.account)!, confirmed = a.confirmedAt !== null;
@@ -24,7 +36,7 @@ export function view(core: Core, caller: Caller): Answer {
         user: a.id, ...(a.name ? { name: a.name } : {}), ...(a.email ? (confirmed ? { email: a.email } : { email_unconfirmed: a.email }) : {}),
         password, passkeys: [], authenticator: { on: false, second_step: false }, providers: [],
         ...(oneWay ? { only_way: oneWay } : {}),
-        devices: core.sessions.list(a.id).map((d) => ({ session: d.id, label: d.label, app: d.app, used: d.usedAt, current: d.id === s.id })),
+        devices: lines(core.sessions.list(a.id), s.id).map((d) => ({ session: d.id, label: d.label, app: d.app, used: d.usedAt, current: d.id === s.id })),
         activity: activity.list(core.db, a.id).map((line) => ({ at: line.at, text: said[line.kind] ?? line.kind })),
         hints: hints(),
       },
@@ -42,7 +54,8 @@ export function endDevice(core: Core, caller: Caller, body: { session: string })
     const other = core.sessions.find(body.session);
     // Only a line of this account's own list.
     if (other && other.account !== caller.session!.account) return refusal("refused");
-    if (other) core.sessions.end(other.id, "signed-out");
+    if (other?.browser) core.sessions.endInBrowser(other.browser, "signed-out", { account: other.account });
+    else if (other) core.sessions.end(other.id, "signed-out");
     return { done: {} };
   });
 }

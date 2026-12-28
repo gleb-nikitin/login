@@ -84,7 +84,7 @@ describe("sessions", () => {
     w.db.tx(() => s.end(app.id, "signed-out"));
     expect(s.live(rita, app.id)).toBeNull();
     expect(s.live(rita, one.id)).not.toBeNull();
-    w.db.tx(() => s.endBrowser("brw_1", "signed-out"));
+    w.db.tx(() => s.endInBrowser("brw_1", "signed-out", { account: rita }));
     expect([one, two, far].map((x) => !!s.live(rita, x.id))).toEqual([false, false, true]);
     w.db.tx(() => s.endAccount(rita, "password-changed"));
     expect(s.live(rita, far.id)).toBeNull();

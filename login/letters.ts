@@ -8,7 +8,7 @@ const grouped = (code: string) => `${code.slice(0, 4)}\u2009${code.slice(4)}`;
 const forHowLong: Record<string, string> = { reset: "30 minutes", confirm: "24 hours" };
 
 /** https on a real domain. A name under .localhost is served as the host is: plain HTTP on its port. */
-function loginOrigin({ settings }: Core): string {
+export function loginOrigin({ settings }: Core): string {
   const host = settings.apps.find((a) => a.kind === "host");
   if (!settings.loginHost.endsWith(".localhost") || !host) return `https://${settings.loginHost}`;
   const { protocol, port } = new URL(host.address);

@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Answer } from "../say";
-import { ENDED, signOutAgain, webPages, sessionCookie, type Held, type Port, type Signed } from "./kit";
+import { ENDED, onDomain, signOutAgain, webPages, sessionCookie, type Held, type Port, type Signed } from "./kit";
 import { restoreList, type RestoreList } from "./restore-list";
 import { openStore, type Listing, type Told } from "./store";
 
@@ -147,6 +147,18 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
       if (options.proxy !== "none") return req.headers.get(options.proxy)?.split(",").at(-1)?.trim() || "unknown";
       return server?.requestIP(req)?.address ?? "unknown";
     },
+    ...(server ? {
+      web: {
+        app: options.app,
+        login: () => login,
+        // The login is on a host name of its own directly under the company's domain.
+        sameDomain: onDomain(new URL(options.origin).hostname, new URL(login).hostname.replace(/^[^.]+\./, "")),
+        async endOwn(held: Held) {
+          await ask("/api/server/end", { sessions: [held.session] });
+          store.remove(held.ref as string);
+        },
+      },
+    } : {}),
     async call(path, body, person, held) {
       const headers: Record<string, string> = { "x-client-address": person.network, "user-agent": person.agent };
       if (person.device) headers["x-device"] = person.device;
@@ -178,7 +190,7 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
         store.forget(over.cookie_digest);
         return "no" in answer && answer.no === "restored" ? { gone: answer.say.replace("{time}", new Date(answer.at!).toISOString().slice(11, 16)) } : {};
       }
-      if (s.sign_out) return {};
+      if (s.sign_out) return { waiting: true };
       if (!isFresh(s.checked_at)) return { unsure: true };
       used.add(s.session_id);
       const u = store.user(s.user_id);

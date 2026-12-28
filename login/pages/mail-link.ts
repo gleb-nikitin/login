@@ -3,8 +3,8 @@ import type { Server } from "bun";
 import { labelOf, networkOf, type api } from "../api";
 import type { Caller, Core } from "../core";
 import type { Log } from "../log";
-import { asset, parseCookies } from "../web/kit";
-import { ASSETS, type Look } from "../web/html";
+import { parseCookies } from "../web/kit";
+import { type Look } from "../web/html";
 import * as view from "../web/views";
 
 export function mailLink(core: Core, calls: ReturnType<typeof api>, log: Log) {
@@ -12,7 +12,6 @@ export function mailLink(core: Core, calls: ReturnType<typeof api>, log: Log) {
 
   return async function (req: Request, server?: Server<unknown>): Promise<Response | null> {
     const url = new URL(req.url);
-    if (url.pathname.startsWith(ASSETS)) return asset(url.pathname);
     if (url.pathname !== "/mail-link") return null;
     const headers = {
       "cache-control": "no-store", "referrer-policy": "no-referrer", "x-frame-options": "DENY",

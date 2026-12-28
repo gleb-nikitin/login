@@ -4,6 +4,8 @@ import { mkdirSync } from "node:fs";
 import type { Server } from "bun";
 import * as accounts from "./accounts";
 import * as activity from "./activity";
+import * as browser from "./browser";
+import * as passes from "./passes";
 import { api } from "./api";
 import * as changes from "./changes";
 import { changesForHost } from "./server";
@@ -19,7 +21,7 @@ import { outbox } from "./mail";
 import { sessions } from "./sessions";
 import * as signIn from "./sign-in";
 import { check, type Hooks, type Settings } from "./settings";
-import { mailLink } from "./pages/mail-link";
+import { loginPages } from "./pages";
 import { hostPort } from "./web/host";
 import { webPages } from "./web/kit";
 
@@ -66,7 +68,7 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
   const calls = api(core, log);
   const host = settings.apps.find((a) => a.kind === "host");
   const forms = host ? webPages(hostPort(core, calls, log, host, options)) : undefined;
-  const loginPage = mailLink(core, calls, log);
+  const loginPage = loginPages(core, calls, log);
 
   /** Mail to every operator, or to the contact while there is none. */
   const warn = (letter: string) => db.tx(() => {
@@ -94,6 +96,8 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
         activity.prune(db);
         changes.prune(db);
         signIn.prune(db);
+        passes.prune(db);
+        browser.prune(db);
       });
       log.prune();
       if (db.meta("backup_ok_at") && !(await opens(settings.folder, store))) warn("backup-broken");

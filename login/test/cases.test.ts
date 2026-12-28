@@ -14,12 +14,12 @@ import { usedApp } from "../sessions";
 import type { App, Settings } from "../settings";
 
 /** The phases that are built. */
-const built = 1;
+const built = [1, 3];
 
 type Given = { email: string; password?: string; confirmed?: boolean; signedIn?: boolean; deleted?: boolean; apps?: string[] };
 type Step = {
   call?: string; body?: unknown; answer?: unknown; device?: string; network?: string; key?: string; auth?: string;
-  version?: number | null; times?: number; save?: Record<string, string>; before?: Step; keep?: string; wait?: number;
+  version?: number | null; times?: number; origin?: string; save?: Record<string, string>; before?: Step; keep?: string; wait?: number;
   mails?: { to: string; count: number };
 };
 type Case = { id: string; phase: number; given: { accounts?: Given[]; apps?: string[]; settings?: Partial<Settings> }; steps: Step[] };
@@ -73,18 +73,20 @@ async function world(given: Case["given"]) {
 
 const codeOf = (letter: Letter) => letter.text.match(/Code: (\d+)\s(\d+)/)!.slice(1).join("");
 
-for (const c of (file.cases as unknown as Case[]).filter((c) => c.phase <= built)) {
+for (const c of (file.cases as unknown as Case[]).filter((c) => built.includes(c.phase))) {
   describe("case", () => {
     test(c.id, async () => {
       const w = await world(c.given);
       const saved: Record<string, string> = {}, devices: Record<string, string> = {};
+      // The one browser of a case: it keeps the login's cookie.
+      let cookie: string | undefined;
       const newest = (to: string) => {
         const found = w.mails.findLast((m) => m.to.toLowerCase() === to.toLowerCase());
         if (!found) throw new Error(`no mail to ${to}`);
         return found;
       };
-      const fill = (text: string, n: number): string => text.replace(/\{([a-z]+)(?::([^}]+))?\}/gi, (all, name: string, to?: string) => {
-        if (name === "code") return codeOf(newest(to!));
+      const fill = (text: string, n: number): string => text.replace(/\{([a-z][a-z0-9]*)(?::([^}]+))?\}/gi, (all, name: string, to?: string) => {
+        if (name === "code" && to) return codeOf(newest(to!));
         if (name === "codespaced") return codeOf(newest(to!)).replace(/(....)/, "$1 ");
         if (name === "wrongcode") return String((Number(codeOf(newest(to!))) + 1) % 1e8).padStart(8, "0");
         if (name === "link") return newest(to!).text.match(/#(\S+)/)![1]!;
@@ -126,13 +128,24 @@ for (const c of (file.cases as unknown as Case[]).filter((c) => c.phase <= built
             const app = step.key === "wrong" ? "web" : step.key;
             Object.assign(headers, { "x-app": app, "x-app-key": step.key === "wrong" ? "w".repeat(40) : webKey(app), "x-client-address": network });
           }
+          if (step.origin) {
+            headers.origin = step.origin.startsWith("https:") ? step.origin : `https://${step.origin}.company.com`;
+            if (step.origin !== "login") headers["x-app"] = step.origin;
+            if (cookie) headers.cookie = cookie;
+          }
           if (step.auth && step.auth !== "nothing") headers.authorization = `Bearer ${saved[step.auth]}`;
           const response = await w.login.handle(new Request(`https://login.company.com${step.call}`, { method: "POST", headers, body: JSON.stringify(filled(step.body, n)) }));
           const answer = (await response!.json()) as Record<string, unknown>;
           devices[device] = response!.headers.get("x-device") ?? devices[device]!;
+          cookie = response!.headers.get("set-cookie")?.split(";")[0] ?? cookie;
           match(answer, filled(step.answer, n), `step ${index} ${step.call}: ${JSON.stringify(answer)}`);
           for (const [name, path] of Object.entries(step.save ?? {}))
-            saved[name] = String(path.split(".").reduce<unknown>((o, k) => (o as Record<string, unknown>)[k], answer));
+          {
+            // "done.url#" is what stands behind the "#", "done.url?code" a value of the query.
+            const [, at = path, mark, key] = String(path).match(/^(.*?)(?:([#?])(\w*))?$/) ?? [];
+            const value = String(at.split(".").reduce<unknown>((o, k) => (o as Record<string, unknown>)[k], answer));
+            saved[name] = mark === "#" ? new URL(value).hash.slice(1) : mark === "?" ? new URL(value).searchParams.get(key!)! : value;
+          }
           await w.login.tick();
         }
       };

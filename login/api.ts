@@ -3,16 +3,21 @@ import { timingSafeEqual } from "node:crypto";
 import type { Server } from "bun";
 import contract from "./api.json" with { type: "json" };
 import type { Caller, Core } from "./core";
+import { loginOrigin } from "./letters";
 import type { Log } from "./log";
 import { Busy } from "./passwords";
 import { no, refusal, sentences, type Answer } from "./say";
 import * as screen from "./screen";
+import * as web from "./web-calls";
+import * as browser from "./browser";
 import * as server from "./server";
 import * as signIn from "./sign-in";
 import type { App } from "./settings";
+import { parseCookies } from "./web/kit";
 
 type Body = any; // Checked against the contract before a function sees it.
 type Asks = { core: Core; caller: Caller; body: Body; withKey: boolean };
+
 /** `key`: only for a server with its key. `session`: only with a live access token. */
 type Call = { needs?: "key" | "session"; run: (a: Asks) => Answer | Promise<Answer>; mails?: boolean };
 
@@ -38,6 +43,22 @@ const calls: Record<string, Call> = {
   "/api/account/confirm": { needs: "session", run: ({ core, caller }) => signIn.confirmAddress(core, caller) },
   "/api/account/confirm/code": { needs: "session", run: ({ core, caller, body }) => signIn.confirmCode(core, caller, body) },
   "/api/account/password": { needs: "session", run: ({ core, caller, body }) => signIn.changePassword(core, caller, body) },
+  "/api/web/pass": { needs: "session", run: ({ core, caller, body }) => web.pass(core, caller, body) },
+  "/api/web/pass/take": { needs: "key", run: ({ core, caller, body }) => web.take(core, caller, body) },
+  "/api/web/pass/answer": { needs: "key", run: ({ core, caller, body }) => web.answer(core, caller, body) },
+  "/api/web/pass/trade": { needs: "key", run: ({ core, caller, body }) => web.trade(core, caller, body) },
+  "/api/web/trip": { needs: "key", run: ({ core, caller, body }) => web.trip(core, caller, loginOrigin(core), body) },
+  "/api/web/trip/trade": { needs: "key", run: ({ core, caller, body }) => web.tripTrade(core, caller, body) },
+};
+
+/**
+ * The three calls a browser makes itself, with the login's cookie. Each is taken from one exact origin only (R-SEC-3):
+ * a web app's page for its own app, or the login's own page.
+ */
+const pageCalls: Record<string, { from: "app" | "login"; run: (core: Core, page: web.Page, body: Body) => Answer & { app?: string } }> = {
+  "/api/web/browser/ask": { from: "app", run: web.ask },
+  "/api/web/browser/set": { from: "app", run: web.set },
+  "/api/web/trip/open": { from: "login", run: web.tripOpen },
 };
 
 // --- the contract's own shapes ----------------------------------------------
@@ -106,6 +127,53 @@ export function api(core: Core, log: Log) {
     return { answer: refusal("invalid"), fault: { id, kind, place } };
   }
 
+  const appOrigin = (origin: string) => core.settings.apps.some((a) => (a.kind === "web" || a.kind === "host") && web.originOf(a) === origin);
+
+  async function fromPage(req: Request, path: string): Promise<Response | null> {
+    const call = pageCalls[path]!;
+    const origin = req.headers.get("origin") ?? "";
+    const headers = new Headers({ "cache-control": "no-store", "referrer-policy": "no-referrer", vary: "origin" });
+    // The pages of a web app are on another host name than the login, so the browser asks first whether it may.
+    if (call.from === "app" && appOrigin(origin)) {
+      headers.set("access-control-allow-origin", origin);
+      headers.set("access-control-allow-credentials", "true");
+    }
+    if (req.method === "OPTIONS") {
+      if (headers.has("access-control-allow-origin")) {
+        headers.set("access-control-allow-methods", "POST");
+        headers.set("access-control-allow-headers", "content-type, x-app, x-version");
+        headers.set("access-control-max-age", "600");
+      }
+      return new Response(null, { status: 204, headers });
+    }
+    headers.set("content-type", "application/json");
+    const started = performance.now(), requestId = core.db.newId("req");
+    let appName = "", fault: ReturnType<typeof failed>["fault"], given: Answer;
+    const page: web.Page = { cookie: parseCookies(req)[browser.COOKIE] };
+    try {
+      if (req.method !== "POST" || !req.headers.get("content-type")?.startsWith("application/json")) given = refusal("invalid");
+      else {
+        const body: Body = Number(req.headers.get("content-length") ?? 0) > 64 * 1024 ? undefined : await req.json().catch(() => undefined);
+        if (!fits(body, document.paths[path]!.post.requestBody.content["application/json"].schema)) given = refusal("invalid");
+        else {
+          const app = call.from === "app" ? web.webApp(core, body.app) : undefined;
+          const allowed = call.from === "app" ? !!app && web.originOf(app) === origin : origin === loginOrigin(core);
+          if (!allowed) given = refusal("refused");
+          else {
+            const { app: about, ...answered } = call.run(core, page, body);
+            appName = app?.name ?? about ?? "login";
+            given = answered as Answer;
+          }
+        }
+      }
+    } catch (error) {
+      ({ answer: given, fault } = failed(error, requestId));
+    }
+    record(appName, path, given, started, fault);
+    if (page.setCookie) headers.set("set-cookie", `${browser.COOKIE}=${page.setCookie}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${browser.cookieLife}`);
+    return new Response(JSON.stringify("no" in given ? { ...given, request: requestId } : given), { status: "no" in given ? status[given.no] ?? 400 : 200, headers });
+  }
+
   /** The login's own pages and the host's forms: the same call without the network, and a session they start holds a cookie. */
   async function inside(path: string, body: object, caller: Caller): Promise<Answer> {
     const started = performance.now();
@@ -122,6 +190,7 @@ export function api(core: Core, log: Log) {
   }
 
   async function answer(req: Request, from: Server<unknown> | undefined, path: string): Promise<Response | null> {
+    if (pageCalls[path]) return fromPage(req, path);
     const call = calls[path];
     if (!call) return null;
     const started = performance.now(), requestId = core.db.newId("req");

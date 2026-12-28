@@ -1,0 +1,254 @@
+// One sign-in for the web apps, driven as a browser drives it: passes, "Switch from A to B?", another domain, sign-out, and what others may not do.
+import { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { minute } from "./support";
+import { browser, GALLERY, HOST, LOGIN, openLink, PASSWORD, PHOTOS, SHOP, world } from "./web-support";
+
+type World = Awaited<ReturnType<typeof world>>;
+type Browser = ReturnType<typeof browser>;
+const RITA = "rita@company.com", TOM = "tom@company.com";
+
+const apps = () => world({ home: "/", more: true });
+/** A call as an installed app, or anything else, makes it. */
+async function call(w: World, path: string, body: object, headers: Record<string, string> = {}) {
+  const response = (await w.login.handle(new Request(`${LOGIN}${path}`, {
+    method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", "x-version": "1", "x-forwarded-for": "203.0.113.9", ...headers },
+  })))!;
+  return { headers: response.headers, ...((await response.json()) as any) };
+}
+/** Rita's installed app, signed in. `open` returns the address it hands to the browser. */
+async function installed(w: World) {
+  const made = await call(w, "/api/sign-in/password", { email: RITA, password: PASSWORD }, { "x-app": "files" });
+  const headers = { "x-app": "files", authorization: `Bearer ${made.done.session.access}` };
+  return {
+    open: async (app: string, path?: string) => (await call(w, "/api/web/pass", { app, ...(path ? { path } : {}) }, headers)).done.url as string,
+    signOut: () => call(w, "/api/sign-out", { refresh: made.done.session.refresh }, { "x-app": "files" }),
+  };
+}
+/** Rita and Tom have accounts; nobody's browser is signed in. */
+async function people() {
+  const w = await apps(), made = browser(w.sites);
+  await w.confirmed(made);
+  await browser(w.sites).post(`${HOST}/sign-up`, { way: "password", email: TOM, password: PASSWORD });
+  return w;
+}
+const signIn = (b: Browser, site: string, email = RITA) => b.post(`${site}/sign-in`, { way: "password", email, password: PASSWORD });
+const who = (w: World, b: Browser, site: string) => {
+  const kit = site === HOST ? w.login : site === PHOTOS ? w.photos : site === GALLERY ? w.gallery! : w.shop!;
+  const it = kit.who(w.request(site, b)) as { email?: string; emailUnconfirmed?: string };
+  return it.email ?? it.emailUnconfirmed ?? null;
+};
+const sessions = (w: World) => {
+  const db = new Database(join(w.dir, "data", "login.db"), { readonly: true });
+  const rows = db.query("SELECT id, account_id, browser_id, ended_at FROM sessions ORDER BY id").all();
+  db.close();
+  return rows;
+};
+
+describe("one sign-in for the web apps (R-WEB-1)", () => {
+  test("after one sign-in by form, another app of the domain opens signed in; a public page asks meanwhile", async () => {
+    const w = await people(), b = browser(w.sites);
+    await signIn(b, PHOTOS);
+    expect((await b.visit(`${GALLERY}/sign-in`)).url).toBe(`${GALLERY}/`);
+    expect(who(w, b, GALLERY)).toBe(RITA);
+    await b.visit(`${HOST}/sign-in`);
+    expect(who(w, b, HOST)).toBe(RITA);
+  });
+
+  test("another listed domain: opening its sign-in goes to the login and straight back; its form sets the browser for the others", async () => {
+    const w = await people(), b = browser(w.sites);
+    await signIn(b, HOST);
+    expect((await b.visit(`${SHOP}/sign-in`)).url).toBe(`${SHOP}/`);
+    expect(who(w, b, SHOP)).toBe(RITA);
+    const c = browser(w.sites);
+    const done = await signIn(c, SHOP);
+    await c.visit(new URL(done.to!, SHOP).href);
+    await c.visit(`${PHOTOS}/sign-in`);
+    expect(who(w, c, PHOTOS)).toBe(RITA);
+  });
+
+  test("with nobody signed in, the form of another domain is shown after one round, and stays", async () => {
+    const w = await people(), b = browser(w.sites);
+    const at = await b.visit(`${SHOP}/sign-in`);
+    expect(at.url).toBe(`${SHOP}/sign-in`);
+    expect(at.text).toContain('name="password"');
+  });
+
+  test("the redirect works once, and only in the browser that began it", async () => {
+    const w = await people(), b = browser(w.sites), stranger = browser(w.sites);
+    await signIn(b, HOST);
+    const trip = (await b.send(`${SHOP}/sign-in`)).to!;
+    const answer = await b.asks(LOGIN, LOGIN, "/api/web/trip/open", { trip: new URL(trip).hash.slice(1) });
+    expect((await b.asks(LOGIN, LOGIN, "/api/web/trip/open", { trip: new URL(trip).hash.slice(1) })).no).toBe("link_over");
+    // Somebody else opens the way back: no value of the app's server is in that browser.
+    await stranger.visit(answer.done.url);
+    expect(who(w, stranger, SHOP)).toBeNull();
+    await b.visit(answer.done.url);
+    expect(who(w, b, SHOP)).toBe(RITA);
+    const again = browser(w.sites);
+    await again.visit(answer.done.url);
+    expect(who(w, again, SHOP)).toBeNull();
+  });
+
+  test("a mailed link asked for on the other domain signs in there, also after ten wrong codes", async () => {
+    const w = await people(), b = browser(w.sites);
+    await b.post(`${SHOP}/sign-in`, { way: "link", email: RITA });
+    // One mail takes a few wrong codes, so the ten go over two mails and a third brings the link.
+    for (let round = 0; round < 2; round++) {
+      for (let i = 0; i < 5; i++) await b.post(`${SHOP}/code`, { code: "00000001" }, `${SHOP}/check-mail`);
+      w.clock.wait(minute);
+      await b.post(`${SHOP}/resend`, {}, `${SHOP}/check-mail`);
+    }
+    expect((await b.post(`${SHOP}/code`, { code: (await w.mail()).code }, `${SHOP}/check-mail`)).text).toContain("Open the mailed link here.");
+    const { link } = await w.mail();
+    const said = await openLink(b, link);
+    await b.visit(new URL(said.next!, SHOP).href);
+    expect(who(w, b, SHOP)).toBe(RITA);
+  });
+});
+
+describe("a pass (R-WEB-2)", () => {
+  test("an installed app opens a web app signed in, at the page it names; the pass works once, and twice ends what it started", async () => {
+    const w = await people(), b = browser(w.sites), url = await (await installed(w)).open("photos", "/account");
+    expect((await b.visit(url)).url).toBe(`${PHOTOS}/account`);
+    expect(who(w, b, PHOTOS)).toBe(RITA);
+    const thief = browser(w.sites);
+    expect((await thief.visit(url)).said).toBeDefined();
+    expect(who(w, thief, PHOTOS)).toBeNull();
+    // The second use ends the session the first one started: the server hears of it.
+    await w.login.tick();
+    w.clock.wait(minute);
+    await w.photos.tick();
+    expect(who(w, b, PHOTOS)).toBeNull();
+  });
+
+  test("older than 60 seconds, or from an app that has signed out, it gives nothing", async () => {
+    const w = await people(), app = await installed(w);
+    const old = await app.open("photos");
+    w.clock.wait(61_000);
+    const b = browser(w.sites);
+    await b.visit(old);
+    expect(who(w, b, PHOTOS)).toBeNull();
+    const left = await app.open("photos");
+    await app.signOut();
+    await b.visit(left);
+    expect(who(w, b, PHOTOS)).toBeNull();
+  });
+
+  for (const target of [PHOTOS, SHOP])
+    test(`Rita's pass where Tom is signed in asks first: "Stay" changes nothing, "Switch" signs Tom out everywhere there (${new URL(target).hostname})`, async () => {
+      const w = await people(), b = browser(w.sites), app = await installed(w);
+      // Tom is signed in only in Gallery.
+      await signIn(b, GALLERY, TOM);
+      const name = target === PHOTOS ? "photos" : "shop";
+      const url = await app.open(name);
+      const asked = await b.visit(url);
+      expect(asked.question).toBe(`Switch from ${TOM} to ${RITA}?`);
+      expect(who(w, b, GALLERY)).toBe(TOM);
+      const second = await app.open(name);
+      await b.visit(second, false);
+      expect(who(w, b, GALLERY)).toBe(TOM);
+      expect(who(w, b, target)).toBeNull();
+      // The pass of a "Stay" is worth nothing.
+      expect((await browser(w.sites).visit(second)).said).toBeDefined();
+      await b.visit(await app.open(name), true);
+      expect(who(w, b, target)).toBe(RITA);
+      await w.gallery!.tick();
+      expect(who(w, b, GALLERY)).toBeNull();
+    });
+
+  test("a question left open for more than a minute still works; with nobody, or Rita herself, nothing is asked", async () => {
+    const w = await people(), b = browser(w.sites), app = await installed(w);
+    await signIn(b, GALLERY, TOM);
+    const url = await app.open("photos"), page = await b.send(url);
+    const data = (n: string) => page.text.match(new RegExp(`data-${n}="([^"]*)"`))![1]!;
+    const asked = await b.asks(PHOTOS, LOGIN, "/api/web/browser/ask", { app: "photos", pass: new URL(url).hash.slice(1) });
+    expect(asked.ask).toBe("switch");
+    w.clock.wait(3 * minute);
+    const taken = await b.send(`${PHOTOS}/login-pass`, { form: { form: data("form"), next: "/", switch: asked.switch, go: "1" } });
+    expect(JSON.parse(taken.text)).toEqual({ next: "/" });
+    expect(who(w, b, PHOTOS)).toBe(RITA);
+    expect((await b.visit(await app.open("gallery"))).question).toBeUndefined();
+    expect((await browser(w.sites).visit(await app.open("photos"))).question).toBeUndefined();
+  });
+
+  test("in a web app a pass opened, changing the password asks for a sign-in first", async () => {
+    const w = await people(), b = browser(w.sites);
+    await b.visit(await (await installed(w)).open("photos"));
+    const answer = await b.post(`${PHOTOS}/account/password`, { as: (w.photos.who(w.request(PHOTOS, b)) as { user: string }).user, password: "another long phrase 42" }, `${PHOTOS}/account`);
+    expect(answer.to).toBe("/prove");
+  });
+});
+
+describe("sign-out in a browser (R-SES-3, R-SES-7)", () => {
+  test("\"Sign out\" in one web app, sent twice, ends the others too, and none signs in again by itself", async () => {
+    const w = await people(), b = browser(w.sites);
+    await signIn(b, PHOTOS);
+    await b.visit(`${GALLERY}/sign-in`);
+    const page = (await b.send(`${PHOTOS}/account`)).text;
+    const form = { form: page.match(/name="form" value="([^"]+)"/)![1]!, as: page.match(/name="as" value="([^"]+)"/)![1]! };
+    await b.send(`${PHOTOS}/sign-out`, { form });
+    await b.send(`${PHOTOS}/sign-out`, { form });
+    await w.gallery!.tick();
+    for (const site of [PHOTOS, GALLERY]) {
+      expect((await b.visit(`${site}/sign-in`)).url).toBe(`${site}/sign-in`);
+      expect(who(w, b, site)).toBeNull();
+    }
+  });
+
+  test("not confirmed yet: nothing signs in by itself after a reload; Tom who signs in meanwhile stays when it arrives twice", async () => {
+    const w = await people(), b = browser(w.sites);
+    await signIn(b, PHOTOS);
+    const page = (await b.send(`${PHOTOS}/account`)).text;
+    const form = { form: page.match(/name="form" value="([^"]+)"/)![1]!, as: page.match(/name="as" value="([^"]+)"/)![1]! };
+    w.cut(true);
+    await b.send(`${PHOTOS}/sign-out`, { form });
+    w.cut(false);
+    // The login still counts the browser as Rita's: the page must not take that up.
+    expect((await b.visit(`${PHOTOS}/sign-in`)).url).toBe(`${PHOTOS}/sign-in`);
+    expect(who(w, b, PHOTOS)).toBeNull();
+    const done = await signIn(b, GALLERY, TOM);
+    await b.visit(new URL(done.to!, GALLERY).href);
+    await w.photos.tick();
+    w.clock.wait(minute);
+    await w.photos.tick();
+    await w.gallery!.tick();
+    expect((await b.visit(`${GALLERY}/`)).url).toBe(`${GALLERY}/`);
+    expect(who(w, b, GALLERY)).toBe(TOM);
+  });
+});
+
+describe("what others may not do (R-SEC-3)", () => {
+  test("a page that is not registered, or another app's, gets no answer and plants nothing, under a look-alike cookie name either", async () => {
+    const w = await people(), b = browser(w.sites);
+    await signIn(b, PHOTOS);
+    const cookie = [...b.jar(LOGIN)].map(([k, v]) => `${k}=${v}`).join("; ");
+    const before = sessions(w);
+    for (const origin of ["https://evil.company.com", "https://photos.company.com.evil.test", GALLERY, "null"]) {
+      const answer = await call(w, "/api/web/browser/ask", { app: "photos" }, { origin, cookie });
+      expect(answer.done).toBeUndefined();
+      expect(answer.headers.get("set-cookie")).toBeNull();
+      if (origin !== GALLERY) expect(answer.headers.get("access-control-allow-origin")).toBeNull();
+    }
+    const alike = await call(w, "/api/web/browser/ask", { app: "photos" }, { origin: PHOTOS, cookie: cookie.replace("__Host-login-browser", "login-browser") });
+    expect(alike.done).toEqual({ signedOut: true });
+    expect(sessions(w)).toEqual(before);
+  });
+
+  test("opening any address without its script signs nobody in or out and spends nothing", async () => {
+    const w = await people(), b = browser(w.sites), app = await installed(w);
+    await signIn(b, GALLERY, TOM);
+    const url = await app.open("photos"), trip = (await b.send(`${SHOP}/sign-in`)).to!;
+    const before = sessions(w), jar = [...b.jar(LOGIN)];
+    for (const at of [url, trip, `${PHOTOS}/login-pass`, `${PHOTOS}/login-join?next=%2F`, `${PHOTOS}/login-trip?code=x`, `${PHOTOS}/sign-out`, `${HOST}/sign-out`, `${LOGIN}/trip`, `${PHOTOS}/login-config`]) await b.send(at);
+    expect(sessions(w)).toEqual(before);
+    expect([...b.jar(LOGIN)]).toEqual(jar);
+    // The script's own request, from any other origin, is refused.
+    const pass = new URL(url).hash.slice(1);
+    expect((await call(w, "/api/web/browser/ask", { app: "photos", pass }, { origin: GALLERY })).no).toBe("refused");
+    expect((await call(w, "/api/web/trip/open", { trip: new URL(trip).hash.slice(1) }, { origin: PHOTOS })).no).toBe("refused");
+    // Both are still good.
+    expect((await browser(w.sites).visit(url)).url).toBe(`${PHOTOS}/`);
+  });
+});

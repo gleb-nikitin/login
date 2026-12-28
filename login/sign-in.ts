@@ -188,6 +188,20 @@ export function sessionAnswer(
   };
 }
 
+/** A pass becomes a session of its own (R-WEB-2): the sign-in it came from, in one more web app. Inside the caller's transaction. */
+export function fromPass(core: Core, caller: Caller, source: Session, browser: string | undefined): { session: string; answer: Answer } {
+  const account = accounts.get(core.db, source.account)!;
+  const made = core.sessions.start({
+    account: account.id, app: caller.app.name, kind: kindOf(caller), device: caller.device, browser, label: caller.label, way: source.way,
+    version: caller.version, unproved: true,
+  });
+  // The day of the real sign-in stays (R-SES-2).
+  core.sessions.carry(made.id, source.signedInAt);
+  core.limits.markKnown(caller.device, account.id);
+  activity.write(core.db, { account: account.id, kind: "signed-in", by: "user", session: made.id });
+  return { session: made.id, answer: { done: { session: sessionAnswer(account, made.id, source.way, made) } } };
+}
+
 // --- mail --------------------------------------------------------------------
 
 /** One mailed code and link for a sign-in under way. The same work for a known and an unknown address (R-IN-3). */
@@ -514,7 +528,8 @@ export async function changePassword(core: Core, caller: Caller, body: { passwor
     told(core, account, "password-changed");
     // Every session ends, this one too, and this device gets a new one of the same sign-in.
     const made = core.sessions.start({
-      account: account.id, app: caller.app.name, kind: kindOf(caller), device: caller.device, label: now.label, way: now.way,
+      account: account.id, app: caller.app.name, kind: kindOf(caller), device: caller.device, browser: now.browser ?? undefined,
+      label: now.label, way: now.way,
       version: caller.version,
     });
     core.sessions.carry(made.id, now.signedInAt);

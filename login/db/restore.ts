@@ -7,6 +7,8 @@ import * as changes from "../changes";
 import { dropWaiting } from "../mail";
 import { voidAll } from "../mail-actions";
 import { endEverySession } from "../sessions";
+import { endAll as endPasses } from "../passes";
+import { endAll as endTrips } from "../browser";
 import type { Backups } from "../settings";
 import { endAll as endSignIns } from "../sign-in";
 import type { ListedUser, RestoreList } from "../web/restore-list";
@@ -127,6 +129,8 @@ function apply(db: Db, order: Order, madeAt: number): Report {
 
   accounts.allUsed(db);
   endEverySession(db);
+  endPasses(db);
+  endTrips(db);
   endSignIns(db);
   voidAll(db);
   dropWaiting(db);
