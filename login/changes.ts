@@ -8,6 +8,17 @@ const month = 30 * 24 * 60 * 60_000;
 /** The backup number the last restore took; it stands in front of every n, so a number never goes down. */
 const epoch = (db: Db) => Number(db.meta("epoch") ?? 0);
 
+/** On a "new" row: an account the project had before, imported or made again after a restore. */
+export const OLD = "old";
+
+/** The accounts made after `n`, for the hook that follows one. `last` is where the list ends now. */
+export function madeSince(db: Db, n: number): { last: number; made: { n: number; account: string }[] } {
+  const made = db.all<{ n: number; account: string }>(
+    "SELECT n, account_id account FROM changes WHERE n > ? AND kind = 'new' AND detail IS NOT ? ORDER BY n LIMIT 100", n, OLD);
+  const latest = db.get<{ seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'changes'")?.seq ?? 0;
+  return { last: made.length === 100 ? made.at(-1)!.n : latest, made };
+}
+
 /** Inside the transaction of the change itself. */
 export function add(db: Db, change: { kind: Kind; account: string; session?: string; detail?: string }): void {
   db.run("INSERT INTO changes (at, kind, account_id, session_id, detail) VALUES (?, ?, ?, ?, ?)",

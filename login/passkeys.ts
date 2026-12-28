@@ -22,14 +22,18 @@ export const get = (db: Db, id: string) => db.get<Passkey>(`SELECT ${columns} FR
 export const of = (db: Db, account: string) => db.all<Passkey>(`SELECT ${columns} FROM passkeys WHERE account_id = ? ORDER BY added_at, id`, account);
 export const count = (db: Db, account: string) => db.get<{ n: number }>("SELECT count(*) n FROM passkeys WHERE account_id = ?", account)!.n;
 
-/** Whether an app of this kind can show a passkey sheet. On Linux, Windows and Android the button is hidden for now. */
-export const usable = (app: App): boolean => app.kind === "web" || app.kind === "host" || app.kind === "ios" || app.kind === "macos";
+/** Whether an app can show a passkey sheet. An Android app can once its certificate is named; Linux and Windows not yet. */
+export const usable = (app: App): boolean =>
+  app.kind === "web" || app.kind === "host" || app.kind === "ios" || app.kind === "macos" || (app.kind === "android" && !!app.id && !!app.signer);
 
 /** The company's domain is what a passkey belongs to; it is used only on the addresses the settings name (R-WEB-3). */
-export function origins(core: Core): string[] {
+export function origins(core: Pick<Core, "settings">): string[] {
   const apps = core.settings.apps.flatMap((a) => (a.kind === "web" || a.kind === "host" ? [new URL(a.address).origin] : []));
   // An installed app on Apple's systems signs as the domain itself.
-  return [...new Set([loginOrigin(core), `https://${core.settings.domain}`, ...apps])];
+  // An Android app signs as its certificate.
+  const signed = core.settings.apps.flatMap((a) => (a.kind === "android" && a.id && a.signer
+    ? [a.signer].flat().map((s) => `android:apk-key-hash:${Buffer.from(s.replaceAll(":", ""), "hex").toString("base64url")}`) : []));
+  return [...new Set([loginOrigin(core), `https://${core.settings.domain}`, ...apps, ...signed])];
 }
 
 export async function registrationOptions(core: Core, account: { id: string; name: string | null; email: string | null }) {

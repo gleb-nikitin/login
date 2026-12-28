@@ -133,7 +133,7 @@ if (shown) {
     const now = await fetch("/waiting?for=account").then((r) => r.text()).catch(() => "unsure");
     if (now === "unsure" || now === shown.dataset.account) return;
     const panel = document.querySelector(".card");
-    panel.innerHTML = '<p class="notice" role="alert">You switched accounts. Reload this page.</p><button class="button main">Reload</button>';
+    panel.innerHTML = `<p class="notice" role="alert">${"You switched accounts. Reload this page."}</p><button class="button main">${"Reload"}</button>`;
     panel.querySelector("button").onclick = () => location.reload();
   });
 }

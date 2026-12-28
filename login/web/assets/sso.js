@@ -46,7 +46,7 @@ function question(place, from, to, answer) {
   place.textContent = "";
   const heading = document.createElement("h1");
   heading.className = "heading";
-  heading.textContent = `Switch from ${from} to ${to}?`;
+  heading.textContent = "Switch from {from} to {to}?".replace("{from}", () => from).replace("{to}", () => to);
   const button = (text, go, main) => {
     const made = document.createElement("button");
     made.type = "button";
@@ -60,7 +60,7 @@ function question(place, from, to, answer) {
   };
   const both = document.createElement("div");
   both.className = "stack";
-  both.append(button(`Switch to ${to}`, true, true), button(`Stay as ${from}`, false));
+  both.append(button("Switch to {to}".replace("{to}", () => to), true, true), button("Stay as {from}".replace("{from}", () => from), false));
   place.className = "stack";
   place.append(heading, both);
 }

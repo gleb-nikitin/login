@@ -1,5 +1,6 @@
 // What a project tells the login: its settings and hooks, every limit with its default, and the check that refuses to start.
 import type { Letter } from "./mail";
+import type { Words } from "./words";
 
 const minute = 60_000, hour = 60 * minute, day = 24 * hour;
 
@@ -34,8 +35,12 @@ export type App =
   | { name: string; kind: "host"; address: string; key?: string; returns?: string[] }
   /** A web app on another server: it asks the login with its own key. */
   | { name: string; kind: "web"; address: string; key: string; returns?: string[]; allUsers?: boolean }
-  /** An installed app. It gets no key. `id` is its bundle or package id, `signer` what the system checks it by. */
-  | { name: string; kind: Platform; returns?: string[]; id?: string; signer?: string };
+  /**
+   * An installed app. It gets no key. `id` is its bundle or package id, `signer` what the system checks it by: the
+   * ten-character team id of an iPhone or Mac app, the SHA-256 fingerprints of an Android app's certificates
+   * ("AB:CD:…"). With both, the company's domain names the app, for passkeys and mailed links.
+   */
+  | { name: string; kind: Platform; returns?: string[]; id?: string; signer?: string | string[] };
 
 /** What the company was given at each provider. A provider with something missing has no button (R-IN-6). */
 export type ProviderSettings = {
@@ -87,12 +92,32 @@ export type Backups = {
   delete(name: string): Promise<void>;
 };
 
+/** A mail as we wrote it. `kind` says which it is; a "code" mail has a `purpose`, its `code` and its `link`. */
+export type Mail = Letter & { kind: string; purpose?: string; company: string; contact: string; code?: string; link?: string };
+export type NewAccount = {
+  user: string; email?: string; confirmed: boolean; name?: string;
+  /** The app it was made in, the way used, and where the visitor came from (R-SRC-1). */
+  app?: string; way?: string; source?: Record<string, string | number>;
+};
+
 /** The project's own functions. None of them can let anybody in or skip a check. */
 export type Hooks = {
   sendMail(letter: Letter): Promise<void>;
   backups?: Backups;
   /** false: this address may not make an account. */
   maySignUp?(email: string): boolean | Promise<boolean>;
+  /**
+   * Your own words for a sentence of ours, on the pages and in the answers apps show; nothing keeps ours. A sentence
+   * with a name or a number in it arrives filled in, so match it with a pattern.
+   */
+  words?: Words;
+  /** Your own subject and text for a mail; nothing keeps ours. A text without the code or a link of ours is not sent. */
+  mail?(mail: Mail): { subject: string; text: string } | undefined;
+  /**
+   * After an account is made, not for one that was imported. It runs apart from the request and again until it
+   * succeeds, so it may hear of a user twice.
+   */
+  newAccount?(account: NewAccount): void | Promise<void>;
 };
 
 export type Checked = Required<Omit<Settings, "limits" | "backupFolder" | "mailsADay">> & { limits: Limits; backupFolder?: string; mailsADay?: number };
@@ -129,6 +154,9 @@ export function check(settings: Settings, hooks: Hooks): Checked {
   if (typeof hooks.sendMail !== "function") throw new Wrong("sendMail (a hook)", "is missing");
   if (!settings.backupFolder === !hooks.backups) throw new Wrong("backupFolder", "or the hook backups must be given, one of the two");
 
+  for (const name of ["words", "mail", "newAccount"] as const)
+    if (hooks[name] !== undefined && typeof hooks[name] !== "function") throw new Wrong(`${name} (a hook)`, "must be a function");
+
   const webAddress = (name: string, value: string) => {
     let url: URL;
     try {
@@ -152,6 +180,17 @@ export function check(settings: Settings, hooks: Hooks): Checked {
       webAddress(`${at}.address`, app.address);
       // Return addresses of a web app are pages of a web app; an installed app may also use a scheme of its own.
       app.returns?.forEach((r) => webAddress(`${at}.returns`, r));
+    }
+    else {
+      app.returns?.forEach((r) => r.startsWith("https://") && webAddress(`${at}.returns`, r));
+      // A name alone is enough for the sheets and the passes; a signer is for the files on the company's domain.
+      if (app.signer !== undefined) {
+        const signers = [app.signer].flat(), apple = app.kind === "ios" || app.kind === "macos";
+        if (!apple && app.kind !== "android") throw new Wrong(`${at}.signer`, "is only for iPhone, Mac and Android apps");
+        if (!app.id || !/^[A-Za-z0-9._-]+$/.test(app.id)) throw new Wrong(`${at}.id`, "is missing beside the signer");
+        if (apple ? signers.length !== 1 || !/^[A-Z0-9]{10}$/.test(signers[0]!) : !signers.length || !signers.every((s) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/i.test(s)))
+          throw new Wrong(`${at}.signer`, apple ? "must be the ten-character team id" : "must be SHA-256 fingerprints such as AB:CD:…, 32 pairs each");
+      }
     }
     // A host that keeps pages of its own calls with a key, like any other server (R-APP-5).
     if (app.kind === "web" || (app.kind === "host" && app.key !== undefined)) {

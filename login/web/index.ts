@@ -1,4 +1,5 @@
 // createWebKit: the login's pages and "who is this" on a server other than the host, which it asks over the network.
+import { reworded, say, type Words } from "../words";
 import type { Server } from "bun";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -28,6 +29,8 @@ export type WebKitOptions = {
   /** The page a signed-in user comes to. */
   home?: string;
   oneLine?: boolean;
+  /** Your own words for a sentence of ours on these pages, as the hook `words` of the host. */
+  words?: Words;
   /** Hears every change of this app's users (R-APP-3): stop their jobs when an account changes hands. */
   onChange?: (change: Told) => void;
 };
@@ -110,7 +113,7 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
     const cookie = sessionCookie(req);
     const s = cookie ? store.find(cookie) : null;
     if (!s || s.sign_out) return { signedOut: true };
-    if (!isFresh(s.checked_at)) return { noAnswer: true, say: unsure };
+    if (!isFresh(s.checked_at)) return { noAnswer: true, say: options.words ? say(options.words, unsure) : unsure };
     used.add(s.session_id);
     const u = store.user(s.user_id);
     return {
@@ -232,7 +235,7 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
 
   return {
     /** The login's pages on this app's address. null: the request is the app's own. */
-    handle: (req: Request, server?: Server<unknown>) => pages(req, server),
+    handle: async (req: Request, server?: Server<unknown>) => reworded(await pages(req, server), options.words),
     who,
     /** Asks for changes now. The timer calls it every 15 seconds. */
     tick,

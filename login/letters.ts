@@ -44,7 +44,31 @@ function changed(core: Core, to: string, undo: string | undefined): Letter {
   return { to, subject: "Your email address was changed", text: `${lines.join("\n\n")}\n\n${company}\n` };
 }
 
-export function compose(core: Core, step: Step): Letter | null {
+/** The project's words for a mail, if it has some and they keep what the mail is for. */
+function ownWords(core: Core, step: Step, ours: Letter | null): Letter | null {
+  if (!ours || !core.hooks.mail) return ours;
+  const data = step.data as { purpose?: string; code?: string };
+  // What gets somebody in or back: it may move, it may not go missing.
+  const needed = ours.text.match(/https?:\/\/\S+/g) ?? [], link = needed[0];
+  try {
+    const theirs = core.hooks.mail({
+      ...ours, kind: step.letter, ...(data.purpose ? { purpose: data.purpose } : {}), ...(data.code ? { code: data.code } : {}), ...(link ? { link } : {}),
+      company: core.settings.company, contact: core.settings.contact,
+    });
+    if (!theirs) return ours;
+    const coded = !data.code || theirs.text.includes(data.code) || theirs.text.includes(grouped(data.code));
+    if (theirs.subject && theirs.text && coded && needed.every((part) => theirs.text.includes(part)))
+      return { to: ours.to, subject: theirs.subject, text: theirs.text };
+    console.error(`The mail hook's "${step.letter}" mail lacks the code or a link: ours was sent.`);
+  } catch (error) {
+    console.error(`The mail hook failed (${error instanceof Error ? error.name : "Error"}): ours was sent.`);
+  }
+  return ours;
+}
+
+export const compose = (core: Core, step: Step): Letter | null => ownWords(core, step, written(core, step));
+
+function written(core: Core, step: Step): Letter | null {
   const { company, contact } = core.settings, data = step.data as { token?: string; code?: string; purpose?: string; app?: string; why?: string; label?: string; what?: string; known?: boolean; undo?: string; deleteAt?: number; provider?: string; id?: string; at?: number; dueAt?: number };
   const account = accounts.byEmail(core.db, step.to);
   const letter = (subject: string, ...lines: string[]): Letter => ({ to: step.to, subject, text: `${lines.filter(Boolean).join("\n\n")}\n\n${company}\n` });

@@ -1,9 +1,10 @@
 // The commands somebody with access to the server runs: bun login/command.ts <command>. Stop the server before `restore`.
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { openDb } from "./db";
 import { backup, folderBackups } from "./db/backup";
 import { importUsers } from "./db/import";
+import { domainFile, hosts, paths } from "./domain-files";
 import { makeSecretFile, openKeys } from "./db/keys";
 import { mailActions } from "./mail-actions";
 import { setupLink } from "./operator";
@@ -22,6 +23,7 @@ const usage = `bun login/command.ts <command> [--settings login.settings.ts] [--
   backup                  makes a backup now
   restore [<backup>] --lists <file,file|none> --blocked <id,id|none> [--distrust] [--yes]
                           the newest backup unless one is named. Without --yes it only says what would change.
+  domain-files <folder>   writes the files that name your native apps, for the hosts this server does not serve
   list <web.db> <app>     on a server with the web kit: writes what it knows of its users, for a restore`;
 
 class Wrong extends Error {}
@@ -70,6 +72,21 @@ export async function command(args: string[], say: (line: string) => void, load 
     } finally {
       db.close();
     }
+  } else if (name === "domain-files") {
+    if (!argument) throw new Wrong("domain-files needs a folder to write into.");
+    let written = 0;
+    for (const host of hosts(settings)) {
+      for (const path of paths) {
+        const file = domainFile({ settings }, host, path);
+        if (!file) continue;
+        const to = join(argument, host, path);
+        mkdirSync(dirname(to), { recursive: true });
+        writeFileSync(to, JSON.stringify(file, null, 2) + "\n");
+        written++;
+        say(`${to}: publish it at https://${host}${path}, as application/json and without a redirect.`);
+      }
+    }
+    if (!written) say("No app has an id and a signer, so there is nothing to publish.");
   } else if (name === "import") {
     if (!argument) throw new Wrong("import needs the file.");
     // A project brings its users before it ever starts the server.

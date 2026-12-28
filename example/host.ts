@@ -2,13 +2,16 @@
 import { createLogin } from "../login";
 import { esc } from "../login/web/html";
 import { page } from "./page";
+import { pretendProviders } from "./providers";
 import { hostAt, loginAt, photosAt, ports, settings } from "./settings";
 
 const mails: { to: string; subject: string; text: string; at: Date }[] = [];
+// Nobody has keys at Google, Apple or Facebook here: pretend ones answer. A real project gives its own keys in the settings.
+const pretend = pretendProviders(loginAt, loginAt);
 // A real project sends the mail here. The example keeps it, so it can be read at /mailbox.
-const login = await createLogin(settings, {
+const login = await createLogin({ ...settings, providers: pretend.settings }, {
   sendMail: async (letter) => void mails.unshift({ ...letter, at: new Date() }),
-}, { home: "/" });
+}, { home: "/", providers: pretend.options });
 
 const linked = (text: string) => esc(text).replace(/https?:\/\/[^\s<]+/g, (url) => `<a class="as-link" href="${url}">Open the link</a>`);
 
@@ -18,6 +21,9 @@ Bun.serve({
   async fetch(req, server) {
     const answer = await login.handle(req, server); // first, before anything that reads or logs a request
     if (answer) return answer;
+
+    const pretended = pretend.answer(req);
+    if (pretended) return pretended;
 
     const url = new URL(req.url);
     const it = login.who(req);

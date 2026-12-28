@@ -298,7 +298,7 @@ export function makeAgain(db: Db, user: ListedUser): void {
     user.id, email?.trim() ?? null, email === null ? null : normalEmail(email), user.name && fits(user.name) ? user.name : null,
     email !== null && user.confirmed ? db.now() : null, user.confirmed ? db.now() : null, user.changedHands, +!user.confirmed, s.made ?? null,
     s.app ?? null, s.way ?? null, cut(s.utm_source), cut(s.utm_medium), cut(s.utm_campaign), cut(s.utm_term), cut(s.utm_content), cut(s.referrer));
-  changes.add(db, { kind: "new", account: user.id });
+  changes.add(db, { kind: "new", account: user.id, detail: changes.OLD });
   activity.write(db, { account: user.id, kind: "account-made-again", by: "system" });
   if (user.closed || email === null) holdClosed(db, user.id);
 }

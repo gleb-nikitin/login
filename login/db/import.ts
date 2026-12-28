@@ -133,7 +133,7 @@ export function importUsers(db: Db, sessions: Sessions, limits: Limits, apps: Ap
       }
       activity.write(db, { account: line.id, kind: "imported", by: "system" });
       accounts.imported(db, line.id);
-      changes.add(db, { kind: "new", account: line.id });
+      changes.add(db, { kind: "new", account: line.id, detail: changes.OLD });
       done.accounts++;
     }
     if (bad.length) throw new Refused(bad);

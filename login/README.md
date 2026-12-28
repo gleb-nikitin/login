@@ -12,7 +12,8 @@ the account screen (name, confirmation, password, devices, activity), a new addr
 account", closing an account and taking it back, the authenticator app (second step and way back), Google, Apple and
 Facebook (tried against stand-ins, not yet against the providers themselves), web forms, a kit for a second server, a kit for an
 app on the user's computer (Linux, Electron, Tauri), import from an older login, backup and restore, the request log, the
-operator pages with statistics, admin accounts.
+operator pages with statistics, admin accounts, your own wording, a hook after each new account, the files that name your
+native apps.
 
 Not built yet, although `api.json` and `RULES.md` describe it: iPhone and Mac kit.
 
@@ -57,7 +58,27 @@ export default {
 };
 ```
 
-Hooks: `sendMail(letter)` sends one mail (`to`, `subject`, `text`). `maySignUp(email)` may refuse an address.
+Hooks, of which only `sendMail` is needed. None of them can let anybody in or skip a check.
+
+| Hook | Does |
+|---|---|
+| `sendMail(letter)` | sends one mail: `to`, `subject`, `text` |
+| `maySignUp(email)` | `false` refuses an address |
+| `backups` | a place for backups, instead of `backupFolder` |
+| `words(sentence)` | your wording, or another language, for a sentence of ours on the pages and in the answers apps show |
+| `mail(mail)` | your `{ subject, text }` for a mail |
+| `newAccount(account)` | runs after an account is made |
+
+`words` gets one sentence as we wrote it and returns yours, or nothing to keep ours. A sentence with a name or number in
+it arrives filled in (`Try again in 3 minutes.`), so match those with a pattern; a few that a page's script fills carry
+`{from}`, `{to}` or `{domain}`, which yours keeps. A second server takes the same function as the option `words`.
+
+`mail` gets `kind`, `purpose`, `code`, `link`, `company`, `contact` and our `subject` and `text`. A text that drops the code or
+a link of ours is not sent, ours is.
+
+`newAccount` gets `{ user, email?, confirmed, name?, app?, way?, source? }`, within seconds, apart from the request. It runs
+again after a failure, for about an hour, so it may hear of a user twice. It is not told of imported users. An account made
+with a password is not confirmed yet: don't send to an unconfirmed address what its owner did not ask for.
 
 Then:
 
@@ -164,8 +185,24 @@ Apple and Meta and are not under this folder's licence; follow each provider's b
 The buttons are on the forms and the account screen of web apps; nothing to set up beyond HTTPS. Passkeys belong to your
 `domain` for good: change it and everybody makes a new one. They work on addresses under it. For a further domain, browsers
 ask `https://<domain>/.well-known/webauthn`: `login.handle` answers it when your server gets that host, else publish
-`{ "origins": [...] }` there with your app addresses. An iPhone or Mac app makes and signs them with `/api/account/passkey/…`
-and `/api/passkey/…`. Linux, Windows and Android apps of their own show no passkey yet.
+`{ "origins": [...] }` there with your app addresses. An iPhone, Mac or named Android app makes and signs them with
+`/api/account/passkey/…` and `/api/passkey/…`. Linux and Windows apps of their own show no passkey yet.
+
+## Native apps: passkeys and mailed links
+
+Name each released iPhone, Mac or Android app in the settings with what the system checks it by:
+
+```ts
+{ name: "phone", kind: "ios", id: "com.company.app", signer: "ABCDE12345",              // bundle id, Apple team id
+  returns: ["https://app.company.com/phone/mail-link"] },                                // a mailed link opens the app
+{ name: "droid", kind: "android", id: "com.company.app", signer: ["AB:CD:…"] },          // SHA-256 of each signing certificate
+```
+
+`login.handle` then answers `/.well-known/apple-app-site-association` and `assetlinks.json` on your domain and on the hosts
+of those `https` return addresses. For a name your server does not serve, `bun login/command.ts domain-files <folder>` writes
+them: publish them there, as JSON and without a redirect. In the app, add your domain as an associated domain
+(`webcredentials:company.com`, `applinks:…`) or in its asset statements. An Android app shows a passkey only once named so.
+Not yet tried on a phone.
 
 ## Closing and the address
 
@@ -180,7 +217,8 @@ Give the app its return address (`returns`) so the button on the login's page op
 
 ## The example
 
-`bun example/start.ts`, then open `http://app.company.localhost:4701`; the mails are at `/mailbox`. The second web app is at
+`bun example/start.ts`, then open `http://app.company.localhost:4701`; the mails are at `/mailbox`. Google, Apple and Facebook
+are pretend there (`example/providers.ts`): type the address they would send. The second web app is at
 `http://photos.company.localhost:4702`, the Linux app at `http://127.0.0.1:4703`. The example is plain HTTP, which Chrome and
 Firefox accept from a developer's own machine; Safari does not keep the cookies there and needs HTTPS in front.
 

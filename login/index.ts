@@ -8,6 +8,9 @@ import * as browser from "./browser";
 import * as passes from "./passes";
 import { api } from "./api";
 import * as changes from "./changes";
+import { domainFile } from "./domain-files";
+import { follow } from "./follow";
+import { reworded } from "./words";
 import * as operator from "./operator";
 import { changesForHost } from "./server";
 import type { Core } from "./core";
@@ -17,7 +20,6 @@ import { openKeys } from "./db/keys";
 import { compose, loginOrigin } from "./letters";
 import { limitBook } from "./limits";
 import { openLog } from "./log";
-import * as passkeys from "./passkeys";
 import { mailActions } from "./mail-actions";
 import { outbox } from "./mail";
 import { sessions, type Session } from "./sessions";
@@ -28,7 +30,7 @@ import { loginPages } from "./pages";
 import { hostPort } from "./web/host";
 import { webPages } from "./web/kit";
 
-export type { Settings, Hooks } from "./settings";
+export type { Settings, Hooks, Mail, NewAccount } from "./settings";
 export { rememberSource } from "./web/kit";
 export type { HostChanges, HostUser } from "./server";
 
@@ -114,6 +116,8 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
     }
   }
 
+  const newAccounts = follow(core);
+
   let working: Promise<void> | null = null;
   /** Everything that happens without a request. Safe with two copies running: every step is a conditional update. */
   async function work(): Promise<void> {
@@ -122,6 +126,7 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
     operator.applyRecoveries(core);
     await withdraw();
     await core.outbox.sendDue();
+    await newAccounts();
     log.flush();
     const everyMs = settings.backupMinutes * minute;
     const made = await backup(db, settings.folder, store, everyMs);
@@ -160,23 +165,26 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
   const hostApp = host?.name;
   const hostAt = host ? new URL(host.address).hostname : undefined;
 
+  async function route(req: Request, server?: Server<unknown>): Promise<Response | null> {
+    const url = new URL(req.url);
+    // What the company's domain says about its apps, for passkeys and mailed links (R-WEB-3, R-MAIL-2).
+    const file = domainFile(core, url.hostname, url.pathname);
+    if (file) return Response.json(file);
+    const answered = await calls.answer(req, server, url.pathname);
+    if (answered) return answered;
+    // The login's own host name shows only what a mail or a provider needs; the forms are on the host's address.
+    // There is no sign-up on the login's own host name: a page that offers one is the host's.
+    if (url.hostname === settings.loginHost && operatorSite && req.method === "GET" && (url.pathname === "/sign-up" || url.pathname === "/create"))
+      return Response.redirect(`${new URL(host!.address).origin}/sign-up`, 303);
+    if (url.hostname === settings.loginHost && (await forOperators(req, url.pathname))) return operatorSite!(req, server);
+    if (url.hostname === settings.loginHost && (!atHost || url.pathname === "/undo" || url.pathname === "/setup" || url.pathname.startsWith("/provider/return/")))
+      return (await loginPage(req, server)) ?? (operatorSite && operatorPaths.test(url.pathname) ? operatorSite(req, server) : null);
+    return forms && url.hostname === hostAt ? forms(req, server) : null;
+    }
+
   return {
     /** First, before anything that reads or logs a request. null: this request is not for the login. */
-    async handle(req: Request, server?: Server<unknown>): Promise<Response | null> {
-      const url = new URL(req.url);
-      // Which other addresses of yours may use the company's passkeys, where a browser asks for it (R-WEB-3).
-      if (url.pathname === "/.well-known/webauthn" && url.hostname === settings.domain) return Response.json({ origins: passkeys.origins(core) });
-      const answered = await calls.answer(req, server, url.pathname);
-      if (answered) return answered;
-      // The login's own host name shows only what a mail or a provider needs; the forms are on the host's address.
-      // There is no sign-up on the login's own host name: a page that offers one is the host's.
-      if (url.hostname === settings.loginHost && operatorSite && req.method === "GET" && (url.pathname === "/sign-up" || url.pathname === "/create"))
-        return Response.redirect(`${new URL(host!.address).origin}/sign-up`, 303);
-      if (url.hostname === settings.loginHost && (await forOperators(req, url.pathname))) return operatorSite!(req, server);
-      if (url.hostname === settings.loginHost && (!atHost || url.pathname === "/undo" || url.pathname === "/setup" || url.pathname.startsWith("/provider/return/")))
-        return (await loginPage(req, server)) ?? (operatorSite && operatorPaths.test(url.pathname) ? operatorSite(req, server) : null);
-      return forms && url.hostname === hostAt ? forms(req, server) : null;
-    },
+    handle: async (req: Request, server?: Server<unknown>): Promise<Response | null> => reworded(await route(req, server), hooks.words),
     /** Who this request is from, by its access token or the host's own cookie. No waiting. */
     who(req: Request): Who {
       const token = req.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
