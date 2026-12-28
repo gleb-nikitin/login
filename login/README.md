@@ -181,8 +181,9 @@ Every number is in `limits` of your settings (`RULES.md` section K says them all
 - `trustedNetworks: ["203.0.113.0/24"]` names your own addresses, left out of the day's counts.
 - To open one network again, on the server: `bun login/command.ts lift 203.0.113.9`. The status page says how many are
   stopped, and the operators are mailed, once an hour at most.
-- One network asks for 100 mails a day (`networkMailsPerDay`); over it, emailed codes and links are refused there, for
-  every address, until the oldest request is a day old. `lift` and `trustedNetworks` cover this number too.
+- One network asks for 100 mails a day (`networkMailsPerDay`); over it, devices new to an account get no further emailed
+  code or link there until the oldest request is a day old. Those already sent still work, and remembered devices and the
+  confirmation a password sign-up sends are outside this number. `lift` and `trustedNetworks` cover it too.
 
 ## Updates
 
