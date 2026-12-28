@@ -1,5 +1,5 @@
 // The commands somebody with access to the server runs: bun login/command.ts <command>. Stop the server before `restore`.
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { openDb } from "./db";
 import { backup, folderBackups } from "./db/backup";
@@ -72,6 +72,8 @@ export async function command(args: string[], say: (line: string) => void, load 
     }
   } else if (name === "import") {
     if (!argument) throw new Wrong("import needs the file.");
+    // A project brings its users before it ever starts the server.
+    mkdirSync(settings.folder, { recursive: true, mode: 0o700 });
     const keys = openKeys(settings.secretFile), db = openDb(database);
     try {
       const done = importUsers(db, sessions(db, keys, settings.limits), settings.limits, settings.apps, await Bun.file(argument).text());

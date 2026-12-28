@@ -1,3 +1,4 @@
+// The commands somebody with access to the server runs.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -52,6 +53,12 @@ describe("command", () => {
     await expect(run("setup-link", "boss@company.com")).rejects.toThrow("Only --operator makes one.");
     await run("setup-link", "boss@company.com", "--operator");
     expect(said[0]).toMatch(/\nhttps:\/\/login\.company\.com\/setup#[\w-]+$/);
+  });
+
+  test("import works before the server has ever started (R-IMP-1)", async () => {
+    settings.folder = join(w.dir, "never", "made");
+    await run("import", file(rita()));
+    expect(statSync(settings.folder).mode & 0o777).toBe(0o700);
   });
 
   test("secret writes the file once", async () => {
