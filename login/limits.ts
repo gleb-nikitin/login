@@ -30,6 +30,9 @@ export function network(address: string): string {
 /** The first three quarters (/48) of an IPv6 address: a home line has 256 networks of it, a rented server more. */
 const block = (address: string) => (address.includes(":") && !/^::ffff:/i.test(address) ? network(address).split(":").slice(0, 3).join(":") : null);
 
+/** Whose budget of requests an address counts in (R-LIM-11). */
+export const budgetNetworks = (address: string) => ({ own: network(address), wider: block(address) });
+
 /** A clean start or a deletion: no device of the account counts as the user's own any more. */
 export const forgetDevices = (db: Db, account: string, inUse: string | null = null): void =>
   void db.run("DELETE FROM known WHERE account_id = ? AND device_id IS NOT ?", account, inUse);
@@ -69,7 +72,10 @@ export function limitBook(db: Db, keys: Keys, limits: Limits, trustedNetworks: s
   }
 
   /** The counts of one network: its own, and for IPv6 that of its /48 as well, at four times the number. */
-  const networks = (what: string, address: string, max: number, window: number, limit: Limited["limit"]): Count[] => {
+  const networks = (kind: string, address: string, max: number, window: number, limit: Limited["limit"]): Count[] => {
+    // A trusted network's wrong tries are kept under a name of their own: the short counts hold, and the day's stop,
+    // status and warning never see them (R-LIM-10).
+    const what = kind === "wrong" && isTrusted(address) ? "wrong-trusted" : kind;
     const of = (name: string, part: string, most: number): Count => ({ what: name, subject: digest(part), known: false, max: most, window, limit });
     const wider = block(address);
     return [of(what, network(address), max), ...(wider ? [of(`${what}-48`, wider, 4 * max)] : [])];
@@ -123,8 +129,11 @@ export function limitBook(db: Db, keys: Keys, limits: Limits, trustedNetworks: s
       });
     },
 
-    /** One request for a mail to an address (R-LIM-4, R-LIM-5): counted and allowed, or refused. */
-    mail(address: string, from: From): Limited | null {
+    /**
+     * One request for a mail to an address (R-LIM-4, R-LIM-5): counted and allowed, or refused. With `signingIn`, a
+     * network over its day's number is not refused: "accounts-only" says mail goes only to an address with an account.
+     */
+    mail(address: string, from: From, signingIn = false): Limited | "accounts-only" | null {
       const net = digest(network(from.network));
       const email = digest(normalEmail(address));
       const to: Count = { what: "mail", subject: email, known: from.known, max: limits.mailsPerDay, window: day, limit: "R-LIM-4" };
@@ -132,15 +141,17 @@ export function limitBook(db: Db, keys: Keys, limits: Limits, trustedNetworks: s
         const soon = wait({ ...to, max: limits.mailsPerQuarter, window: quarter });
         if (soon > 0) return { limit: "R-LIM-4" as const, waitMs: soon };
         const counts = [to];
+        let spent = false;
         if (!from.known) {
           if (!isTrusted(from.network)) {
             const waitMs = Math.max(0, ...networks("mail-network", from.network, limits.networkMailsPerDay, day, "R-LIM-5").map(wait));
-            if (waitMs > 0) return { limit: "R-LIM-5" as const, waitMs };
+            if (waitMs > 0 && !signingIn) return { limit: "R-LIM-5" as const, waitMs };
+            spent = waitMs > 0;
           }
           counts.push(...networks("mail-network", from.network, limits.networkMails, quarter, "R-LIM-5"));
         }
         const rows = count(counts, net);
-        return Array.isArray(rows) ? null : rows;
+        return !Array.isArray(rows) ? rows : spent ? "accounts-only" : null;
       });
     },
 
@@ -191,8 +202,8 @@ export function limitBook(db: Db, keys: Keys, limits: Limits, trustedNetworks: s
     /** `command.ts lift`: the day's counts of one network start from nothing. Returns how many tries went. */
     lift(address: string): number {
       const wider = block(address);
-      const rows = [["wrong", network(address)], ["mail-network", network(address)],
-        ...(wider ? [["wrong-48", wider], ["mail-network-48", wider]] : [])];
+      const rows = [["wrong", network(address)], ["wrong-trusted", network(address)], ["mail-network", network(address)],
+        ...(wider ? [["wrong-48", wider], ["wrong-trusted-48", wider], ["mail-network-48", wider]] : [])];
       return db.tx(() => rows.reduce((n, [what, part]) => n + db.run("DELETE FROM tries WHERE what = ? AND subject_digest = ?", what!, digest(part!)), 0));
     },
 

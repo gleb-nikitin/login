@@ -291,7 +291,7 @@ function sendCode(core: Core, caller: Caller, u: Under, email: string, purpose: 
   const made = core.mails.create({ purpose, email, app: caller.app.name, device: caller.device, signIn: u.row.id });
   core.outbox.queue({
     letter: "code", to: email, action: made.id, expiresAt: core.db.now() + core.limits.of.mailLife[purpose],
-    data: { token: made.token, code: made.code, purpose, app: caller.app.name, ...(why ? { why } : {}), ...(provider ? { provider } : {}) },
+    data: { token: made.token, code: made.code, purpose, app: caller.app.name, ...(why ? { why } : {}), ...(provider ? { provider } : {}), ...(caller.accountsOnly ? { accountsOnly: true } : {}) },
   });
 }
 
@@ -299,10 +299,12 @@ function sendCode(core: Core, caller: Caller, u: Under, email: string, purpose: 
 export const slowMail = (core: Core): { also?: string } => (mailIsShort(core) ? { also: sentences.mail_slow } : {});
 
 /** Null when a mail may go now, or what to answer. */
-export function mayMail(core: Core, caller: Caller, email: string): Answer | null {
+export function mayMail(core: Core, caller: Caller, email: string, signingIn = true): Answer | null {
   const account = accounts.byEmail(core.db, email);
-  const slow = core.limits.mail(email, from(core, caller, account?.id));
-  if (slow) return limited(slow, "email");
+  const slow = core.limits.mail(email, from(core, caller, account?.id), signingIn);
+  // Over its network's day, a form answers as always, and only an address with an account is mailed (R-LIM-5).
+  if (slow === "accounts-only") caller.accountsOnly = true;
+  else if (slow) return limited(slow, "email");
   const daily = core.settings.mailsADay;
   return daily !== undefined && core.outbox.today() >= daily ? no("limit", sentences.mail_full, { also: "Use another way to sign in." }) : null;
 }

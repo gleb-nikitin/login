@@ -17,12 +17,12 @@ export function address(value: string | null | undefined): string | null {
 
 /**
  * The user's address: from the connection, or from the one header your proxy writes. null: a proxy is named and the
- * request holds no address of it, so it did not come through that proxy. "unknown": there is no proxy and the server
- * was not handed over, so nobody can tell; such a request is counted under no network's budget.
+ * request holds no address of it, so it did not come through that proxy, or there is no proxy and the server was not
+ * handed over: such a request is refused, or everybody would be one network.
  */
 export function addressOf(proxy: string, req: Request, server: Server<unknown> | undefined): string | null {
   if (proxy !== "none") return address(req.headers.get(proxy));
-  return server?.requestIP(req)?.address ?? "unknown";
+  return server?.requestIP(req)?.address ?? null;
 }
 
 /** The most any form or call of ours needs. */
@@ -48,33 +48,46 @@ export async function readBody(req: Request, limit = most): Promise<string | nul
 
 export type Budget = ReturnType<typeof requestBudget>;
 
+/** The network and, for IPv6, the /48 it is part of (R-LIM-11). */
+type Networks = (address: string) => { own: string; wider: string | null };
+
 /**
- * So many requests a minute for one network, in memory: one small entry for each network seen in the last two minutes,
- * and never more than `room` of them (the longest unseen goes first).
+ * So many requests a minute, in memory: one small entry for each network or account seen in the last two minutes, and
+ * never more than `room` of them (the longest unseen goes first). A request that says whose account it is counts for
+ * the account, and for its network at ten times the number, so a carrier's many phones are not one. An IPv6 /48 is
+ * counted beside its networks at four times their number.
  */
-export function requestBudget(perMinute: number, now: () => number, room = 200_000) {
+export function requestBudget(perMinute: number, now: () => number, room = 200_000, networks: Networks = (a) => ({ own: a, wider: null })) {
   const seen = new Map<string, { from: number; n: number }>();
   let swept = now(), refused = 0;
+  /** 0: counted. Else in how many milliseconds this key is taken again; nothing is counted then. */
+  function count(key: string, most: number, at: number): number {
+    let entry = seen.get(key);
+    if (!entry || at - entry.from >= minute) {
+      seen.delete(key);
+      if (seen.size >= room) seen.delete(seen.keys().next().value!);
+      seen.set(key, (entry = { from: at, n: 0 }));
+    }
+    if (entry.n >= most) return entry.from + minute - at;
+    entry.n++;
+    return 0;
+  }
   return {
-    /** 0: taken and counted. Else in how many milliseconds this network is taken again; nothing is counted then. */
-    take(net: string): number {
+    /** 0: taken. Else in how many milliseconds it is taken again. `account`: the call is that signed-in account's. */
+    take(address: string, account?: string): number {
       const at = now();
       if (at - swept >= minute) {
         for (const [key, e] of seen) if (at - e.from >= minute) seen.delete(key);
         swept = at;
       }
-      let entry = seen.get(net);
-      if (!entry || at - entry.from >= minute) {
-        seen.delete(net);
-        if (seen.size >= room) seen.delete(seen.keys().next().value!);
-        seen.set(net, (entry = { from: at, n: 0 }));
-      }
-      if (entry.n >= perMinute) {
-        refused++;
-        return entry.from + minute - at;
-      }
-      entry.n++;
-      return 0;
+      const { own, wider } = networks(address);
+      // What signed-in people send is counted apart from the rest, so neither uses up the other's number.
+      const most = account === undefined ? perMinute : 10 * perMinute, kind = account === undefined ? "" : "in ";
+      const wait = (account === undefined ? 0 : count(`account ${account}`, perMinute, at))
+        || (wider === null ? 0 : count(`${kind}${wider}/48`, 4 * most, at))
+        || count(`${kind}${own}`, most, at);
+      if (wait) refused++;
+      return wait;
     },
     /** How many were turned away since this was asked last. */
     turnedAway(): number {

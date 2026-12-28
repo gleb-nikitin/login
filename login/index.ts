@@ -18,7 +18,7 @@ import { fitting, openDb } from "./db";
 import { backup, folderBackups, opens, overdue, refusal as startRefusal, state, timed } from "./db/backup";
 import { openKeys } from "./db/keys";
 import { compose, loginOrigin, mailIsShort } from "./letters";
-import { limitBook } from "./limits";
+import { budgetNetworks, limitBook } from "./limits";
 import { readBody, requestBudget } from "./front";
 import { openLog } from "./log";
 import { mailActions } from "./mail-actions";
@@ -79,7 +79,7 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
   const core = {
     db, keys, settings, hooks,
     sessions: sessions(db, keys, settings.limits), limits: limitBook(db, keys, settings.limits, settings.trustedNetworks),
-    budget: requestBudget(settings.limits.networkRequestsPerMinute, now), mails: mailActions(db, keys, settings.limits),
+    budget: requestBudget(settings.limits.networkRequestsPerMinute, now, undefined, budgetNetworks), mails: mailActions(db, keys, settings.limits),
   } as Core;
   core.reach = { fetch: options.providers?.fetch ?? ((url, init) => fetch(url, init)), at: options.providers?.at ?? addresses, now };
   core.outbox = outbox(db, keys, {

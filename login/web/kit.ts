@@ -24,7 +24,7 @@ export type Port = {
   home: string;
   network(req: Request, server?: Server<unknown>): string | null;
   /** R-LIM-11, the host's own pages only: 0, or for how long this network is turned away. A server's calls are counted by the login. */
-  take?(network: string, name: string): number;
+  take?(network: string, name: string, account?: string): number;
   /** A page that failed: what and where, never what was sent. Only the host can write it down. */
   fault?(name: string, kind: string, place?: string): void;
   call(path: string, body: object, person: Person, held: Held | null): Promise<{ answer: Answer; device?: string }>;
@@ -189,7 +189,7 @@ export function webPages(port: Port) {
 
   function failed(error: unknown, method: string, path: string): Response {
     // A script's post waits for JSON.
-    const script = method === "POST" && (path === "/login-pass" || path === "/login-trip");
+    const script = method === "POST" && (path === "/login-pass" || path === "/login-trip" || path === "/mail-link");
     const json = (say: string, status: number, more: Record<string, string> = {}) =>
       new Response(JSON.stringify({ say }), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...more } });
     if (error instanceof Flood) {
@@ -256,9 +256,10 @@ export function webPages(port: Port) {
         if (gone) put(COOKIE.gone, pack({ say: gone }), 30 * 24 * 60 * minute);
       }
     }
-    // Somebody signed in is never turned away.
-    if (!held && port.take) {
-      const ms = port.take(network, `${req.method === "POST" ? "form" : "page"} ${path}`);
+    // The account's pages are their account's to count; the sign-in pages count by network, signed in or not.
+    if (port.take) {
+      const account = held && /^\/(account|operator|prove|sign-out|waiting)(\/|$)/.test(path) ? held.user : undefined;
+      const ms = port.take(network, `${req.method === "POST" ? "form" : "page"} ${path}`, account);
       if (ms) throw new Flood(Math.ceil(ms / 1000));
     }
     const step = unpack<Step>(jar[COOKIE.step]) ?? {};

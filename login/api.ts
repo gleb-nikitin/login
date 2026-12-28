@@ -7,7 +7,6 @@ import { loginOrigin } from "./letters";
 import type { Log } from "./log";
 import { Busy } from "./passwords";
 import { address, addressOf, readBody } from "./front";
-import { network as networkPart } from "./limits";
 import { no, refusal, sentences, type Answer } from "./say";
 import * as screen from "./screen";
 import * as web from "./web-calls";
@@ -162,10 +161,10 @@ export function api(core: Core, log: Log) {
     return { answer: refusal("invalid"), fault: { id, kind, place } };
   }
 
-  /** R-LIM-11: one network's calls in a minute. Returns the answer to one too many, or null. Writes no row. */
-  function flood(who: string | null, app: string, name: string, headers: Headers): Answer | null {
-    if (!who || who === "unknown") return null;
-    const ms = core.budget.take(networkPart(who));
+  /** R-LIM-11: the calls of a minute. Returns the answer to one too many, or null. Writes no row. */
+  function flood(who: string | null, app: string, name: string, headers: Headers, account?: string): Answer | null {
+    if (!who) return null;
+    const ms = core.budget.take(who, account);
     if (!ms) return null;
     const wait = Math.ceil(ms / 1000);
     headers.set("retry-after", String(wait));
@@ -272,12 +271,13 @@ export function api(core: Core, log: Log) {
 
       const token = req.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
       const session = token ? core.sessions.byAccess(token) : null;
-      // Somebody signed in is never turned away: a mobile carrier's many phones share one address.
+      // A call that needs a session, and a renewal, is its account's: a mobile carrier's many phones share one address.
+      // Every other call is its network's, signed in or not: a session gives it nothing.
       const refresh = (body as { refresh?: unknown }).refresh;
-      if (!session && !(typeof refresh === "string" && core.sessions.holds(refresh))) {
-        const full = flood(network, appName, name, headers);
-        if (full) return new Response(JSON.stringify(full), { status: 429, headers });
-      }
+      const account = call.needs === "session" ? session?.account
+        : path === "/api/refresh" && typeof refresh === "string" ? core.sessions.holds(refresh) : undefined;
+      const full = flood(network, appName, name, headers, account);
+      if (full) return new Response(JSON.stringify(full), { status: 429, headers });
 
       const device = core.limits.device(req.headers.get("x-device") ?? undefined);
       if (device.token) headers.set("x-device", device.token);

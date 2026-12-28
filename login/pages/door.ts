@@ -1,7 +1,6 @@
 // Before the login's own pages read anything: the request came through your proxy, and its network has not asked too often.
 import type { Server } from "bun";
 import { addressOf } from "../front";
-import { network } from "../limits";
 import type { Core } from "../core";
 import type { Log } from "../log";
 import * as view from "../web/views";
@@ -10,7 +9,7 @@ import * as view from "../web/views";
 export function door(core: Core, log: Log, req: Request, server: Server<unknown> | undefined, name: string): Response | { network: string } {
   const who = addressOf(core.settings.proxy, req, server);
   if (who === null) return new Response("This request was refused.", { status: 403 });
-  const ms = who === "unknown" ? 0 : core.budget.take(network(who));
+  const ms = core.budget.take(who);
   if (!ms) return { network: who };
   log.refused("login", name);
   return tooMany({ company: core.settings.company }, ms);

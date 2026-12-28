@@ -352,7 +352,7 @@ export const stillIn = (look: Look, why: string) =>
 
 /** One network asked too often (R-LIM-11). */
 export const busy = (look: Look) =>
-  page(look, "Please wait", `${title(sentences.too_many)}<a class="button main" href="">Try again</a>`);
+  page(look, "Please wait", `${title(sentences.too_many)}<a class="button main" href="" data-again>Try again</a>`);
 
 /** A page of ours failed. What went wrong is the operators' to read, not the visitor's (R-LOG-2). */
 export const broke = (look: Look) =>

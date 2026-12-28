@@ -168,7 +168,7 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
     } : {}),
     async call(path, body, person, held) {
       // Without an address the login takes no call that counts a try; it is never made up here (R-APP-7).
-      const headers: Record<string, string> = { ...(person.network === "unknown" ? {} : { "x-client-address": person.network }), "user-agent": person.agent };
+      const headers: Record<string, string> = { "x-client-address": person.network, "user-agent": person.agent };
       if (person.device) headers["x-device"] = person.device;
       if (held) {
         const token = await access(held.ref as string, person);

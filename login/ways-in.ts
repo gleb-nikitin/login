@@ -157,7 +157,8 @@ export async function newAddress(core: Core, caller: Caller, body: { email: stri
     const doubts = warnings(email, undefined, body.accept);
     if (doubts.length) return { ask: "accept", warnings: doubts };
     if (account.email && accounts.normalEmail(account.email) === accounts.normalEmail(email)) return { done: {} };
-    const slow = mayMail(core, caller, email);
+    // Not a sign-in: a new address has no account yet, so a network over its day is told so.
+    const slow = mayMail(core, caller, email, false);
     if (slow) return slow;
     if (accounts.taken(core.db, email, account.id)) return refusal("taken", "email");
     // A newer request of this session cancels the older one.

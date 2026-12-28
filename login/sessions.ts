@@ -148,11 +148,12 @@ export function sessions(db: Db, keys: Keys, limits: Limits) {
     },
     byAccess: (token: string) => used(live("s.access_digest = ? AND s.access_until > ?", keys.digest("access", token), db.now())[0]),
     byCookie: (cookie: string) => used(live("s.cookie_digest = ?", keys.digest("cookie", cookie))[0]),
-    /** Whether this is the refresh token of a session that is live: such a call is not counted (R-LIM-11). Changes nothing. */
-    holds(token: string): boolean {
-      if (!marked("refresh", token)) return false;
+    /** The account of a live session's refresh token: its renewals count for that account (R-LIM-11). Changes nothing. */
+    holds(token: string): string | undefined {
+      if (!marked("refresh", token)) return;
       const [id = "", , family = ""] = token.split(".");
-      return live("s.id = ?", id)[0]?.family_digest === keys.digest("family", family);
+      const r = live("s.id = ?", id)[0];
+      return r && r.family_digest === keys.digest("family", family) ? r.account_id : undefined;
     },
     ours: (token: string) => ["refresh", "access", "cookie"].some((kind) => marked(kind, token)),
     list: (account: string) => live("s.account_id = ?", account).map(session),

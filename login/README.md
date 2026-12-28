@@ -134,7 +134,7 @@ The limits count by the user's network address, so the address has to be true.
    installing, sign in as an operator and open the status page: the address it shows must be your own.
 3. The proxy ends HTTPS, sends every http request on to https, and sends `Strict-Transport-Security`.
 4. `Bun.serve({ maxRequestBodySize: 1_048_576, development: false, ... })`, unless your own routes need more, and the
-   same size limit in the proxy. Hand `server` to `handle`; without a proxy it is where the address comes from.
+   same size limit in the proxy. Hand `server` to `handle`; without a proxy it is where the address comes from, and a request is refused (403) without it.
 5. Timeouts for slow requests and a coarse rate limit per address as a first wall. Bans at the firewall, and a CDN
    against attacks too large for one server, belong here too.
 
@@ -143,7 +143,9 @@ Caddy (in front of port 3000; it sets `X-Forwarded-For` itself and drops what th
 ```
 app.company.com, login.company.com {
   header Strict-Transport-Security "max-age=31536000"
-  request_body { max_size 1MB }
+  request_body {
+    max_size 1MB
+  }
   reverse_proxy 127.0.0.1:3000
 }
 ```
@@ -169,16 +171,18 @@ server {
 
 Every number is in `limits` of your settings (`RULES.md` section K says them all).
 
-- One network may make 600 calls, form posts and page views a minute (`networkRequestsPerMinute`); files are not
-  counted, and neither is anybody signed in. One too many answers 429 with `Retry-After`.
+- One network may make 600 calls, form posts and page views a minute (`networkRequestsPerMinute`) that need no
+  session, signed in or not; files are not counted. What needs a session, and a renewal, counts 600 a minute for its
+  account and ten times that for its network, so a carrier's many phones are not one. An IPv6 /48 is counted as well,
+  at four times either number. One too many answers 429 with `Retry-After`.
 - After 100 wrong tries of one network in 24 hours (`networkWrongPerDay`), devices new to an account can't type a
   password, or an authenticator code on its own, from there until the oldest of the 100 is a day old. A mailed link and
   code, passkeys, Google, Apple, Facebook and people's own devices still work.
 - `trustedNetworks: ["203.0.113.0/24"]` names your own addresses, left out of the day's counts.
 - To open one network again, on the server: `bun login/command.ts lift 203.0.113.9`. The status page says how many are
   stopped, and the operators are mailed, once an hour at most.
-- One network asks for 100 mails a day at most (`networkMailsPerDay`). With `mailsADay` set, the last fifth of the number
-  is kept for accounts that exist.
+- One network asks for 100 mails a day (`networkMailsPerDay`); over it, its sign-in forms answer as always and mail
+  only addresses that have an account. With `mailsADay` set, the last fifth of the number is kept for accounts too.
 
 ## Updates
 
@@ -354,9 +358,18 @@ A setting, an app's field, a kind, a provider or a hook the login doesn't know s
 is not taken in silence.
 
 The database keeps a check value of the secret file. Started with another one, the login refuses: everybody would be
-signed out and every authenticator code would read as wrong. Put the old file back. If it is lost for good,
-`bun login/command.ts forget-secret` and start again: everybody signs in anew, authenticator apps are set up again, every
-device counts as new, and you enter the providers' secrets again.
+signed out and every authenticator code would read as wrong. Put the old file back. The check value is written at the
+first start of 1.1.0, so **updating from an older version, make that first start with the file you have been using.**
+
+If the file is lost for good, run these two and start again:
+
+```sh
+bun login/command.ts forget-secret   # lets the database take another file
+bun login/command.ts secret          # writes a new one; it never writes over a file
+```
+
+Everybody signs in anew, authenticator apps are set up again, every device counts as new, and you enter the providers'
+secrets again.
 
 ## Backup and restore
 

@@ -32,4 +32,6 @@ export type Caller = {
   session: Session | null;
   /** The host's own pages: a session they start is held by a cookie instead of tokens. */
   cookie?: boolean;
+  /** Set while the call runs: its network has had its day of mails, so only accounts are mailed (R-LIM-5). */
+  accountsOnly?: boolean;
 };

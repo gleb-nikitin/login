@@ -4,12 +4,14 @@ import { afterEach, expect } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Server } from "bun";
 import { makeSecretFile, randomToken } from "../db/keys";
 import { openDb } from "../db";
 import { backup, folderBackups } from "../db/backup";
 import { restore } from "../db/restore";
 import { createLogin } from "../index";
 import type { Letter } from "../mail";
+import type { Settings } from "../settings";
 import { createWebKit } from "../web";
 import { minute } from "./support";
 import type { standIn } from "./provider-stand";
@@ -160,7 +162,7 @@ export function browser(sites: Record<string, Handle>, kind: { drops?: boolean }
   return { send, post, jar, asks, joined, visit };
 }
 
-export async function world(options: { home?: string; more?: boolean; onChange?: (change: { kind: string; user: string }) => void; providers?: ReturnType<typeof standIn> } = { home: "/" }) {
+export async function world(options: { home?: string; more?: boolean; onChange?: (change: { kind: string; user: string }) => void; providers?: ReturnType<typeof standIn>; limits?: Settings["limits"] } = { home: "/" }) {
   const dir = mkdtempSync(join(tmpdir(), "login-web-"));
   let at = Date.UTC(2026, 0, 1);
   const clock = { now: () => at, wait: (ms: number) => void (at += ms) };
@@ -178,6 +180,7 @@ export async function world(options: { home?: string; more?: boolean; onChange?:
       ...(options.more ? [{ name: "gallery", kind: "web" as const, address: GALLERY, key: keys.gallery }, { name: "shop", kind: "web" as const, address: SHOP, key: keys.shop }] : []),
     ],
     providers: options.providers?.settings,
+    limits: options.limits,
   }, { sendMail: async (letter) => void mails.push(letter) }, { now: clock.now, timer: false, home: options.home, providers: options.providers && { fetch: options.providers.fetch } });
   if (options.providers) options.providers.clock = clock.now;
   let login = await make();
@@ -218,9 +221,11 @@ export async function world(options: { home?: string; more?: boolean; onChange?:
     await login.stop();
     rmSync(dir, { recursive: true, force: true });
   });
+  // The app on the user's computer has no proxy: its server says who connected.
+  const direct = { requestIP: () => ({ address: "127.0.0.1", family: "IPv4", port: 1 }) } as unknown as Server<unknown>;
   const sites = {
     [HOST]: (r: Request) => login.handle(r), [LOGIN]: (r: Request) => login.handle(r),
-    [PHOTOS]: (r: Request) => photos.handle(r), [FILES]: (r: Request) => files.handle(r),
+    [PHOTOS]: (r: Request) => photos.handle(r), [FILES]: (r: Request) => files.handle(r, direct),
     ...(options.more ? { [GALLERY]: (r: Request) => gallery!.handle(r), [SHOP]: (r: Request) => shop!.handle(r) } : {}),
   };
   const mail = async (to = "rita@company.com") => {

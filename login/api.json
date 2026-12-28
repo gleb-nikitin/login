@@ -6841,6 +6841,10 @@
      "request": {
       "type": "string",
       "description": "Name of this request, for the operator."
+     },
+     "flood": {
+      "type": "boolean",
+      "description": "With limit: every call of this network is turned away for wait seconds, whatever it asks."
      }
     },
     "additionalProperties": false,

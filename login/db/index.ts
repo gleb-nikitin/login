@@ -55,6 +55,6 @@ export function fitting(db: Db, keys: Keys): void {
   if (kept === undefined) db.tx(() => db.setMeta("secret_check", value));
   else if (kept !== value)
     throw new Error("This is not the secret file the database was made with. Put the old one back (setting secretFile). "
-      + "If it is lost for good: bun login/command.ts forget-secret, after reading what it costs in the guide.");
+      + "If it is lost for good: bun login/command.ts forget-secret, then bun login/command.ts secret, after reading what they cost in the guide.");
 }
 export const forgetSecret = (db: Db): void => void db.tx(() => db.run("DELETE FROM meta WHERE key = 'secret_check'"));

@@ -120,13 +120,19 @@ const link = document.querySelector("[data-link]");
 if (link) {
   const token = location.hash.slice(1);
   history.replaceState(null, "", location.pathname);
-  fetch(location.pathname, { method: "POST", body: new URLSearchParams({ form: link.dataset.link, token }) })
+  const lost = () => (link.textContent = "Something went wrong. Open the link from your mail again.");
+  const hand = () => fetch(location.pathname, { method: "POST", body: new URLSearchParams({ form: link.dataset.link, token }) })
     .then((r) => r.json())
     .then((answer) => {
       if (answer.next) return location.replace(answer.next);
-      link.innerHTML = answer.panel;
+      if (answer.panel) return (link.innerHTML = answer.panel);
+      // Turned away for now: the token is only in this page's memory, so the next try is offered here.
+      link.innerHTML = `<p class="notice" role="alert"></p><button type="button" class="button main">Try again</button>`;
+      link.querySelector("p").textContent = answer.say;
+      link.querySelector("button").onclick = hand;
     })
-    .catch(() => (link.textContent = "Something went wrong. Open the link from your mail again."));
+    .catch(lost);
+  hand();
 }
 
 // A tab that comes to the front asks in the background, and covers itself only if the account ended or changed (R-SES-9).
@@ -141,6 +147,14 @@ if (shown) {
     panel.querySelector("button").onclick = () => location.reload();
   });
 }
+
+// "Try again" on the page one network gets for asking too often: an empty address would drop what stands behind the "#",
+// which is a mailed link's token.
+document.querySelector("[data-again]")?.addEventListener("click", (e) => {
+  if (!location.hash) return;
+  e.preventDefault();
+  location.reload();
+});
 
 // A button that copies what it names; without scripts it stays hidden.
 for (const button of document.querySelectorAll("button[data-copy]")) {

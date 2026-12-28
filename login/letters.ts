@@ -73,7 +73,7 @@ export const mailIsShort = (core: Core): boolean =>
 export const compose = (core: Core, step: Step): Letter | null => ownWords(core, step, written(core, step));
 
 function written(core: Core, step: Step): Letter | null {
-  const { company, contact } = core.settings, data = step.data as { token?: string; code?: string; purpose?: string; app?: string; why?: string; label?: string; what?: string; known?: boolean; undo?: string; stopped?: number; refused?: number; deleteAt?: number; provider?: string; id?: string; at?: number; dueAt?: number };
+  const { company, contact } = core.settings, data = step.data as { token?: string; code?: string; purpose?: string; app?: string; why?: string; label?: string; what?: string; known?: boolean; undo?: string; stopped?: number; refused?: number; accountsOnly?: boolean; deleteAt?: number; provider?: string; id?: string; at?: number; dueAt?: number };
   const account = accounts.byEmail(core.db, step.to);
   const letter = (subject: string, ...lines: string[]): Letter => ({ to: step.to, subject, text: `${lines.filter(Boolean).join("\n\n")}\n\n${company}\n` });
   if (step.letter === "new-device")
@@ -131,6 +131,9 @@ function written(core: Core, step: Step): Letter | null {
   // A code asked for at an address that was just given up brings the notice again (R-ACC-2).
   const held = !account && data.purpose !== "new-address" && accounts.holder(core.db, core.keys, step.to);
   if (held) return changed(core, step.to, held.id);
+
+  // Its network has asked for its day's number of mails: an address with an account is still mailed (R-LIM-5).
+  if (!account && data.accountsOnly) return null;
 
   // Near the day's number, what is left is kept for people who have an account (R-LIM-12).
   if (!account && data.purpose !== "new-address" && mailIsShort(core)) return null;

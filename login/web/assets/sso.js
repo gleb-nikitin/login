@@ -109,7 +109,7 @@ if (arrival) {
     // "Stay" and another domain's redirect set nothing here.
     if (answer.next) return same && fields.go !== "" && !fields.trip ? goOn(login, app, answer.next) : location.replace(answer.next);
     if (answer.ask) return question(arrival, answer.ask.from, answer.ask.to, (go) => take({ switch: answer.ask.switch, go: go ? "1" : "" }));
-    say(arrival, answer.say);
+    say(arrival, answer.say, () => take(fields).catch(failed));
   };
   const start = async () => {
     if (!same) return take({ pass, trip: "1" });
@@ -129,9 +129,10 @@ if (arrival) {
 const back = document.querySelector("[data-return]");
 if (back) {
   const code = new URLSearchParams(location.search).get("code") ?? "";
-  own("/login-trip", { form: back.dataset.return, code })
-    .then((answer) => location.replace(answer.next))
+  const take = () => own("/login-trip", { form: back.dataset.return, code })
+    .then((answer) => (answer.next ? location.replace(answer.next) : say(back, answer.say, take)))
     .catch(() => say(back, "Something went wrong. Go back and try again."));
+  take();
 }
 
 // A page opened without a session asks in the background who is signed in in this browser. A public page is already shown.
