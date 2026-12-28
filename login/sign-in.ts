@@ -6,7 +6,6 @@ import type { Core, Caller } from "./core";
 import type { Db } from "./db";
 import { randomToken } from "./db/keys";
 import { hints, warnings } from "./hints";
-import { mailIsShort } from "./letters";
 import * as passkeys from "./passkeys";
 import * as passwords from "./passwords";
 import { limited, no, refusal, sentences, type Answer } from "./say";
@@ -128,7 +127,7 @@ function ask(core: Core, caller: Caller, u: Under, step: string, more: { why?: s
   if (caller.version < 1) return refused(core, u, refusal("update_app"));
   u.row.ask = step;
   keep(core, u, step);
-  return { ask: step, signIn: u.secret, ...more, ...(step === "code" ? slowMail(core, caller) : {}) };
+  return { ask: step, signIn: u.secret, ...more };
 }
 
 // --- the table of spec §3.1 --------------------------------------------------
@@ -291,24 +290,15 @@ function sendCode(core: Core, caller: Caller, u: Under, email: string, purpose: 
   const made = core.mails.create({ purpose, email, app: caller.app.name, device: caller.device, signIn: u.row.id });
   core.outbox.queue({
     letter: "code", to: email, action: made.id, expiresAt: core.db.now() + core.limits.of.mailLife[purpose],
-    data: { token: made.token, code: made.code, purpose, app: caller.app.name, ...(why ? { why } : {}), ...(provider ? { provider } : {}), ...(caller.accountsOnly ? { accountsOnly: true } : {}) },
+    data: { token: made.token, code: made.code, purpose, app: caller.app.name, ...(why ? { why } : {}), ...(provider ? { provider } : {}) },
   });
 }
 
-/**
- * Said with every form that waits for a mail, whether or not the address has an account: the company's mail is nearly
- * used up, or this network's number of mails for the day is (R-LIM-12, R-LIM-5, R-IN-3).
- */
-export const slowMail = (core: Core, caller: Caller): { also?: string } =>
-  mailIsShort(core) || caller.accountsOnly ? { also: sentences.mail_slow } : {};
-
 /** Null when a mail may go now, or what to answer. */
-export function mayMail(core: Core, caller: Caller, email: string, signingIn = true): Answer | null {
+export function mayMail(core: Core, caller: Caller, email: string): Answer | null {
   const account = accounts.byEmail(core.db, email);
-  const slow = core.limits.mail(email, from(core, caller, account?.id), signingIn);
-  // Over its network's day, a form answers as always, and only an address with an account is mailed (R-LIM-5).
-  if (slow === "accounts-only") caller.accountsOnly = true;
-  else if (slow) return limited(slow, "email");
+  const slow = core.limits.mail(email, from(core, caller, account?.id));
+  if (slow) return limited(slow, "email");
   const daily = core.settings.mailsADay;
   return daily !== undefined && core.outbox.today() >= daily ? no("limit", sentences.mail_full, { also: "Use another way to sign in." }) : null;
 }
@@ -704,7 +694,7 @@ export async function confirmAddress(core: Core, caller: Caller): Promise<Answer
   if (slow) return slow;
   return core.db.tx(() => {
     sendConfirm(core, caller, account.id, account.email!, caller.session!.id);
-    return { ask: "code", ...slowMail(core, caller) };
+    return { ask: "code" };
   });
 }
 

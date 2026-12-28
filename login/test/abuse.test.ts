@@ -363,57 +363,41 @@ describe("a network with many wrong tries (R-LIM-10)", () => {
 });
 
 describe("mail cannot be used up by strangers (R-LIM-5, R-LIM-12)", () => {
-  test("over a network's day of mails, an address with an account is still mailed, others not, and all read the same (R-LIM-5)", async () => {
+  test("a hundred requests a day from one network, for every address", async () => {
     const h = await open({ settings: { limits: { networkMailsPerDay: 4, networkMails: 100 } } });
     await account(h);
-    const ask = (email: string, purpose?: "reset") => h.call("/api/sign-in/code", { email, ...(purpose ? { purpose } : {}) }, { network: "203.0.113.9", device: "shared" });
-    const within = await ask("m0@elsewhere.org");
-    for (let i = 1; i < 4; i++) await ask(`m${i}@elsewhere.org`);
-    h.at.now += minute;
-    await h.login.tick();
-    const before = h.mails.length;
-    const unknown = await ask("late@elsewhere.org"), known = await ask("rita@company.com", "reset");
-    // The same answer for both, the one within the number gave, and the word that mail is slow.
-    for (const answer of [unknown, known]) expect(Object.keys(answer).sort()).toEqual([...Object.keys(within), "also"].sort());
-    await h.login.tick();
-    expect(h.mails.slice(before).map((m) => m.to)).toEqual(["rita@company.com"]);
-    expect((await h.call("/api/code", { signIn: known.signIn, code: h.code("rita@company.com") }, { network: "203.0.113.9", device: "shared" })).no).toBeUndefined();
-  });
-
-  test("over a network's day of mails, every form that waits for one says mail is slow, account or not (R-LIM-12)", async () => {
-    const h = await open({ settings: { limits: { networkMailsPerDay: 1 } } });
-    await account(h);
-    const net = { network: "203.0.113.9", device: "shared" };
-    expect((await h.call("/api/sign-in/code", { email: "first@elsewhere.org" }, net)).also).toBeUndefined();
-    const slow = "Mail is slow today. If nothing comes, use a password or another way.";
-    for (const email of ["new@elsewhere.org", "rita@company.com"]) {
-      expect((await h.call("/api/sign-up", { email }, net)).also).toBe(slow);
-      const asked = await h.call("/api/sign-in/code", { email }, net);
-      expect(asked.also).toBe(slow);
-      expect((await h.call("/api/sign-in/code", { signIn: asked.signIn }, net)).also).toBe(slow);
+    const ask = (email: string) => h.call("/api/sign-in/code", { email }, { network: "203.0.113.9", device: "stranger" });
+    for (let i = 0; i < 4; i++) expect((await ask(`m${i}@elsewhere.org`)).ask).toBe("code");
+    for (const email of ["late@elsewhere.org", "rita@company.com"]) {
+      const over = await ask(email);
+      expect(over).toMatchObject({ no: "limit", also: "Too many requests from here." });
+      expect(over.say).toMatch(/^Try again in \d+ hours\.$/);
     }
   });
 
-  test("the last fifth of the day is for accounts that exist, the screen says the same to all, the operators hear once", async () => {
+  test("a send again that a day's number refuses leaves the mail that came usable", async () => {
+    for (const settings of [{ limits: { networkMailsPerDay: 1 } }, { mailsADay: 1 }]) {
+      const h = await open({ settings });
+      const net = { network: "203.0.113.9", device: "new" };
+      const first = await h.call("/api/sign-up", { email: "new@elsewhere.org" }, net);
+      await h.login.tick();
+      const code = h.code("new@elsewhere.org");
+      h.at.now += 30_000;
+      expect((await h.call("/api/sign-in/code", { signIn: first.signIn }, net)).no).toBe("limit");
+      await h.login.tick();
+      expect(h.mails.filter((m) => m.to === "new@elsewhere.org")).toHaveLength(1);
+      expect((await h.call("/api/code", { signIn: first.signIn, code }, net)).no).toBeUndefined();
+    }
+  });
+
+  test("the operators hear once when four fifths of the day's number are gone", async () => {
     const h = await open({ settings: { mailsADay: 10 } });
-    await account(h);
     for (let i = 0; i < 9; i++) {
       await h.call("/api/sign-in/code", { email: `m${i}@elsewhere.org` }, { network: `203.0.113.${i}`, device: `s${i}` });
       await h.login.tick();
     }
-    const strangers = () => h.mails.filter((m) => m.to.endsWith("@elsewhere.org")).length;
-    const sent = strangers();
-    expect(sent).toBeLessThan(9);
-    const unknown = await h.call("/api/sign-in/code", { email: "late@elsewhere.org" }, { network: "203.0.113.90", device: "late" });
-    const known = await h.call("/api/sign-in/code", { email: "rita@company.com" }, { network: "203.0.113.91", device: "late2" });
-    for (const answer of [unknown, known]) expect(answer).toMatchObject({ ask: "code", also: "Mail is slow today. If nothing comes, use a password or another way." });
-    const before = h.mails.length;
-    h.at.now += minute;
-    await h.login.tick();
-    await h.login.tick();
-    expect(h.mails.slice(before).map((m) => m.to)).toContain("rita@company.com");
-    expect(strangers()).toBe(sent);
     h.at.now += 2 * 60 * minute;
+    await h.login.tick();
     await h.login.tick();
     expect(h.mails.filter((m) => m.subject === "The day's mail is nearly used up")).toHaveLength(1);
   });

@@ -181,8 +181,8 @@ Every number is in `limits` of your settings (`RULES.md` section K says them all
 - `trustedNetworks: ["203.0.113.0/24"]` names your own addresses, left out of the day's counts.
 - To open one network again, on the server: `bun login/command.ts lift 203.0.113.9`. The status page says how many are
   stopped, and the operators are mailed, once an hour at most.
-- One network asks for 100 mails a day (`networkMailsPerDay`); over it, its sign-in forms answer as always and mail
-  only addresses that have an account, and tell everyone there that mail is slow today. With `mailsADay` set, the last fifth of the number is kept for accounts too.
+- One network asks for 100 mails a day (`networkMailsPerDay`); over it, emailed codes and links are refused there, for
+  every address, until the oldest request is a day old. `lift` and `trustedNetworks` cover this number too.
 
 ## Updates
 

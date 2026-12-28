@@ -6958,10 +6958,6 @@
       "type": "boolean",
       "description": "With ask: code for a new address, whether the old one will be able to undo the change."
      },
-     "also": {
-      "type": "string",
-      "description": "With ask: code, a line to show beside it: the login's mail is slow today."
-     },
      "email": {
       "type": "string",
       "description": "With ask: email, an address to fill in, if the provider sent one. With ask: code and why: provider, the address the mail went to."

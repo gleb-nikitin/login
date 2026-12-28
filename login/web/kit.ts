@@ -66,8 +66,6 @@ const minute = 60, year = 365 * 24 * 60 * minute;
 /** What a sign-in under way needs from one page to the next. Kept by the browser that began it. */
 type Step = {
   signIn?: string; email?: string; next?: string;
-  /** The login's mail is slow today: said beside the code field (R-LIM-12). */
-  slow?: string;
   /** Of a provider sign-in: the secret whose digest the login got (PKCE). */
   verifier?: string;
   purpose?: "sign-in" | "sign-up" | "reset" | "confirm" | "common" | "prove" | "new-address" | "tie";
@@ -328,7 +326,6 @@ export function webPages(port: Port) {
       if (!("ask" in answer)) return null;
       const next: Step = { ...at, signIn: answer.signIn ?? at.signIn };
       if (answer.ask === "code") {
-        next.slow = answer.also;
         if (answer.why === "common_password") next.purpose = "common";
         if (answer.why === "provider") Object.assign(next, { purpose: "tie", email: answer.email });
         keepStep(next);
@@ -517,7 +514,7 @@ export function webPages(port: Port) {
     const checkMail = (more: { error?: string; said?: string } = {}, status = 200) =>
       html(view.checkMail(look, {
         token: formToken, email: step.email ?? "", purpose: step.purpose ?? "sign-in", undo: step.undo,
-        old: step.purpose === "new-address" && held ? held.email ?? held.emailUnconfirmed : undefined, slow: step.slow, ...more,
+        old: step.purpose === "new-address" && held ? held.email ?? held.emailUnconfirmed : undefined, ...more,
       }), status);
     const signInAgain = () => {
       drop(COOKIE.step);

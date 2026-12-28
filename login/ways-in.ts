@@ -13,7 +13,7 @@ import { forgetDevices } from "./limits";
 import { warnings } from "./hints";
 import { endByHand } from "./letters";
 import { voidAt, voidFor, voidOfSession } from "./mail-actions";
-import { endFor, fresh, mayMail, slowMail } from "./sign-in";
+import { endFor, fresh, mayMail } from "./sign-in";
 import { qrOf } from "./web/html";
 
 /** One change, in one transaction, by a session that still holds and has proved itself lately. */
@@ -157,8 +157,7 @@ export async function newAddress(core: Core, caller: Caller, body: { email: stri
     const doubts = warnings(email, undefined, body.accept);
     if (doubts.length) return { ask: "accept", warnings: doubts };
     if (account.email && accounts.normalEmail(account.email) === accounts.normalEmail(email)) return { done: {} };
-    // Not a sign-in: a new address has no account yet, so a network over its day is told so.
-    const slow = mayMail(core, caller, email, false);
+    const slow = mayMail(core, caller, email);
     if (slow) return slow;
     if (accounts.taken(core.db, email, account.id)) return refusal("taken", "email");
     // A newer request of this session cancels the older one.
@@ -168,7 +167,7 @@ export async function newAddress(core: Core, caller: Caller, body: { email: stri
       letter: "code", to: email, action: made.id, expiresAt: core.db.now() + core.limits.of.mailLife["new-address"],
       data: { token: made.token, code: made.code, purpose: "new-address", app: caller.app.name },
     });
-    return { ask: "code", undo: undoable(core, account, s), ...slowMail(core, caller) };
+    return { ask: "code", undo: undoable(core, account, s) };
   });
 }
 

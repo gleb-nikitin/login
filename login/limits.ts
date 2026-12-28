@@ -129,11 +129,8 @@ export function limitBook(db: Db, keys: Keys, limits: Limits, trustedNetworks: s
       });
     },
 
-    /**
-     * One request for a mail to an address (R-LIM-4, R-LIM-5): counted and allowed, or refused. With `signingIn`, a
-     * network over its day's number is not refused: "accounts-only" says mail goes only to an address with an account.
-     */
-    mail(address: string, from: From, signingIn = false): Limited | "accounts-only" | null {
+    /** One request for a mail to an address (R-LIM-4, R-LIM-5): counted and allowed, or refused. */
+    mail(address: string, from: From): Limited | null {
       const net = digest(network(from.network));
       const email = digest(normalEmail(address));
       const to: Count = { what: "mail", subject: email, known: from.known, max: limits.mailsPerDay, window: day, limit: "R-LIM-4" };
@@ -141,17 +138,15 @@ export function limitBook(db: Db, keys: Keys, limits: Limits, trustedNetworks: s
         const soon = wait({ ...to, max: limits.mailsPerQuarter, window: quarter });
         if (soon > 0) return { limit: "R-LIM-4" as const, waitMs: soon };
         const counts = [to];
-        let spent = false;
         if (!from.known) {
           if (!isTrusted(from.network)) {
             const waitMs = Math.max(0, ...networks("mail-network", from.network, limits.networkMailsPerDay, day, "R-LIM-5").map(wait));
-            if (waitMs > 0 && !signingIn) return { limit: "R-LIM-5" as const, waitMs };
-            spent = waitMs > 0;
+            if (waitMs > 0) return { limit: "R-LIM-5" as const, waitMs };
           }
           counts.push(...networks("mail-network", from.network, limits.networkMails, quarter, "R-LIM-5"));
         }
         const rows = count(counts, net);
-        return !Array.isArray(rows) ? rows : spent ? "accounts-only" : null;
+        return Array.isArray(rows) ? null : rows;
       });
     },
 

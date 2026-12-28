@@ -32,7 +32,6 @@ export const sentences = {
   email_long: "That address is too long.",
   busy: "Busy. Try again in a moment.",
   mail_full: "No more mail today.",
-  mail_slow: "Mail is slow today. If nothing comes, use a password or another way.",
   too_many: "Too many requests from here. Try again in a minute.",
   stopped_here: "Too many wrong tries from here. Get a code by email.",
   existed: "This account already existed. You can set a password.",
