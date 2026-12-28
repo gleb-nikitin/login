@@ -1,4 +1,5 @@
 // The screens of the web kit, as HTML. They show what an answer asks for and know no rules.
+import { sentences } from "../say";
 import type { Warning } from "../hints";
 import { alert, ASSETS, back, emailField, entered, esc, field, hidden, page, status, title, type Look } from "./html";
 
@@ -121,6 +122,8 @@ export type CheckMail = Form & {
   email: string;
   purpose: "sign-in" | "sign-up" | "reset" | "confirm" | "common" | "prove" | "new-address" | "tie";
   error?: string; said?: string;
+  /** The login's mail is slow today (R-LIM-12). */
+  slow?: string;
   /** Of a new address: the old one will get "Undo this change". */
   undo?: boolean; old?: string;
 };
@@ -142,8 +145,8 @@ export function checkMail(look: Look, o: CheckMail) {
   return page(look, "Check your mail", `${from}${title("Check your mail")}
 <p>${told}</p>
 ${purpose === "new-address" && o.old ? `<p class="quiet">${o.undo ? "The old address will get an “Undo this change” link, good for 7 days." : "The old address will only get a notice. There is no undo."}</p>` : ""}
-${status(o.said)}
-<p class="quiet" data-waiting="${purpose === "confirm" ? "confirm" : purpose === "new-address" ? "address" : "step"}" role="status">Waiting for your click, or type the code.</p>
+${status(o.said)}${o.slow ? `<p class="notice" role="status">${esc(o.slow)}</p>` : ""}
+<p class="quiet" data-waiting="${purpose === "confirm" ? "confirm" : purpose === "new-address" ? "address" : "step"}" data-minutes="${purpose === "confirm" ? 1440 : purpose === "reset" ? 30 : 10}" role="status">Waiting for your click, or type the code.</p>
 ${form(o, purpose === "confirm" ? "/account/confirm/code" : purpose === "new-address" ? "/account/email/code" : "/code", `${field({ name: "code", label: "Code", autocomplete: "one-time-code", focus: true, code: true, invalid: !!o.error, note: esc(o.error ?? "") })}
 <button class="button main">${purpose === "new-address" ? "Change email" : purpose === "confirm" ? "Confirm email" : purpose === "sign-up" ? "Create account" : purpose === "reset" || purpose === "prove" ? "Continue" : "Sign in"}</button>`)}
 ${form(o, "/resend", `<button class="button">Send again</button>`)}
@@ -345,6 +348,14 @@ ${o.passkey ? passkeyButton(o, "step", "Use a passkey") + passkeySaid : ""}${pro
 
 export const stillIn = (look: Look, why: string) =>
   page(look, "Still signed in", `${back("/account", "account")}${title("That device is still signed in.")}<p>${esc(why)}</p>`);
+
+/** One network asked too often (R-LIM-11). */
+export const busy = (look: Look) =>
+  page(look, "Please wait", `${title(sentences.too_many)}<a class="button main" href="">Try again</a>`);
+
+/** A page of ours failed. What went wrong is the operators' to read, not the visitor's (R-LOG-2). */
+export const broke = (look: Look) =>
+  page(look, "Something went wrong", `${title(sentences.invalid)}<a class="button main" href="">Try again</a>`);
 
 export const unavailable = (look: Look) =>
   page(look, "Please wait", `${title("We can't check your sign-in right now. Nothing is lost.")}<a class="button main" href="">Try again</a>`);

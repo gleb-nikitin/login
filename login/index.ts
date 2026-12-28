@@ -9,16 +9,17 @@ import * as passes from "./passes";
 import { api } from "./api";
 import * as changes from "./changes";
 import { domainFile } from "./domain-files";
-import { follow } from "./follow";
+import { follow, within } from "./follow";
 import { reworded } from "./words";
 import * as operator from "./operator";
 import { changesForHost } from "./server";
 import type { Core } from "./core";
-import { openDb } from "./db";
-import { backup, folderBackups, opens, overdue, refusal as startRefusal, state } from "./db/backup";
+import { fitting, openDb } from "./db";
+import { backup, folderBackups, opens, overdue, refusal as startRefusal, state, timed } from "./db/backup";
 import { openKeys } from "./db/keys";
-import { compose, loginOrigin } from "./letters";
+import { compose, loginOrigin, mailIsShort } from "./letters";
 import { limitBook } from "./limits";
+import { readBody, requestBudget } from "./front";
 import { openLog } from "./log";
 import { mailActions } from "./mail-actions";
 import { outbox } from "./mail";
@@ -62,21 +63,29 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
   mkdirSync(settings.folder, { recursive: true, mode: 0o700 });
   const keys = openKeys(settings.secretFile);
   const file = join(settings.folder, "login.db");
-  const store = hooks.backups ?? folderBackups(settings.backupFolder!);
+  const store = timed(hooks.backups ?? folderBackups(settings.backupFolder!));
   const why = await startRefusal(store, state(file));
   if (why) throw new Error(why);
 
   const db = openDb(file, now);
+  try {
+    fitting(db, keys);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   if (!db.meta("first_start_at")) db.tx(() => db.setMeta("first_start_at", db.now()));
   const log = openLog(join(settings.folder, "log.db"), { days: settings.logDays, rows: settings.logRows }, now);
   const core = {
     db, keys, settings, hooks,
-    sessions: sessions(db, keys, settings.limits), limits: limitBook(db, keys, settings.limits), mails: mailActions(db, keys, settings.limits),
+    sessions: sessions(db, keys, settings.limits), limits: limitBook(db, keys, settings.limits, settings.trustedNetworks),
+    budget: requestBudget(settings.limits.networkRequestsPerMinute, now), mails: mailActions(db, keys, settings.limits),
   } as Core;
   core.reach = { fetch: options.providers?.fetch ?? ((url, init) => fetch(url, init)), at: options.providers?.at ?? addresses, now };
   core.outbox = outbox(db, keys, {
     decide: (step) => compose(core, step),
-    send: (letter) => hooks.sendMail(letter),
+    // A mail service that never answers fails the try, and the mails behind it go on.
+    send: (letter) => within(30_000, hooks.sendMail(letter)),
     failed: (error) => console.error(`A mail was not sent and will be tried again: ${error instanceof Error ? error.name : "Error"}`),
   });
   const calls = api(core, log);
@@ -94,20 +103,23 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
   async function forOperators(req: Request, path: string): Promise<boolean> {
     if (!operatorSite || path !== "/mail-link") return false;
     if (req.method !== "POST") return true;
-    const token = new URLSearchParams(await req.clone().text()).get("token") ?? "";
+    const sent = await readBody(req.clone());
+    const token = new URLSearchParams(sent ?? "").get("token") ?? "";
     return core.mails.peek(token)?.app === operatorApp!.name;
   }
   const operatorPaths = /^\/(operator(\/[a-z]+)?|sign-in|code|check-mail|resend|waiting|continue|second-step|prove|passkey|sign-out|keep|new-password|whose|earlier|account(\/.*)?|authenticator|add-email|provider-return|mail-link|login-assets\/.*)$/;
 
-  /** Mail to every operator, or to the contact while there is none. */
-  const warn = (letter: string, data?: Record<string, string>) => db.tx(() => {
+  /** Mail to every operator, or to the contact while there is none. false: one of this kind went a moment ago. */
+  const warn = (letter: string, data?: Record<string, string>, every = 60 * minute) => db.tx(() => {
     // One of each kind an hour.
-    const kind = data ? `warned_provider_at ${data.provider}` : "warned_at";
-    if (db.now() - Number(db.meta(kind) ?? 0) < 60 * minute) return;
+    const kind = data?.provider ? `warned_provider_at ${data.provider}`
+      : letter === "networks-stopped" ? "warned_networks_at" : letter === "mail-slow" ? "warned_mail_at" : "warned_at";
+    if (db.now() - Number(db.meta(kind) ?? 0) < every) return false;
     db.setMeta(kind, db.now());
     operator.tellOperators(core, letter, data);
+    return true;
   });
-  core.warn = warn;
+  core.warn = (letter, data) => void warn(letter, data);
 
   /** Apple's permission is withdrawn after the tie went; given up after some days (R-IN-6, R-ACC-6). */
   async function withdraw() {
@@ -121,19 +133,27 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
 
   const newAccounts = follow(core);
 
-  let working: Promise<void> | null = null;
-  /** Everything that happens without a request. Safe with two copies running: every step is a conditional update. */
-  async function work(): Promise<void> {
+  /** Turned away for asking too often, since the operators were last told. */
+  let refusals = 0, lookedAt = 0;
+  /** R-LIM-10, R-LIM-11: the operators hear while something is being stopped, once an hour at most. */
+  function tellOfStops(): void {
+    if (db.now() - lookedAt < minute) return;
+    lookedAt = db.now();
+    refusals += core.budget.turnedAway();
+    const stopped = core.limits.stopped24();
+    if ((stopped || refusals) && warn("networks-stopped", { stopped: String(stopped), refused: String(refusals) })) refusals = 0;
+    // R-LIM-12, once a day.
+    if (mailIsShort(core)) warn("mail-slow", undefined, day);
+  }
+
+  // Everything that happens without a request, safe with two copies running: every step is a conditional update. Each
+  // kind goes its own way, so that a slow mail service or backup place holds up only itself.
+  async function chores(): Promise<void> {
     // Closed accounts whose day has come (R-ACC-6). Each is asked again inside its own transaction.
     for (const id of accounts.due(db)) db.tx(() => accounts.due(db).includes(id) && accounts.erase(db, id));
     operator.applyRecoveries(core);
-    await withdraw();
-    await core.outbox.sendDue();
+    tellOfStops();
     log.flush();
-    const everyMs = settings.backupMinutes * minute;
-    const made = await backup(db, settings.folder, store, everyMs);
-    if ("failed" in made) console.error(`A backup failed: ${made.failed instanceof Error ? made.failed.message : made.failed}`);
-    if ("old" in made || overdue(db, everyMs)) warn("backup-overdue");
     if (db.now() - Number(db.meta("tidied_at") ?? 0) >= day) {
       db.tx(() => db.setMeta("tidied_at", db.now()));
       db.tx(() => {
@@ -149,14 +169,28 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
         browser.prune(db);
       });
       log.prune();
+    }
+  }
+  async function backups(): Promise<void> {
+    const everyMs = settings.backupMinutes * minute;
+    const made = await backup(db, settings.folder, store, everyMs);
+    if ("failed" in made) console.error(`A backup failed: ${made.failed instanceof Error ? made.failed.message : made.failed}`);
+    if ("old" in made || overdue(db, everyMs)) warn("backup-overdue");
+    // Once a day the newest is fetched back and opened.
+    if (db.now() - Number(db.meta("checked_backup_at") ?? 0) >= day) {
+      db.tx(() => db.setMeta("checked_backup_at", db.now()));
       if (db.meta("backup_ok_at") && !(await opens(settings.folder, store))) warn("backup-broken");
     }
   }
-  const chores = () => (working ??= work().finally(() => (working = null)));
-  // Side by side: the hook after a new account never delays a mail or a backup.
-  const tick = async () => void (await Promise.all([chores(), newAccounts.run()]));
+  /** One run of a kind at a time; a second call waits for the one under way. */
+  const apart = (run: () => Promise<void>) => {
+    let running: Promise<void> | null = null;
+    return { run: () => (running ??= run().finally(() => (running = null))), done: () => running };
+  };
+  const kinds = [apart(chores), apart(withdraw), apart(() => core.outbox.sendDue()), apart(backups)];
+  const tick = async () => void (await Promise.all([...kinds.map((kind) => kind.run()), newAccounts.run()]));
   const timer = options.timer === false ? undefined : setInterval(() => {
-    for (const run of [chores, newAccounts.run]) run().catch((error) => console.error(error));
+    for (const { run } of [...kinds, newAccounts]) run().catch((error) => console.error(error));
   }, 1000);
 
   const who = (s: Session): Who => {
@@ -196,7 +230,19 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
 
   return {
     /** First, before anything that reads or logs a request. null: this request is not for the login. */
-    handle: async (req: Request, server?: Server<unknown>): Promise<Response | null> => reworded(await route(req, server), hooks.words),
+    handle: async (req: Request, server?: Server<unknown>): Promise<Response | null> => {
+      let answered: Response | null;
+      try {
+        answered = await route(req, server);
+      } catch (error) {
+        // The pages and calls have their own net; this is for what is left, so a raw error never names the software.
+        const kind = error instanceof Error ? error.name : "Error";
+        console.error(`A request failed: ${kind}`);
+        log.record({ app: "login", name: "request", result: "500", ms: 0, requestId: db.newId("req"), fault: kind });
+        answered = new Response("Something went wrong. Try again.", { status: 500 });
+      }
+      return reworded(answered, hooks.words);
+    },
     /** Who this request is from, by its access token or the host's own cookie. No waiting. */
     who(req: Request): Who {
       const token = req.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
@@ -221,7 +267,7 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
     async stop(): Promise<void> {
       if (timer) clearInterval(timer);
       await newAccounts.stop();
-      await working;
+      await Promise.all(kinds.map((kind) => kind.done()));
       log.close();
       db.close();
     },

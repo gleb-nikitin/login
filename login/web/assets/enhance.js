@@ -103,7 +103,11 @@ for (const radio of document.querySelectorAll(".ways input"))
 // The waiting screen moves on by itself once the mailed link is used in this browser.
 const waiting = document.querySelector("[data-waiting]");
 if (waiting) {
+  // Asked only while the tab is seen, and no longer once the mailed code is over: a forgotten tab stays quiet.
+  const until = Date.now() + Number(waiting.dataset.minutes || 10) * 60_000;
   const timer = setInterval(async () => {
+    if (Date.now() > until) return clearInterval(timer);
+    if (document.hidden) return;
     const answer = await fetch(`/waiting?for=${waiting.dataset.waiting}`).then((r) => r.text()).catch(() => "");
     if (answer !== "done") return;
     clearInterval(timer);

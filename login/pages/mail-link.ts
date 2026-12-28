@@ -1,6 +1,8 @@
 // The login's own page for a mailed link that opened no app: the code to type, and a button that opens the app (R-MAIL-2).
 import type { Server } from "bun";
-import { labelOf, networkOf, type api } from "../api";
+import { labelOf, type api } from "../api";
+import { readBody } from "../front";
+import { door } from "./door";
 import type { Caller, Core } from "../core";
 import type { Log } from "../log";
 import { parseCookies } from "../web/kit";
@@ -16,6 +18,8 @@ export function mailLink(core: Core, calls: ReturnType<typeof api>, log: Log, an
   return async function (req: Request, server?: Server<unknown>): Promise<Response | null> {
     const url = new URL(req.url);
     if (!anywhere && url.pathname !== "/mail-link") return null;
+    const at = door(core, log, req, server, "page /mail-link");
+    if (at instanceof Response) return at;
     const headers = {
       "cache-control": "no-store", "referrer-policy": "no-referrer", "x-frame-options": "DENY",
       "content-security-policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
@@ -26,12 +30,14 @@ export function mailLink(core: Core, calls: ReturnType<typeof api>, log: Log, an
 
     // Only this page's own script asks, and nothing here signs anybody in: there is no sign-in or session to hand in.
     if (req.headers.get("origin") !== url.origin && req.headers.get("origin") !== `https://${url.host}`) return new Response("Refused", { status: 403 });
-    const token = new URLSearchParams(await req.text()).get("token") ?? "";
+    const sent = await readBody(req);
+    if (sent === null) return new Response("Refused", { status: 413 });
+    const token = new URLSearchParams(sent).get("token") ?? "";
     const found = core.mails.peek(token);
     // The login page asks as the app the mail was made for, and gets back the code or a sentence.
     const app = core.settings.apps.find((a) => a.name === found?.app) ?? core.settings.apps[0]!;
     const caller: Caller = {
-      app, version: 1, device: core.limits.device(parseCookies(req)["__Host-login-device"]).id, network: networkOf(core, req, server) ?? "unknown",
+      app, version: 1, device: core.limits.device(parseCookies(req)["__Host-login-device"]).id, network: at.network,
       label: labelOf(app, req.headers.get("user-agent") ?? ""), session: null,
     };
     const answer = await calls.inside("/api/link", { token }, caller);

@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 import { createGunzip, createGzip } from "node:zlib";
 import type { Backups } from "../settings";
 import type { Db } from "./index";
+import { within } from "../follow";
 
 const minute = 60_000, hour = 60 * minute, day = 24 * hour;
 
@@ -21,6 +22,16 @@ export function folderBackups(folder: string): Backups {
     list: () => readdir(folder),
     fetch: (name, path) => copyFile(join(folder, name), path),
     delete: (name) => rm(join(folder, name), { force: true }),
+  };
+}
+
+/** The place for backups with a limit on each call: a mount that hangs fails the call instead of holding the work. */
+export function timed(store: Backups, ms = minute): Backups {
+  return {
+    put: (name, path) => within(ms, store.put(name, path)),
+    list: () => within(ms, store.list()),
+    fetch: (name, path) => within(ms, store.fetch(name, path)),
+    delete: (name) => within(ms, store.delete(name)),
   };
 }
 
@@ -127,7 +138,9 @@ export async function backup(db: Db, folder: string, store: Backups, everyMs: nu
     });
     const packed = join(work, "backup.db.gz"), name = nameOf(number, at);
     const child = Bun.spawn([process.execPath, import.meta.path, join(folder, "login.db"), packed], { stderr: "pipe" });
-    if ((await child.exited) !== 0) throw new Error(await new Response(child.stderr).text());
+    const stuck = setTimeout(() => child.kill(9), 10 * minute);
+    const code = await child.exited.finally(() => clearTimeout(stuck));
+    if (code !== 0) throw new Error((await new Response(child.stderr).text()) || "The backup's process was stopped after 10 minutes.");
     await store.put(name, packed);
     db.tx(() => db.setMeta("backup_ok_at", db.now()));
     for (const old of outdated(await store.list(), db.now())) await store.delete(old);

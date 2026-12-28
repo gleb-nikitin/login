@@ -41,6 +41,8 @@ public enum Step: Sendable, Equatable {
     public private(set) var refusal: Answer.Refusal?
     /// What "Continue anyway" is about.
     public private(set) var warnings: [(field: String, say: String, use: String?, id: String, more: String?)] = []
+    /// With the code screen: the login's mail is slow today.
+    public private(set) var mailNote: String?
     /// A sentence to show once, such as after signing in.
     public private(set) var notice: String?
     public private(set) var busy = false { didSet { changed() } }
@@ -279,6 +281,7 @@ public enum Step: Sendable, Equatable {
                 }
             case "code":
                 let why = body["why"].text ?? (purpose == "reset" || purpose == "confirm" ? purpose : nil)
+                mailNote = body["also"].text
                 step = .code(email: body["email"].text ?? typed, why: why)
             case "create": step = .create(email: typed)
             case "whose": step = .whose(email: typed)
@@ -311,6 +314,7 @@ public enum Step: Sendable, Equatable {
         notice = answer["said"].text
         if confirm {
             purpose = "confirm"
+            mailNote = nil
             step = .code(email: answer["email_unconfirmed"].text ?? typed, why: "confirm")
         } else {
             step = .signedIn

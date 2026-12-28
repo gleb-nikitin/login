@@ -123,6 +123,63 @@ users, `login.rename(user, name)` sets the name.
 (headers `x-app`, `x-app-key`, `x-client-address` with the user's network address, `x-version: 1`, `content-type: application/json`)
 and keeps the tokens of the answer.
 
+## In front of the login
+
+The limits count by the user's network address, so the address has to be true.
+
+1. Only your proxy may reach the server's port.
+2. The proxy writes the user's address into one header and **overwrites** whatever the client sent. Name that header in
+   `proxy`. It must hold the user's own address as its last entry: behind a CDN, name the CDN's one-address header (such
+   as `cf-connecting-ip`) or let your proxy set it from that. A request without an address there is refused (403). After
+   installing, sign in as an operator and open the status page: the address it shows must be your own.
+3. The proxy ends HTTPS, sends every http request on to https, and sends `Strict-Transport-Security`.
+4. `Bun.serve({ maxRequestBodySize: 1_048_576, development: false, ... })`, unless your own routes need more, and the
+   same size limit in the proxy. Hand `server` to `handle`; without a proxy it is where the address comes from.
+5. Timeouts for slow requests and a coarse rate limit per address as a first wall. Bans at the firewall, and a CDN
+   against attacks too large for one server, belong here too.
+
+Caddy (in front of port 3000; it sets `X-Forwarded-For` itself and drops what the client sent):
+
+```
+app.company.com, login.company.com {
+  header Strict-Transport-Security "max-age=31536000"
+  request_body { max_size 1MB }
+  reverse_proxy 127.0.0.1:3000
+}
+```
+
+nginx:
+
+```nginx
+server {
+  listen 443 ssl;
+  server_name app.company.com login.company.com;
+  # ssl_certificate ...; ssl_certificate_key ...;
+  add_header Strict-Transport-Security "max-age=31536000" always;
+  client_max_body_size 1m;
+  location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;   # one address, the client's own header is dropped
+  }
+}
+```
+
+### What the login does against floods and guessing
+
+Every number is in `limits` of your settings (`RULES.md` section K says them all).
+
+- One network may make 600 calls, form posts and page views a minute (`networkRequestsPerMinute`); files are not
+  counted, and neither is anybody signed in. One too many answers 429 with `Retry-After`.
+- After 100 wrong tries of one network in 24 hours (`networkWrongPerDay`), devices new to an account can't type a
+  password, or an authenticator code on its own, from there until the oldest of the 100 is a day old. A mailed link and
+  code, passkeys, Google, Apple, Facebook and people's own devices still work.
+- `trustedNetworks: ["203.0.113.0/24"]` names your own addresses, left out of the day's counts.
+- To open one network again, on the server: `bun login/command.ts lift 203.0.113.9`. The status page says how many are
+  stopped, and the operators are mailed, once an hour at most.
+- One network asks for 100 mails a day at most (`networkMailsPerDay`). With `mailsADay` set, the last fifth of the number
+  is kept for accounts that exist.
+
 ## Updates
 
 Copy the folder from a release, read it, then pin it and commit both:
@@ -206,6 +263,11 @@ address; `login.handle` serves it. Each asks for your privacy policy before real
 Apple's hidden addresses, register your sending address with Apple too. The logos in `web/assets` (`google.svg`, `apple.svg`, `facebook.svg`) belong to Google,
 Apple and Meta and are not under this folder's licence; follow each provider's button rules.
 
+**Google on Android:** the app asks Google's sheet for a token for your **web** client id (`serverClientId`). In
+`google.apps` give the Android app's own client id, or a list of them (debug and release): the token names the web client
+as its audience and the app in `azp`, and both are checked. The Facebook calls name the Graph API version `v27.0`; raise
+it in `providers.ts` before Meta retires it.
+
 ## Passkeys
 
 The buttons are on the forms and the account screen of web apps; nothing to set up beyond HTTPS. Passkeys belong to your
@@ -286,6 +348,16 @@ The statistics name a source or campaign only if `sourceLabels` in your settings
 A deleted account is `{"id": "…", "deleted": true}`. Each session goes on; the command writes its new id and first refresh token
 to `users.jsonl.answer`. Delete both files afterwards.
 
+## Settings and the secret
+
+A setting, an app's field, a kind, a provider or a hook the login doesn't know stops the start and is named, so a slip
+is not taken in silence.
+
+The database keeps a check value of the secret file. Started with another one, the login refuses: everybody would be
+signed out and every authenticator code would read as wrong. Put the old file back. If it is lost for good,
+`bun login/command.ts forget-secret` and start again: everybody signs in anew, authenticator apps are set up again, every
+device counts as new, and you enter the providers' secrets again.
+
 ## Backup and restore
 
 A backup is made every five minutes to the other machine. `bun login/command.ts restore --lists <files|none> --blocked <ids|none>`
@@ -317,7 +389,8 @@ and may miss a later deletion of that account.
 
 "We keep your email address, your name if you give one, your password as a one-way hash, the devices you are signed in on,
 a history of your account's changes for a year, and where your sign-up came from. Requests are logged without addresses
-or names for 30 days; after that only daily counts stay. Backups hold a deleted account for up to 7 days more, after a
+or names for 30 days; after that only daily counts stay. To limit abuse we keep a scrambled form of your network address
+for up to 30 days. Backups hold a deleted account for up to 7 days more, after a
 restore perhaps until an operator has decided."
 
 If you remember a visitor's click before sign-up (`rememberSource`), in the EU this usually needs their consent: the

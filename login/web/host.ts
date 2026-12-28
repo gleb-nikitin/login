@@ -1,7 +1,9 @@
 // The web kit inside the host: its pages call the login in the same process, and a cookie holds the session.
 import type { Server } from "bun";
 import * as accounts from "../accounts";
-import { labelOf, networkOf, type api } from "../api";
+import { labelOf, type api } from "../api";
+import { addressOf } from "../front";
+import { network } from "../limits";
 import { loginOrigin } from "../letters";
 import type { Caller, Core } from "../core";
 import * as signIn from "../sign-in";
@@ -28,7 +30,13 @@ export function hostPort(core: Core, calls: ReturnType<typeof api>, log: Log, ap
     look: { company: core.settings.company, stylesheet: core.settings.stylesheet, oneLine: look.oneLine, ...(look.alone ? { solo: true } : {}) },
     origin: look.alone ?? app.address.replace(/\/$/, ""),
     home: look.alone ? "/operator" : look.home ?? "/",
-    network: (req: Request, server?: Server<unknown>) => networkOf(core, req, server) ?? "unknown",
+    network: (req: Request, server?: Server<unknown>) => addressOf(core.settings.proxy, req, server),
+    take(who, name) {
+      const ms = who === "unknown" ? 0 : core.budget.take(network(who));
+      if (ms) log.refused(app.name, name);
+      return ms;
+    },
+    fault: (name, kind, place) => log.record({ app: app.name, name, result: "500", ms: 0, requestId: core.db.newId("req"), fault: kind, place }),
 
     web: look.alone ? undefined : {
       app: app.name,

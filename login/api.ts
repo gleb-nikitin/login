@@ -6,6 +6,8 @@ import type { Caller, Core } from "./core";
 import { loginOrigin } from "./letters";
 import type { Log } from "./log";
 import { Busy } from "./passwords";
+import { address, addressOf, readBody } from "./front";
+import { network as networkPart } from "./limits";
 import { no, refusal, sentences, type Answer } from "./say";
 import * as screen from "./screen";
 import * as web from "./web-calls";
@@ -20,23 +22,26 @@ import { parseCookies } from "./web/kit";
 type Body = any; // Checked against the contract before a function sees it.
 type Asks = { core: Core; caller: Caller; body: Body; withKey: boolean };
 
-/** `key`: only for a server with its key. `session`: only with a live access token. */
-type Call = { needs?: "key" | "session"; run: (a: Asks) => Answer | Promise<Answer>; mails?: boolean };
+/**
+ * `key`: only for a server with its key. `session`: only with a live access token. `mails`: may send one; `counts`: may
+ * count a try or a mail against the user's network, so a server must say whose it is.
+ */
+type Call = { needs?: "key" | "session"; run: (a: Asks) => Answer | Promise<Answer>; mails?: boolean; counts?: boolean };
 
 const calls: Record<string, Call> = {
   "/api/ways": { run: ({ core, caller }) => signIn.ways(core, caller) },
   "/api/sign-up": { mails: true, run: ({ core, caller, body }) => signIn.signUp(core, caller, body) },
   "/api/sign-in/password": { mails: true, run: ({ core, caller, body }) => signIn.password(core, caller, body) },
   "/api/sign-in/code": { mails: true, run: ({ core, caller, body }) => signIn.requestCode(core, caller, body) },
-  "/api/code": { run: ({ core, caller, body }) => signIn.submitCode(core, caller, body) },
-  "/api/link": { run: ({ core, caller, body }) => signIn.openLink(core, caller, body) },
-  "/api/sign-in/create": { run: ({ core, caller, body }) => signIn.create(core, caller, body) },
-  "/api/sign-in/whose": { run: ({ core, caller, body }) => signIn.whose(core, caller, body) },
-  "/api/sign-in/second-step": { run: ({ core, caller, body }) => signIn.secondStep(core, caller, body) },
-  "/api/authenticator/sign-in": { run: ({ core, caller, body }) => signIn.authenticatorSignIn(core, caller, body) },
-  "/api/sign-in/new-password": { run: ({ core, caller, body }) => signIn.newPassword(core, caller, body) },
+  "/api/code": { counts: true, run: ({ core, caller, body }) => signIn.submitCode(core, caller, body) },
+  "/api/link": { counts: true, run: ({ core, caller, body }) => signIn.openLink(core, caller, body) },
+  "/api/sign-in/create": { counts: true, run: ({ core, caller, body }) => signIn.create(core, caller, body) },
+  "/api/sign-in/whose": { counts: true, run: ({ core, caller, body }) => signIn.whose(core, caller, body) },
+  "/api/sign-in/second-step": { counts: true, run: ({ core, caller, body }) => signIn.secondStep(core, caller, body) },
+  "/api/authenticator/sign-in": { counts: true, run: ({ core, caller, body }) => signIn.authenticatorSignIn(core, caller, body) },
+  "/api/sign-in/new-password": { counts: true, run: ({ core, caller, body }) => signIn.newPassword(core, caller, body) },
   "/api/passkey/options": { run: ({ core, caller, body }) => signIn.passkeyOptions(core, caller, body) },
-  "/api/passkey/verify": { run: ({ core, caller, body }) => signIn.passkeyVerify(core, caller, body) },
+  "/api/passkey/verify": { counts: true, run: ({ core, caller, body }) => signIn.passkeyVerify(core, caller, body) },
   "/api/refresh": { run: ({ core, caller, body }) => signIn.refresh(core, caller, body) },
   "/api/sign-out": { run: ({ core, caller, body, withKey }) => server.signOut(core, caller, body, withKey) },
   "/api/who": { needs: "key", run: ({ core, body }) => server.who(core, body) },
@@ -46,8 +51,8 @@ const calls: Record<string, Call> = {
   "/api/account/name": { needs: "session", run: ({ core, caller, body }) => screen.name(core, caller, body) },
   "/api/account/devices/end": { needs: "session", run: ({ core, caller, body }) => screen.endDevice(core, caller, body) },
   "/api/account/prove": { needs: "session", run: ({ core, caller }) => signIn.prove(core, caller) },
-  "/api/account/confirm": { needs: "session", run: ({ core, caller }) => signIn.confirmAddress(core, caller) },
-  "/api/account/confirm/code": { needs: "session", run: ({ core, caller, body }) => signIn.confirmCode(core, caller, body) },
+  "/api/account/confirm": { counts: true, needs: "session", run: ({ core, caller }) => signIn.confirmAddress(core, caller) },
+  "/api/account/confirm/code": { counts: true, needs: "session", run: ({ core, caller, body }) => signIn.confirmCode(core, caller, body) },
   "/api/account/password": { needs: "session", run: ({ core, caller, body }) => signIn.changePassword(core, caller, body) },
   "/api/account/authenticator/start": { needs: "session", run: ({ core, caller }) => waysIn.startApp(core, caller) },
   "/api/account/authenticator/confirm": { needs: "session", run: ({ core, caller, body }) => waysIn.confirmApp(core, caller, body) },
@@ -56,9 +61,9 @@ const calls: Record<string, Call> = {
   "/api/account/passkey/options": { needs: "session", run: ({ core, caller }) => waysIn.passkeyOptions(core, caller) },
   "/api/account/passkey/add": { needs: "session", run: ({ core, caller, body }) => waysIn.addPasskey(core, caller, body) },
   "/api/account/passkey/remove": { needs: "session", run: ({ core, caller, body }) => waysIn.removePasskey(core, caller, body) },
-  "/api/sign-in/keep": { run: ({ core, caller, body }) => signIn.keepAccount(core, caller, body) },
-  "/api/account/email": { needs: "session", run: ({ core, caller, body }) => waysIn.newAddress(core, caller, body) },
-  "/api/account/email/code": { needs: "session", run: ({ core, caller, body }) => waysIn.newAddressCode(core, caller, body) },
+  "/api/sign-in/keep": { counts: true, run: ({ core, caller, body }) => signIn.keepAccount(core, caller, body) },
+  "/api/account/email": { counts: true, needs: "session", run: ({ core, caller, body }) => waysIn.newAddress(core, caller, body) },
+  "/api/account/email/code": { counts: true, needs: "session", run: ({ core, caller, body }) => waysIn.newAddressCode(core, caller, body) },
   "/api/undo": { run: ({ core, body }) => waysIn.undo(core, body) },
   "/api/provider/start": { run: ({ core, caller, body }) => outside.start(core, caller, body) },
   "/api/provider/token": { mails: true, run: ({ core, caller, body }) => outside.token(core, caller, body) },
@@ -130,10 +135,14 @@ export function labelOf(app: App, agent: string): string {
   return system ? `${name} on ${system}` : name;
 }
 
-/** The user's address on the network: from the connection, or from the one proxy the settings name (R-APP-7). */
-export function networkOf(core: { settings: { proxy: string } }, req: Request, from: Server<unknown> | undefined): string | null {
-  if (core.settings.proxy !== "none") return req.headers.get(core.settings.proxy)?.split(",").at(-1)?.trim() || null;
-  return from?.requestIP(req)?.address ?? null;
+/** The JSON a call sent, or nothing: not JSON, or more than 64 KB. */
+async function readJson(req: Request): Promise<any> {
+  const text = await readBody(req);
+  try {
+    return text === null ? undefined : JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 }
 
 export function api(core: Core, log: Log) {
@@ -153,9 +162,20 @@ export function api(core: Core, log: Log) {
     return { answer: refusal("invalid"), fault: { id, kind, place } };
   }
 
+  /** R-LIM-11: one network's calls in a minute. Returns the answer to one too many, or null. Writes no row. */
+  function flood(who: string | null, app: string, name: string, headers: Headers): Answer | null {
+    if (!who || who === "unknown") return null;
+    const ms = core.budget.take(networkPart(who));
+    if (!ms) return null;
+    const wait = Math.ceil(ms / 1000);
+    headers.set("retry-after", String(wait));
+    log.refused(app, name);
+    return { ...no("limit", sentences.too_many, { wait }), flood: true };
+  }
+
   const appOrigin = (origin: string) => core.settings.apps.some((a) => (a.kind === "web" || a.kind === "host") && web.originOf(a) === origin);
 
-  async function fromPage(req: Request, path: string): Promise<Response | null> {
+  async function fromPage(req: Request, server: Server<unknown> | undefined, path: string): Promise<Response | null> {
     const call = pageCalls[path]!;
     const origin = req.headers.get("origin") ?? "";
     const headers = new Headers({ "cache-control": "no-store", "referrer-policy": "no-referrer", vary: "origin" });
@@ -175,11 +195,15 @@ export function api(core: Core, log: Log) {
     headers.set("content-type", "application/json");
     const started = performance.now(), requestId = core.db.newId("req");
     let appName = "", fault: ReturnType<typeof failed>["fault"], given: Answer;
+    const from = addressOf(core.settings.proxy, req, server);
+    if (from === null) return new Response(JSON.stringify(refusal("refused")), { status: 403, headers });
+    const full = flood(from, "login", path, headers);
+    if (full) return new Response(JSON.stringify(full), { status: 429, headers });
     const page: web.Page = { cookie: parseCookies(req)[browser.COOKIE] };
     try {
       if (req.method !== "POST" || !req.headers.get("content-type")?.startsWith("application/json")) given = refusal("invalid");
       else {
-        const body: Body = Number(req.headers.get("content-length") ?? 0) > 64 * 1024 ? undefined : await req.json().catch(() => undefined);
+        const body: Body = await readJson(req);
         if (!fits(body, document.paths[path]!.post.requestBody.content["application/json"].schema)) given = refusal("invalid");
         else {
           const app = call.from === "app" ? web.webApp(core, body.app) : undefined;
@@ -216,7 +240,7 @@ export function api(core: Core, log: Log) {
   }
 
   async function answer(req: Request, from: Server<unknown> | undefined, path: string): Promise<Response | null> {
-    if (pageCalls[path]) return fromPage(req, path);
+    if (pageCalls[path]) return fromPage(req, from, path);
     const call = calls[path];
     if (!call) return null;
     const started = performance.now(), requestId = core.db.newId("req");
@@ -236,25 +260,31 @@ export function api(core: Core, log: Log) {
       const serves = app.kind === "web" || app.kind === "host";
       const withKey = key !== null && serves && !!app.key && sameKey(key, app.key);
       if ((key !== null && !withKey) || (call.needs === "key" && !withKey)) return send(refusal("refused"));
-      // A web app on another server speaks for its users: it gives their address, believed only with its key.
-      const network = withKey ? req.headers.get("x-client-address") ?? (call.needs === "key" ? "server" : null) : networkOf(core, req, from);
-      if (withKey && call.mails && !req.headers.get("x-client-address")) return send(refusal("refused"));
+      // A web app on another server speaks for its users: it gives their address, believed only with its key. Its own
+      // is never counted. Everyone else comes through your proxy, or straight (R-APP-7).
+      const network = withKey ? address(req.headers.get("x-client-address")) : addressOf(core.settings.proxy, req, from);
+      if (withKey ? (call.mails || call.counts) && !network : network === null) return send(refusal("refused"));
       if (serves && call.mails && !withKey) return send(refusal("refused"));
 
-      const length = Number(req.headers.get("content-length") ?? 0);
-      if (length > 64 * 1024) return send(refusal("invalid"));
-      const body: unknown = await req.json().catch(() => undefined);
+      const body: unknown = await readJson(req);
       if (!fits(body, document.paths[path]!.post.requestBody.content["application/json"].schema)) return send(refusal("invalid"));
       name = named(path, body);
+
+      const token = req.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
+      const session = token ? core.sessions.byAccess(token) : null;
+      // Somebody signed in is never turned away: a mobile carrier's many phones share one address.
+      const refresh = (body as { refresh?: unknown }).refresh;
+      if (!session && !(typeof refresh === "string" && core.sessions.holds(refresh))) {
+        const full = flood(network, appName, name, headers);
+        if (full) return new Response(JSON.stringify(full), { status: 429, headers });
+      }
 
       const device = core.limits.device(req.headers.get("x-device") ?? undefined);
       if (device.token) headers.set("x-device", device.token);
       const version = Number(req.headers.get("x-version") ?? 0);
-      const token = req.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
-      const session = token ? core.sessions.byAccess(token) : null;
       if (call.needs === "session" && !session) return send(token ? signIn.signedOut(core, token) : refusal("signed_out"));
       const caller: Caller = {
-        app, version: Number.isSafeInteger(version) ? version : 0, device: device.id, network: network ?? "unknown",
+        app, version: Number.isSafeInteger(version) ? version : 0, device: device.id, network: network ?? "server",
         label: labelOf(app, req.headers.get("user-agent") ?? ""), session,
       };
       return send(await call.run({ core, caller, body, withKey }));

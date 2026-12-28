@@ -24,7 +24,7 @@ async function open(options: Parameters<typeof host>[0] = {}) {
   return h;
 }
 const page = async (h: Awaited<ReturnType<typeof host>>, path: string) =>
-  (await (await h.login.handle(new Request(`https://app.company.com${path}`)))!.text());
+  (await (await h.login.handle(new Request(`https://app.company.com${path}`, { headers: { "x-forwarded-for": "10.0.0.1" } })))!.text());
 
 const CERT = Array.from({ length: 32 }, (_, i) => i.toString(16).padStart(2, "0")).join(":").toUpperCase();
 const apps: Settings["apps"] = [
@@ -38,7 +38,7 @@ describe("the files that name native apps", () => {
   test("the company's domain names them for passkeys, the host of a link for mailed links", async () => {
     const h = await open({ settings: { apps } });
     const get = async (url: string) => {
-      const answer = await h.login.handle(new Request(url));
+      const answer = await h.login.handle(new Request(url, { headers: { "x-forwarded-for": "10.0.0.1" } }));
       return answer && answer.headers.get("content-type")?.startsWith("application/json") ? await answer.json() : null;
     };
     expect(await get(`https://company.com${APPLE}`)).toEqual({ webcredentials: { apps: ["ABCDE12345.com.company.phone"] } });
@@ -277,11 +277,11 @@ describe("an address an app claims for its mailed links", () => {
       await h.login.tick();
       const link = h.mails.findLast((m) => m.to === email)!.text.match(/(https:\/\/\S+)#(\S+)/)!;
       expect(link[1]).toBe(at + path);
-      const page = (await h.login.handle(new Request(link[1]!)))!;
+      const page = (await h.login.handle(new Request(link[1]!, { headers: { "x-forwarded-for": "10.0.0.1" } })))!;
       expect(page.status).toBe(200);
       expect(await page.text()).toContain("data-link");
       expect((await h.login.handle(new Request(`${at}/login-assets/enhance.js`)))!.status).toBe(200);
-      const opened = (await h.login.handle(new Request(link[1]!, { method: "POST", headers: { origin: at }, body: new URLSearchParams({ form: "page", token: link[2]! }) })))!;
+      const opened = (await h.login.handle(new Request(link[1]!, { method: "POST", headers: { origin: at, "x-forwarded-for": "10.0.0.1" }, body: new URLSearchParams({ form: "page", token: link[2]! }) })))!;
       expect((await opened.json()).panel).toContain("Type this code where you started");
     }
   });

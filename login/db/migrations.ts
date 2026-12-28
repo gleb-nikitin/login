@@ -140,6 +140,10 @@ export const steps: string[] = [
   CREATE INDEX recoveries_email ON recoveries (email_norm);
   CREATE INDEX recoveries_account ON recoveries (account_id);
   `,
+  `
+  -- The daily tidying of passkey sheets nobody finished.
+  CREATE INDEX sign_ins_left ON sign_ins (expires_at) WHERE way = 'passkey' AND account_id IS NULL;
+  `,
 ];
 
 type Handle = {

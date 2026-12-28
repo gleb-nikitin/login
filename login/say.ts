@@ -3,8 +3,8 @@ import type { Limited } from "./limits";
 
 export type Answer =
   | { done: Record<string, unknown> }
-  | { ask: string; signIn?: string; warnings?: unknown[]; why?: string; code?: string; /** Of a new address (R-ACC-2). */ undo?: boolean; email?: string; /** Of "Switch from A to B?" (R-WEB-2). */ from?: string; to?: string; switch?: string }
-  | { no: string; say: string; /** What else can be done, apart from `say`. */ also?: string; field?: "email" | "password" | "code" | "name"; wait?: number; at?: number };
+  | { ask: string; /** With "code": what to know about the mail. */ also?: string; signIn?: string; warnings?: unknown[]; why?: string; code?: string; /** Of a new address (R-ACC-2). */ undo?: boolean; email?: string; /** Of "Switch from A to B?" (R-WEB-2). */ from?: string; to?: string; switch?: string }
+  | { no: string; say: string; /** What else can be done, apart from `say`. */ also?: string; field?: "email" | "password" | "code" | "name"; wait?: number; at?: number; /** Every call of this network is turned away for now, whatever it asked (R-LIM-11). */ flood?: true };
 
 export const sentences = {
   wrong_password: "Wrong email or password.",
@@ -32,6 +32,9 @@ export const sentences = {
   email_long: "That address is too long.",
   busy: "Busy. Try again in a moment.",
   mail_full: "No more mail today.",
+  mail_slow: "Mail is slow today. If nothing comes, use a password or another way.",
+  too_many: "Too many requests from here. Try again in a minute.",
+  stopped_here: "Too many wrong tries from here. Get a code by email.",
   existed: "This account already existed. You can set a password.",
   needs_email: "Add an email address first.",
   passkey_unknown: "That passkey no longer works.",
@@ -60,8 +63,9 @@ export function limited({ limit, waitMs }: Limited, field?: "email" | "password"
     "R-LIM-2": [sentences.codes_stopped, also.codes_stopped],
     "R-LIM-3": [again(minutes, "minute"), "Or get a code by email."],
     "R-LIM-4": [again(minutes, "minute"), "We just sent you several mails."],
-    "R-LIM-5": [again(minutes, "minute"), "Too many requests from here."],
+    "R-LIM-5": [minutes > 90 ? again(hours, "hour") : again(minutes, "minute"), "Too many requests from here."],
     "R-LIM-7": [again(hours, "hour"), "Or use another way to sign in."],
+    "R-LIM-10": [again(hours, "hour"), sentences.stopped_here],
   }[limit] as [string, string];
   return no("limit", say, { wait: Math.ceil(waitMs / 1000), ...(field ? { field } : {}), also: other });
 }

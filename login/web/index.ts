@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Answer } from "../say";
+import { addressOf } from "../front";
 import { ENDED, onDomain, signOutAgain, webPages, sessionCookie, fromOwnPage, type Held, type Port, type Signed } from "./kit";
 import { restoreList, type RestoreList } from "./restore-list";
 import { openStore, type Listing, type Told } from "./store";
@@ -152,10 +153,7 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
     look: { company: options.company, stylesheet: options.stylesheet, oneLine: options.oneLine },
     origin: options.origin.replace(/\/$/, ""),
     home: options.home ?? "/",
-    network(req: Request, server?: Server<unknown>) {
-      if (options.proxy !== "none") return req.headers.get(options.proxy)?.split(",").at(-1)?.trim() || "unknown";
-      return server?.requestIP(req)?.address ?? "unknown";
-    },
+    network: (req: Request, server?: Server<unknown>) => addressOf(options.proxy, req, server),
     ...(server ? {
       web: {
         app: options.app,
@@ -169,7 +167,8 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
       },
     } : {}),
     async call(path, body, person, held) {
-      const headers: Record<string, string> = { "x-client-address": person.network, "user-agent": person.agent };
+      // Without an address the login takes no call that counts a try; it is never made up here (R-APP-7).
+      const headers: Record<string, string> = { ...(person.network === "unknown" ? {} : { "x-client-address": person.network }), "user-agent": person.agent };
       if (person.device) headers["x-device"] = person.device;
       if (held) {
         const token = await access(held.ref as string, person);

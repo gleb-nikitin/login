@@ -21,7 +21,8 @@ describe.skipIf(!chromium)("a screen 320 wide", () => {
       domain: "company.localhost", loginHost: "login.company.localhost", apps: [{ name: "notes", kind: "host", address: at }],
     } });
     closing.push(h.remove, () => h.login.stop());
-    handle = (req) => h.login.handle(req);
+    // The proxy in front writes the address.
+    handle = (req) => (req.headers.set("x-forwarded-for", "10.0.0.1"), h.login.handle(req));
     const b = await open(true);
     closing.push(b.close);
     await b.width(320);

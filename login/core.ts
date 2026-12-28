@@ -1,5 +1,6 @@
 // What the parts of one running login share, and what is known of one request.
 import type { Db } from "./db";
+import type { Budget } from "./front";
 import type { Keys } from "./db/keys";
 import type { LimitBook } from "./limits";
 import type { MailActions } from "./mail-actions";
@@ -11,6 +12,8 @@ import type { App, Checked, Hooks } from "./settings";
 export type Core = {
   db: Db; keys: Keys; settings: Checked; hooks: Hooks;
   sessions: Sessions; limits: LimitBook; mails: MailActions; outbox: Outbox;
+  /** R-LIM-11: the requests of each network in the last minute. */
+  budget: Budget;
   /** How the providers are reached. */
   reach: Reach;
   /** A mail that the operators have to read, one of each kind an hour. */

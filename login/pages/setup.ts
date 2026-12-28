@@ -1,5 +1,8 @@
 // The login's page behind a setup link: its script hands the token in and adds a passkey or an authenticator app (R-SEC-6).
+import type { Server } from "bun";
 import type { Core } from "../core";
+import { readBody } from "../front";
+import { door } from "./door";
 import type { Log } from "../log";
 import * as authenticator from "../authenticator";
 import * as operator from "../operator";
@@ -31,9 +34,11 @@ export function setupPage(core: Core, log: Log) {
 <button type="button" class="button" data-setup="app">Set up an authenticator app</button>`,
   }, { headers });
 
-  return async function (req: Request): Promise<Response | null> {
+  return async function (req: Request, server?: Server<unknown>): Promise<Response | null> {
     const url = new URL(req.url);
     if (url.pathname !== "/setup") return null;
+    const at = door(core, log, req, server, "page /setup");
+    if (at instanceof Response) return at;
     if (req.method !== "POST") {
       log.record({ app: "login", name: "page /setup", result: "200", ms: 0 });
       return new Response(page(look, "Set up your sign-in", `<div data-setup-page>${title("One moment")}<noscript><p class="notice" role="alert">This page needs scripts.</p></noscript></div>`,
@@ -41,7 +46,9 @@ export function setupPage(core: Core, log: Log) {
     }
     // Only this page's own script.
     if (req.headers.get("origin") !== url.origin && req.headers.get("origin") !== `https://${url.host}`) return new Response("Refused", { status: 403 });
-    const data = new URLSearchParams((await req.text()).slice(0, 20_000)), what = data.get("do"), token = data.get("token") ?? "";
+    const sent = await readBody(req);
+    if (sent === null) return over();
+    const data = new URLSearchParams(sent), what = data.get("do"), token = data.get("token") ?? "";
     const found = operator.setupFor(core, token);
     if (!found) return over();
     // Fixed names, and nothing that was typed (R-LOG-1).

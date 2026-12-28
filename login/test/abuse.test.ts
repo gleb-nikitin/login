@@ -1,0 +1,305 @@
+// What keeps the login up and what stops guessing without end: the address, the body, the budget, the day's stop and
+// the mail guards (R-APP-7, R-LIM-5, R-LIM-10, R-LIM-11, R-LIM-12).
+import { Database } from "bun:sqlite";
+import { afterEach, describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { command } from "../command";
+import { address, readBody, requestBudget } from "../front";
+import type { Letter } from "../mail";
+import type { Settings } from "../settings";
+import { day, host, minute } from "./support";
+import { browser, closesAfterEach, LOGIN, PHOTOS, world } from "./web-support";
+
+closesAfterEach();
+const closing: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const close of closing.splice(0)) await close();
+});
+async function open(options: Parameters<typeof host>[0] = {}) {
+  const h = await host(options);
+  closing.push(async () => { await h.login.stop(); h.remove(); });
+  return h;
+}
+type Host = Awaited<ReturnType<typeof host>>;
+
+const count = (h: Host, table: string) => {
+  const db = new Database(join(h.dir, "data", "login.db"), { readonly: true });
+  try {
+    return (db.query(`SELECT count(*) n FROM ${table}`).get() as { n: number }).n;
+  } finally {
+    db.close();
+  }
+};
+const raw = (h: Host, path: string, headers: Record<string, string> = {}, body: BodyInit = "{}", at = "https://login.company.com") =>
+  h.login.handle(new Request(`${at}${path}`, { method: "POST", headers: { "content-type": "application/json", "x-app": "phone", "x-version": "1", ...headers }, body }));
+const from = (network: string) => ({ "x-forwarded-for": network });
+/** Wrong passwords from one network, one address each, a device of nobody's. */
+async function guesses(h: Host, n: number, network: string) {
+  let last: Record<string, any> = {};
+  for (let i = 0; i < n; i++) {
+    // 30 in a quarter is the shorter count (R-LIM-5).
+    if (i && i % 30 === 0) h.at.now += 16 * minute;
+    last = await h.call("/api/sign-in/password", { email: `nobody${i}@elsewhere.org`, password: "not it at all" }, { network, device: `guess${network}` });
+  }
+  return last;
+}
+const PASSWORD = "lighthouse keeper on duty";
+async function account(h: Host, email = "rita@company.com") {
+  const made = await h.call("/api/sign-up", { email, password: PASSWORD }, { network: "192.0.2.1" });
+  await h.login.tick();
+  await h.call("/api/account/confirm/code", { code: h.code(email) }, { token: made.done.session.access });
+  return made.done.session as { user: string; access: string; refresh: string };
+}
+
+describe("whose request it is (R-APP-7)", () => {
+  test("is one address: the last entry, without a port or brackets", () => {
+    expect(address("10.0.0.5, 203.0.113.9")).toBe("203.0.113.9");
+    expect(address("203.0.113.9:51234")).toBe("203.0.113.9");
+    expect(address("[2001:db8::1]:443")).toBe("2001:db8::1");
+    expect(address("2001:db8::1")).toBe("2001:db8::1");
+    for (const none of [null, "", "unknown", "203.0.113", "rita"]) expect(address(none)).toBeNull();
+  });
+
+  test("a request that did not come through the named proxy is refused, calls and pages alike", async () => {
+    const h = await open();
+    for (const headers of [{}, from("unknown")] as Record<string, string>[]) {
+      expect((await raw(h, "/api/ways", headers))!.status).toBe(403);
+      expect((await h.login.handle(new Request("https://app.company.com/sign-in", { headers })))!.status).toBe(403);
+      expect((await h.login.handle(new Request("https://login.company.com/undo", { headers })))!.status).toBe(403);
+    }
+    expect((await raw(h, "/api/ways", from("203.0.113.9:4000")))!.status).toBe(200);
+    // Files are served whatever came before them, and the project's own routes are not the login's to refuse.
+    expect((await h.login.handle(new Request("https://app.company.com/login-assets/login.css")))!.status).toBe(200);
+    expect(await h.login.handle(new Request("https://app.company.com/notes"))).toBeNull();
+  });
+
+  test("a server says whose a call that counts a try is, or the call is refused", async () => {
+    const h = await open();
+    const server = { app: "web", key: "w".repeat(40) };
+    expect((await h.call("/api/code", { signIn: "x", code: "1" }, server)).no).toBe("refused");
+    expect((await h.call("/api/code", { signIn: "x", code: "1" }, { ...server, client: "not an address" })).no).toBe("refused");
+    expect((await h.call("/api/code", { signIn: "x", code: "1" }, { ...server, client: "203.0.113.7" })).no).toBe("link_over");
+    expect((await h.call("/api/server/changes", {}, server)).done).toBeDefined();
+  });
+});
+
+describe("a request costs nothing before it is counted", () => {
+  test("no device row until a sign-in, a token that can't be made up, an old token still good", async () => {
+    const h = await open();
+    for (let i = 0; i < 20; i++) await h.call("/api/ways", {}, { device: `d${i}` });
+    expect(count(h, "devices")).toBe(0);
+    await account(h);
+    expect(count(h, "devices")).toBe(1);
+    const token = h.devices.get("own")!;
+    const [version, id, random, mark] = token.split(".");
+    const forged = [version, id, random, `${mark!.slice(1)}A`].join(".");
+    const known = await h.call("/api/sign-in/password", { email: "rita@company.com", password: PASSWORD });
+    expect(known.done.session).toBeDefined();
+    h.devices.set("thief", forged);
+    await h.call("/api/ways", {}, { device: "thief" });
+    expect(h.devices.get("thief")).not.toBe(forged);
+    // A token of 1.0, known only by its digest.
+    const db = new Database(join(h.dir, "data", "login.db"));
+    const { openKeys } = await import("../db/keys");
+    db.run("UPDATE devices SET token_digest = ?", [openKeys(join(h.dir, "secret")).digest("device", "an-old-token")]);
+    db.close();
+    h.devices.set("old", "an-old-token");
+    await h.call("/api/ways", {}, { device: "old" });
+    expect(h.devices.get("old")).toBe("an-old-token");
+  });
+
+  test("a body over 64 KB is not read, whatever the request says of its length", async () => {
+    let pulled = 0;
+    const endless = () => new ReadableStream({ pull(c) { pulled += 16_384; c.enqueue(new Uint8Array(16_384).fill(97)); } });
+    expect(await readBody(new Request("https://x.test", { method: "POST", body: endless() }))).toBeNull();
+    expect(pulled).toBeLessThan(200_000);
+    expect(await readBody(new Request("https://x.test", { method: "POST", body: "a=1" }))).toBe("a=1");
+    const h = await open();
+    pulled = 0;
+    expect(((await (await raw(h, "/api/ways", from("10.0.0.1"), endless()))!.json()) as any).no).toBe("invalid");
+    for (const page of ["https://app.company.com/sign-in", "https://login.company.com/undo"]) {
+      const headers = { ...from("10.0.0.1"), origin: new URL(page).origin };
+      const answer = await h.login.handle(new Request(page, { method: "POST", headers, body: endless() }));
+      expect([403, 413]).toContain(answer!.status);
+    }
+    expect(pulled).toBeLessThan(1_000_000);
+  });
+
+  test("passkey sheets nobody finished go with the daily tidying", async () => {
+    const h = await open();
+    for (let i = 0; i < 3; i++) await h.call("/api/passkey/options", {}, { app: "notes", key: h.key, client: "203.0.113.5" });
+    const left = count(h, "sign_ins");
+    expect(left).toBe(3);
+    h.at.now += 2 * day;
+    await h.login.tick();
+    expect(count(h, "sign_ins")).toBe(0);
+  });
+});
+
+describe("requests of one network in a minute (R-LIM-11)", () => {
+  test("the budget counts per minute and forgets", () => {
+    let at = 0;
+    const b = requestBudget(3, () => at, 2);
+    expect([b.take("a"), b.take("a"), b.take("a"), b.take("a")]).toEqual([0, 0, 0, minute]);
+    expect(b.turnedAway()).toBe(1);
+    at += minute;
+    expect(b.take("a")).toBe(0);
+    b.take("b");
+    b.take("c");
+    expect(b.size).toBeLessThanOrEqual(2);
+  });
+
+  test("one too many is turned away with a time, writes no row, and another network goes on", async () => {
+    const h = await open({ settings: { limits: { networkRequestsPerMinute: 5 } } });
+    for (let i = 0; i < 5; i++) expect((await raw(h, "/api/ways", from("203.0.113.9")))!.status).toBe(200);
+    const over = (await raw(h, "/api/ways", from("203.0.113.9")))!;
+    expect(over.status).toBe(429);
+    expect(over.headers.get("retry-after")).toBe("60");
+    expect(await over.json()).toMatchObject({ no: "limit", say: "Too many requests from here. Try again in a minute.", wait: 60 });
+    expect((await raw(h, "/api/ways", from("203.0.113.10")))!.status).toBe(200);
+    const page = (await h.login.handle(new Request("https://app.company.com/sign-in", { headers: from("203.0.113.9") })))!;
+    expect(page.status).toBe(429);
+    expect(await page.text()).toContain("Too many requests from here.");
+    await h.login.tick();
+    const log = new Database(join(h.dir, "data", "log.db"), { readonly: true });
+    expect(log.query("SELECT count(*) n FROM rows WHERE result = 'no:limit' OR result = '429'").get()).toEqual({ n: 0 });
+    expect(log.query("SELECT sum(count) n FROM days WHERE result = 'no:limit'").get()).toEqual({ n: 2 });
+    log.close();
+    h.at.now += minute;
+    expect((await raw(h, "/api/ways", from("203.0.113.9")))!.status).toBe(200);
+  });
+
+  test("somebody signed in is not counted: an access token, a refresh token, a page with a session", async () => {
+    const h = await open({ settings: { limits: { networkRequestsPerMinute: 3 } } });
+    const s = await account(h);
+    for (let i = 0; i < 4; i++) await raw(h, "/api/ways", from("203.0.113.9"));
+    const net = { network: "203.0.113.9" };
+    for (let i = 0; i < 4; i++) expect((await h.call("/api/account", {}, { ...net, token: s.access })).done).toBeDefined();
+    let refresh = s.refresh;
+    for (let i = 0; i < 4; i++) refresh = (await h.call("/api/refresh", { refresh }, net)).done.session.refresh;
+    expect((await h.call("/api/refresh", { refresh: "made.up.token.x" }, net)).no).toBe("limit");
+  });
+
+  test("a server's calls count against the user's address it passes on, and its pages say so", async () => {
+    const w = await world(), photos = browser(w.sites);
+    for (let i = 0; i < 700; i++) await w.login.handle(new Request(`${LOGIN}/api/ways`, { method: "POST", headers: { "content-type": "application/json", "x-app": "files", "x-forwarded-for": "198.51.100.7" }, body: "{}" }));
+    // The browser of the tests sits at 198.51.100.7, and so does the call the Photos server makes for it.
+    const page = await photos.send(`${PHOTOS}/sign-up`);
+    expect(page.status).toBe(429);
+    expect(page.text).toContain("Too many requests from here.");
+    expect(page.headers.get("retry-after")).toBeTruthy();
+  }, 120_000);
+
+  test("a forgotten tab stops asking", async () => {
+    const script = await Bun.file(join(import.meta.dir, "..", "web", "assets", "enhance.js")).text();
+    expect(script).toContain("document.hidden");
+    expect(script).toContain("dataset.minutes");
+  });
+});
+
+describe("a network with many wrong tries (R-LIM-10)", () => {
+  test("its new devices type no password for up to a day; everything else goes on", async () => {
+    const h = await open();
+    const rita = await account(h);
+    await h.call("/api/sign-in/password", { email: "rita@company.com", password: PASSWORD }, { network: "203.0.113.9", device: "hers" });
+    h.at.now += minute;
+    expect((await guesses(h, 100, "203.0.113.9")).no).toBe("wrong");
+    h.at.now += 16 * minute;
+    const stopped = await h.call("/api/sign-in/password", { email: "rita@company.com", password: PASSWORD }, { network: "203.0.113.9", device: "new" });
+    expect(stopped).toMatchObject({ no: "limit", also: "Too many wrong tries from here. Get a code by email.", field: "password" });
+    expect(stopped.say).toMatch(/^Try again in \d+ hours\.$/);
+    // Another network, her own device there, the mailed code and link, and whoever is signed in.
+    expect((await h.call("/api/sign-in/password", { email: "rita@company.com", password: PASSWORD }, { network: "203.0.113.10", device: "new" })).done).toBeDefined();
+    expect((await h.call("/api/sign-in/password", { email: "rita@company.com", password: PASSWORD }, { network: "203.0.113.9", device: "hers" })).done).toBeDefined();
+    const asked = await h.call("/api/sign-in/code", { email: "rita@company.com" }, { network: "203.0.113.9", device: "new" });
+    await h.login.tick();
+    expect((await h.call("/api/code", { signIn: asked.signIn, code: h.code("rita@company.com") }, { network: "203.0.113.9", device: "new" })).done).toBeDefined();
+    expect((await h.call("/api/refresh", { refresh: rita.refresh }, { network: "203.0.113.9" })).done).toBeDefined();
+    // The app's code on its own is a typed secret too.
+    expect((await h.call("/api/authenticator/sign-in", { email: "rita@company.com", code: "000000" }, { network: "203.0.113.9", device: "newer" })).no).toBe("limit");
+    h.at.now += day;
+    expect((await h.call("/api/sign-in/password", { email: "rita@company.com", password: PASSWORD }, { network: "203.0.113.9", device: "newest" })).done).toBeDefined();
+  }, 240_000);
+
+  test("a trusted network is left out, and the command on the server lifts one", async () => {
+    const h = await open({ settings: { trustedNetworks: ["198.18.0.0/15"], limits: { networkWrongPerDay: 3 } } });
+    await account(h);
+    await guesses(h, 5, "198.18.0.7");
+    expect((await h.call("/api/sign-in/password", { email: "rita@company.com", password: PASSWORD }, { network: "198.18.0.7", device: "new" })).done).toBeDefined();
+    await guesses(h, 3, "203.0.113.9");
+    const rita = () => h.call("/api/sign-in/password", { email: "rita@company.com", password: PASSWORD }, { network: "203.0.113.9", device: "another" });
+    expect((await rita()).no).toBe("limit");
+    const settings = { company: "Company", contact: "help@company.com", domain: "company.com", loginHost: "login.company.com", proxy: "x-forwarded-for",
+      folder: join(h.dir, "data"), secretFile: join(h.dir, "secret"), backupFolder: join(h.dir, "away"), apps: [{ name: "phone", kind: "ios" }] } as Settings;
+    const said: string[] = [];
+    const load = async () => ({ settings: (await import("../settings")).check(settings, { sendMail: async () => {} }), hooks: { sendMail: async (_: Letter) => {} } });
+    await command(["lift", "203.0.113.9"], (line) => said.push(line), load);
+    expect(said[0]).toContain("Lifted");
+    expect((await rita()).done).toBeDefined();
+    await expect(command(["lift", "the office"], () => {}, load)).rejects.toThrow("address");
+  }, 120_000);
+
+  test("IPv6: a /48 is counted as well, at four times the number", async () => {
+    const h = await open({ settings: { limits: { networkWrong: 2, networkWrongPerDay: 100 } } });
+    const wrong = (network: string) => h.call("/api/sign-in/password", { email: `x${network}@elsewhere.org`, password: "not it" }, { network, device: network });
+    for (let i = 0; i < 8; i++) expect((await wrong(`2001:db8:1:${i}::1`)).no).toBe("wrong");
+    expect((await wrong("2001:db8:1:99::1")).no).toBe("limit");
+    expect((await wrong("2001:db8:2:99::1")).no).toBe("wrong");
+  });
+
+  test("the operators are told, once an hour, and the count is shown", async () => {
+    const h = await open({ settings: { limits: { networkWrongPerDay: 3, networkRequestsPerMinute: 1000 } } });
+    await guesses(h, 3, "203.0.113.9");
+    h.at.now += minute;
+    await h.login.tick();
+    h.at.now += 2 * minute;
+    await h.login.tick();
+    const told = h.mails.filter((m) => m.subject === "Sign-in is being held back for some networks");
+    expect(told).toHaveLength(1);
+    expect(told[0]!.to).toBe("help@company.com");
+    expect(told[0]!.text).toContain("1 networks are stopped now");
+  });
+});
+
+describe("mail cannot be used up by strangers (R-LIM-5, R-LIM-12)", () => {
+  test("a hundred requests a day from one network", async () => {
+    const h = await open({ settings: { limits: { networkMailsPerDay: 4, networkMails: 100 } } });
+    const ask = (n: number) => h.call("/api/sign-in/code", { email: `m${n}@elsewhere.org` }, { network: "203.0.113.9", device: "stranger" });
+    for (let i = 0; i < 4; i++) expect((await ask(i)).ask).toBe("code");
+    const over = await ask(5);
+    expect(over).toMatchObject({ no: "limit", also: "Too many requests from here." });
+    expect(over.say).toMatch(/^Try again in \d+ hours\.$/);
+  });
+
+  test("the last fifth of the day is for accounts that exist, the screen says the same to all, the operators hear once", async () => {
+    const h = await open({ settings: { mailsADay: 10 } });
+    await account(h);
+    for (let i = 0; i < 9; i++) {
+      await h.call("/api/sign-in/code", { email: `m${i}@elsewhere.org` }, { network: `203.0.113.${i}`, device: `s${i}` });
+      await h.login.tick();
+    }
+    const strangers = () => h.mails.filter((m) => m.to.endsWith("@elsewhere.org")).length;
+    const sent = strangers();
+    expect(sent).toBeLessThan(9);
+    const unknown = await h.call("/api/sign-in/code", { email: "late@elsewhere.org" }, { network: "203.0.113.90", device: "late" });
+    const known = await h.call("/api/sign-in/code", { email: "rita@company.com" }, { network: "203.0.113.91", device: "late2" });
+    for (const answer of [unknown, known]) expect(answer).toMatchObject({ ask: "code", also: "Mail is slow today. If nothing comes, use a password or another way." });
+    const before = h.mails.length;
+    h.at.now += minute;
+    await h.login.tick();
+    await h.login.tick();
+    expect(h.mails.slice(before).map((m) => m.to)).toContain("rita@company.com");
+    expect(strangers()).toBe(sent);
+    h.at.now += 2 * 60 * minute;
+    await h.login.tick();
+    expect(h.mails.filter((m) => m.subject === "The day's mail is nearly used up")).toHaveLength(1);
+  });
+
+  test("a sign-up attempt counts, also for an address that has an account (R-LIM-5)", async () => {
+    const h = await open({ settings: { limits: { networkAccounts: 3 } } });
+    await account(h);
+    const probe = () => h.call("/api/sign-up", { email: "rita@company.com", password: PASSWORD }, { network: "203.0.113.9", device: "probe" });
+    for (let i = 0; i < 3; i++) expect((await probe()).no).toBe("taken");
+    expect((await probe()).no).toBe("limit");
+  });
+});

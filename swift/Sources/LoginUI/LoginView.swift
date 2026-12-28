@@ -213,6 +213,7 @@ public struct LoginView: View {
         case "provider": Text("\(to) already has an account here. We sent it a link and a code: use either one to connect. They work for 10 minutes.")
         default: Text("We sent a link and a code to \(to).")
         }
+        if let slow = flow.mailNote { Text(slow).font(.footnote) }
         CodeField(text: $code, note: note("code"))
         loose
         Primary(title: why == "confirm" ? "Confirm email" : why == "reset" ? "Continue" : up ? "Create account" : "Sign in", busy: flow.busy) {

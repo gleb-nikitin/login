@@ -6,6 +6,7 @@ import type { Core, Caller } from "./core";
 import type { Db } from "./db";
 import { randomToken } from "./db/keys";
 import { hints, warnings } from "./hints";
+import { mailIsShort } from "./letters";
 import * as passkeys from "./passkeys";
 import * as passwords from "./passwords";
 import { limited, no, refusal, sentences, type Answer } from "./say";
@@ -19,7 +20,11 @@ import { changeAddress, told as wayTold } from "./ways-in";
 const life = 30 * 60_000;
 
 /** Rows long over go. Inside the caller's transaction. */
-export const prune = (db: Db): void => void db.run("DELETE FROM sign_ins WHERE expires_at <= ?", db.now() - 30 * 24 * 60 * 60_000);
+export function prune(db: Db): void {
+  db.run("DELETE FROM sign_ins WHERE expires_at <= ?", db.now() - 30 * 24 * 60 * 60_000);
+  // Whoever opened the passkey sheet and walked away left a row of nobody's.
+  db.run("DELETE FROM sign_ins WHERE way = 'passkey' AND account_id IS NULL AND expires_at <= ?", db.now());
+}
 
 /** Every sign-in under way is over. Inside the caller's transaction. */
 export const endAll = (db: Db): void => void db.run(`UPDATE sign_ins SET ended_at = ?, "end" = 'replaced' WHERE ended_at IS NULL`, db.now());
@@ -123,7 +128,7 @@ function ask(core: Core, caller: Caller, u: Under, step: string, more: { why?: s
   if (caller.version < 1) return refused(core, u, refusal("update_app"));
   u.row.ask = step;
   keep(core, u, step);
-  return { ask: step, signIn: u.secret, ...more };
+  return { ask: step, signIn: u.secret, ...more, ...(step === "code" ? slowMail(core) : {}) };
 }
 
 // --- the table of spec §3.1 --------------------------------------------------
@@ -290,6 +295,9 @@ function sendCode(core: Core, caller: Caller, u: Under, email: string, purpose: 
   });
 }
 
+/** Said with every form that waits for a mail, whether or not the address has an account (R-LIM-12, R-IN-3). */
+export const slowMail = (core: Core): { also?: string } => (mailIsShort(core) ? { also: sentences.mail_slow } : {});
+
 /** Null when a mail may go now, or what to answer. */
 export function mayMail(core: Core, caller: Caller, email: string): Answer | null {
   const account = accounts.byEmail(core.db, email);
@@ -437,9 +445,10 @@ export async function signUp(
   if (body.name !== undefined && [...body.name].length > 64) return no("invalid", sentences.name_long, { field: "name" });
   const found = warnings(body.email, body.password, body.accept);
   if (found.length) return { ask: "accept", warnings: found };
-  if (accounts.byEmail(core.db, body.email)) return refusal("taken", "email");
+  // Counted before the address is looked up: asking whether an address has an account is an attempt too (R-LIM-5).
   const slow = core.limits.newAccount(from(core, caller, undefined));
   if (slow) return limited(slow);
+  if (accounts.byEmail(core.db, body.email)) return refusal("taken", "email");
   const hashed = await passwords.hash(body.password);
   return core.db.tx(() => {
     const email = body.email.trim();
@@ -610,8 +619,6 @@ export async function passkeyOptions(core: Core, caller: Caller, body: { signIn?
       u = find(core, caller, body.signIn);
       if (!u || (u.row.intent === "prove" && caller.session?.id !== u.row.session_id)) return refusal("link_over");
     } else {
-      // Whoever opens the sheet and walks away leaves a row; it goes as soon as it is over.
-      core.db.run("DELETE FROM sign_ins WHERE way = 'passkey' AND account_id IS NULL AND expires_at <= ?", core.db.now());
       u = begin(core, caller, { intent: "sign-in", way: "passkey" });
     }
     if (caller.version < 1) return refused(core, u, refusal("update_app"));
@@ -691,7 +698,7 @@ export async function confirmAddress(core: Core, caller: Caller): Promise<Answer
   if (slow) return slow;
   return core.db.tx(() => {
     sendConfirm(core, caller, account.id, account.email!, caller.session!.id);
-    return { ask: "code" };
+    return { ask: "code", ...slowMail(core) };
   });
 }
 

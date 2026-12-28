@@ -2,6 +2,7 @@
 import { Database, type SQLQueryBindings } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { migrate } from "./migrations";
+import type { Keys } from "./keys";
 
 export type Value = SQLQueryBindings;
 export type Db = ReturnType<typeof openDb>;
@@ -43,3 +44,17 @@ export function openDb(path: string, now: () => number = Date.now) {
     close: () => sqlite.close(),
   };
 }
+
+/**
+ * The database keeps a check value of the secret file it was first served with: with another one, sessions are gone,
+ * authenticator codes read as wrong and waiting mails are dropped, all in silence (R-SEC-4).
+ */
+export function fitting(db: Db, keys: Keys): void {
+  const value = keys.digest("secret check", "this database");
+  const kept = db.meta("secret_check");
+  if (kept === undefined) db.tx(() => db.setMeta("secret_check", value));
+  else if (kept !== value)
+    throw new Error("This is not the secret file the database was made with. Put the old one back (setting secretFile). "
+      + "If it is lost for good: bun login/command.ts forget-secret, after reading what it costs in the guide.");
+}
+export const forgetSecret = (db: Db): void => void db.tx(() => db.run("DELETE FROM meta WHERE key = 'secret_check'"));

@@ -134,7 +134,7 @@ describe("warnings", () => {
 
 test("each page and form of the login has its own row in the log (R-LOG-1)", async () => {
   const h = await login();
-  for (const path of ["/sign-in", "/sign-up", "/forgot"]) await h.login.handle(new Request(`https://app.company.com${path}`));
+  for (const path of ["/sign-in", "/sign-up", "/forgot"]) await h.login.handle(new Request(`https://app.company.com${path}`, { headers: { "x-forwarded-for": "10.0.0.1" } }));
   await h.login.tick();
   const rows = new Database(join(h.dir, "data", "log.db")).query("SELECT name, result FROM rows WHERE name LIKE 'page %'").all();
   expect(rows).toEqual([{ name: "page /sign-in", result: "200" }, { name: "page /sign-up", result: "200" }, { name: "page /forgot", result: "200" }]);

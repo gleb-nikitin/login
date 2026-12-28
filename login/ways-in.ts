@@ -13,7 +13,7 @@ import { forgetDevices } from "./limits";
 import { warnings } from "./hints";
 import { endByHand } from "./letters";
 import { voidAt, voidFor, voidOfSession } from "./mail-actions";
-import { endFor, fresh, mayMail } from "./sign-in";
+import { endFor, fresh, mayMail, slowMail } from "./sign-in";
 import { qrOf } from "./web/html";
 
 /** One change, in one transaction, by a session that still holds and has proved itself lately. */
@@ -167,7 +167,7 @@ export async function newAddress(core: Core, caller: Caller, body: { email: stri
       letter: "code", to: email, action: made.id, expiresAt: core.db.now() + core.limits.of.mailLife["new-address"],
       data: { token: made.token, code: made.code, purpose: "new-address", app: caller.app.name },
     });
-    return { ask: "code", undo: undoable(core, account, s) };
+    return { ask: "code", undo: undoable(core, account, s), ...slowMail(core) };
   });
 }
 

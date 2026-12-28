@@ -34,15 +34,39 @@ export function openLog(path: string, keep: { days: number; rows: number }, now:
     }
   }
   let batch: LogRow[] = [];
+  /** Requests turned away, counted for their day without a row each (R-LIM-11). */
+  let refusals = new Map<string, DayCount>();
+  /** How many rows the file holds, so that the limit is applied as rows are written and not once a day. */
+  let held = safely((db) => db.query<{ n: number }, []>("SELECT count(*) n FROM rows").get()!.n, 0);
 
   function flush(): void {
-    const rows = batch;
+    const rows = batch, turned = refusals;
     batch = [];
+    refusals = new Map();
     safely((db) => {
       const insert = db.query("INSERT INTO rows VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+      const add = db.query("INSERT INTO days VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET count = count + excluded.count");
       db.transaction(() => {
         for (const r of rows) insert.run(r.at, r.app, r.name, r.result, r.ms, r.request_id, r.fault, r.place);
+        for (const d of turned.values()) add.run(d.day, d.app, d.name, d.result, d.fault, d.count);
       }).immediate();
+      held += rows.length;
+    }, undefined);
+    // A hundredth over, so that not every write cuts.
+    if (held > keep.rows + Math.ceil(keep.rows / 100)) prune();
+  }
+
+  /** Rows too old, or too many, are added to their day's count and go. */
+  function prune(): void {
+    safely((db) => {
+      db.transaction(() => {
+        const extra = db.query<{ at: number }, [number]>("SELECT at FROM rows ORDER BY at DESC LIMIT 1 OFFSET ?").get(keep.rows);
+        const upTo = Math.max(now() - keep.days * day, extra?.at ?? 0);
+        db.query(`INSERT INTO days SELECT date(at / 1000, 'unixepoch'), app, name, result, coalesce(fault, ''), count(*) FROM rows WHERE at <= ?
+                  GROUP BY 1, 2, 3, 4, 5 ON CONFLICT DO UPDATE SET count = count + excluded.count`).run(upTo);
+        db.query("DELETE FROM rows WHERE at <= ?").run(upTo);
+      }).immediate();
+      held = db.query<{ n: number }, []>("SELECT count(*) n FROM rows").get()!.n;
     }, undefined);
   }
 
@@ -53,19 +77,16 @@ export function openLog(path: string, keep: { days: number; rows: number }, now:
       batch.push({ at: now(), app: e.app, name: e.name, result: e.result, ms: Math.round(e.ms), request_id: e.requestId ?? null, fault: e.fault ?? null, place: e.place ?? null });
       if (batch.length >= 100) flush();
     },
-    flush,
-    /** Rows too old, or too many, are added to their day's count and go. */
-    prune(): void {
-      safely((db) => {
-        db.transaction(() => {
-          const extra = db.query<{ at: number }, [number]>("SELECT at FROM rows ORDER BY at DESC LIMIT 1 OFFSET ?").get(keep.rows);
-          const upTo = Math.max(now() - keep.days * day, extra?.at ?? 0);
-          db.query(`INSERT INTO days SELECT date(at / 1000, 'unixepoch'), app, name, result, coalesce(fault, ''), count(*) FROM rows WHERE at <= ?
-                    GROUP BY 1, 2, 3, 4, 5 ON CONFLICT DO UPDATE SET count = count + excluded.count`).run(upTo);
-          db.query("DELETE FROM rows WHERE at <= ?").run(upTo);
-        }).immediate();
-      }, undefined);
+    /** One more request turned away today: no row, so a flood writes nothing. */
+    refused(app: string, name: string): void {
+      if (!db) return;
+      const day = new Date(now()).toISOString().slice(0, 10), key = `${day} ${app} ${name}`;
+      const count = refusals.get(key);
+      if (count) count.count++;
+      else refusals.set(key, { day, app, name, result: "no:limit", fault: "", count: 1 });
     },
+    flush,
+    prune,
     /**
      * For the statistics (R-LOG-2): how often each app, name, result and kind of fault came since `from`, and for the faults
      * that still have rows, where in the code and when first and last. `rowsFrom`: the oldest row there is.

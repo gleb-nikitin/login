@@ -66,10 +66,14 @@ function ownWords(core: Core, step: Step, ours: Letter | null): Letter | null {
   return ours;
 }
 
+/** Four fifths of the company's daily number of mails are sent (R-LIM-12). */
+export const mailIsShort = (core: Core): boolean =>
+  core.settings.mailsADay !== undefined && core.outbox.today() >= 0.8 * core.settings.mailsADay;
+
 export const compose = (core: Core, step: Step): Letter | null => ownWords(core, step, written(core, step));
 
 function written(core: Core, step: Step): Letter | null {
-  const { company, contact } = core.settings, data = step.data as { token?: string; code?: string; purpose?: string; app?: string; why?: string; label?: string; what?: string; known?: boolean; undo?: string; deleteAt?: number; provider?: string; id?: string; at?: number; dueAt?: number };
+  const { company, contact } = core.settings, data = step.data as { token?: string; code?: string; purpose?: string; app?: string; why?: string; label?: string; what?: string; known?: boolean; undo?: string; stopped?: number; refused?: number; deleteAt?: number; provider?: string; id?: string; at?: number; dueAt?: number };
   const account = accounts.byEmail(core.db, step.to);
   const letter = (subject: string, ...lines: string[]): Letter => ({ to: step.to, subject, text: `${lines.filter(Boolean).join("\n\n")}\n\n${company}\n` });
   if (step.letter === "new-device")
@@ -94,6 +98,12 @@ function written(core: Core, step: Step): Letter | null {
   }
   if (step.letter === "backup-overdue" || step.letter === "backup-broken")
     return letter("Backups need you", step.letter === "backup-broken" ? "The newest backup cannot be opened." : "No backup has arrived. Check the backup place and the server's output.");
+  if (step.letter === "networks-stopped")
+    return letter("Sign-in is being held back for some networks",
+      `${data.stopped} networks are stopped now after many wrong tries, and ${data.refused} requests were turned away for asking too often.`,
+      "To let a network's new devices type passwords again, run on the server: bun login/command.ts lift <address>.");
+  if (step.letter === "mail-slow")
+    return letter("The day's mail is nearly used up", "Four fifths of today's number of mails are gone. Mails to addresses without an account are held back for now.");
   if (step.letter === "provider-refused")
     return letter(`${data.provider} sign-in needs you`, `${data.provider} refused this server’s secrets, so nobody gets in that way.`, `Check the ${data.provider} settings.`);
   // To the operators: a block may be younger than the last backup, and a restore is told of it from here (R-RST-1).
@@ -121,6 +131,9 @@ function written(core: Core, step: Step): Letter | null {
   // A code asked for at an address that was just given up brings the notice again (R-ACC-2).
   const held = !account && data.purpose !== "new-address" && accounts.holder(core.db, core.keys, step.to);
   if (held) return changed(core, step.to, held.id);
+
+  // Near the day's number, what is left is kept for people who have an account (R-LIM-12).
+  if (!account && data.purpose !== "new-address" && mailIsShort(core)) return null;
 
   // With sign-up closed, an address without an account gets nothing.
   if (!account && !core.settings.signUp && data.purpose !== "new-address") return null;

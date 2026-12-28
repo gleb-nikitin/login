@@ -5,6 +5,13 @@ import type { Core } from "./core";
 
 const minute = 60_000, patience = 30_000, triesAtMost = 60;
 
+/** Waits for `work` so long and no longer: nothing outside may hold the login's own work for good. The work itself goes on. */
+export function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  let waited: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, no) => (waited = setTimeout(() => no(new Error("Timeout")), ms)));
+  return Promise.race([work, late]).finally(() => clearTimeout(waited));
+}
+
 /** `run` goes apart from the mails and backups, so a slow hook holds up only the hooks behind it. */
 export function follow(core: Core): { run(): Promise<void>; stop(): Promise<void> } {
   const { db, hooks } = core;

@@ -34,7 +34,8 @@ export function browser(sites: Record<string, Handle>, kind: { drops?: boolean }
   const jar = (origin: string) => jars.get(origin) ?? jars.set(origin, new Map()).get(origin)!;
   async function send(url: string, init: { form?: Record<string, string>; origin?: string | null; referer?: string } = {}) {
     const at = new URL(url), cookies = jar(at.origin);
-    const headers: Record<string, string> = { "user-agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0" };
+    // The proxy in front writes the address.
+    const headers: Record<string, string> = { "user-agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0", "x-forwarded-for": "198.51.100.7" };
     if (cookies.size) headers.cookie = [...cookies].map(([k, v]) => `${k}=${v}`).join("; ");
     if (init.referer) headers.referer = init.referer;
     let body: string | undefined;
@@ -66,7 +67,7 @@ export function browser(sites: Record<string, Handle>, kind: { drops?: boolean }
     const response = (await sites[login]!(new Request(`${login}${path}`, {
       method: "POST", body: JSON.stringify(body),
       headers: {
-        origin: from, "content-type": "application/json", "x-version": "1", ...("app" in body ? { "x-app": String(body.app) } : {}),
+        origin: from, "x-forwarded-for": "198.51.100.7", "content-type": "application/json", "x-version": "1", ...("app" in body ? { "x-app": String(body.app) } : {}),
         ...(cookies.size ? { cookie: [...cookies].map(([k, v]) => `${k}=${v}`).join("; ") } : {}),
       },
     })))!;
@@ -194,7 +195,10 @@ export async function world(options: { home?: string; more?: boolean; onChange?:
   let away = false;
   const network = async (url: string | URL | Request, init?: RequestInit) => {
     if (away) throw new Error("no route");
-    return (await login.handle(new Request(url as string, init)))!;
+    // The login's proxy writes the caller's address over whatever came.
+    const request = new Request(url as string, init);
+    request.headers.set("x-forwarded-for", "192.0.2.10");
+    return (await login.handle(request))!;
   };
   const photos = await createWebKit(
     { address: LOGIN, app: "photos", key, origin: PHOTOS, company: "Company", file: join(dir, "photos", "web.db"), proxy: "x-forwarded-for", home: "/", onChange: options.onChange },

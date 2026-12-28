@@ -4,6 +4,8 @@ import { createHash, timingSafeEqual, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { hints, warnings, type Warning } from "../hints";
 import type { Answer } from "../say";
+import { sentences } from "../say";
+import { readBody } from "../front";
 import { ASSETS, day, qrOf, type Look } from "./html";
 import * as view from "./views";
 
@@ -20,7 +22,11 @@ export type Port = {
   origin: string;
   /** The page a signed-in user comes to. */
   home: string;
-  network(req: Request, server?: Server<unknown>): string;
+  network(req: Request, server?: Server<unknown>): string | null;
+  /** R-LIM-11, the host's own pages only: 0, or for how long this network is turned away. A server's calls are counted by the login. */
+  take?(network: string, name: string): number;
+  /** A page that failed: what and where, never what was sent. Only the host can write it down. */
+  fault?(name: string, kind: string, place?: string): void;
   call(path: string, body: object, person: Person, held: Held | null): Promise<{ answer: Answer; device?: string }>;
   /** The sign-in behind the cookie. `gone` is a sentence to show once. `unsure`: the login can't be asked just now. */
   held(cookie: string): Promise<Held | { gone?: string; unsure?: boolean; /** A sign-out not yet confirmed. */ waiting?: boolean }>;
@@ -46,7 +52,7 @@ export type Port = {
     is(held: Held): boolean;
     /** Where they are: they answer on the login's own host name alone, so that no script of the app's pages reaches them. */
     at: string;
-    page?(ask: { held: Held; path: string; get: boolean; params: URLSearchParams; data: URLSearchParams; look: Look; token: string }): { html: string; status?: number } | { go: string };
+    page?(ask: { held: Held; path: string; get: boolean; params: URLSearchParams; data: URLSearchParams; look: Look; token: string; from: string }): { html: string; status?: number } | { go: string };
   };
   /** One row in the log for a page or a form of the login, by a fixed name (R-LOG-1). Only the host can write it. */
   seen?(name: string, status: number, ms: number): void;
@@ -60,6 +66,8 @@ const minute = 60, year = 365 * 24 * 60 * minute;
 /** What a sign-in under way needs from one page to the next. Kept by the browser that began it. */
 type Step = {
   signIn?: string; email?: string; next?: string;
+  /** The login's mail is slow today: said beside the code field (R-LIM-12). */
+  slow?: string;
   /** Of a provider sign-in: the secret whose digest the login got (PKCE). */
   verifier?: string;
   purpose?: "sign-in" | "sign-up" | "reset" | "confirm" | "common" | "prove" | "new-address" | "tie";
@@ -132,7 +140,16 @@ const unpack = <T>(value: string | undefined): T | null => {
     return null;
   }
 };
-const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+/** Equal texts, in the same time whatever they are: two of one length may differ in their number of bytes. */
+const same = (a: string, b: string) => timingSafeEqual(createHash("sha256").update(a).digest(), createHash("sha256").update(b).digest());
+/** A header holds plain characters only: a path with other letters is encoded as a browser would. */
+const headerSafe = (address: string) => address.replace(/[^\x21-\x7e]+/g, (part) => encodeURIComponent(part));
+/** The login turned this network away (R-LIM-11): the page says it, whatever it asked for. */
+class Flood extends Error {
+  constructor(readonly seconds: number) {
+    super("Too many requests.");
+  }
+}
 
 const PAGES = new Set([
   "/sign-in", "/sign-up", "/create-account", "/forgot", "/check-mail", "/code", "/resend", "/waiting", "/continue", "/create", "/whose",
@@ -157,11 +174,34 @@ export function webPages(port: Port) {
 
   async function logged(req: Request, server?: Server<unknown>): Promise<Response | null> {
     const started = performance.now(), path = new URL(req.url).pathname;
-    const response = await serve(req, server);
-    // The names are those of PAGES, never the address as it came; the waiting screen's polls are not pages.
-    if (response && PAGES.has(path) && path !== "/waiting")
+    let response: Response | null;
+    try {
+      response = await serve(req, server);
+    } catch (error) {
+      response = failed(error, req.method, path);
+    }
+    // The names are those of PAGES, never the address as it came; the waiting screen's polls are not pages, and a
+    // request turned away is counted for its day without a row.
+    if (response && PAGES.has(path) && path !== "/waiting" && response.status !== 429)
       port.seen?.(`${req.method === "POST" ? "form" : "page"} ${path}`, response.status, performance.now() - started);
     return response;
+  }
+
+  function failed(error: unknown, method: string, path: string): Response {
+    // A script's post waits for JSON.
+    const script = method === "POST" && (path === "/login-pass" || path === "/login-trip");
+    const json = (say: string, status: number, more: Record<string, string> = {}) =>
+      new Response(JSON.stringify({ say }), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...more } });
+    if (error instanceof Flood) {
+      const after = { "retry-after": String(error.seconds) };
+      return script ? json(sentences.too_many, 429, after)
+        : new Response(view.busy(port.look), { status: 429, headers: { ...headersOf("same-origin"), ...after } });
+    }
+    const kind = error instanceof Error ? error.name : "Error";
+    const place = error instanceof Error ? error.stack?.split("\n").find((line) => line.includes("/login/"))?.trim().replace(/^.*\/login\//, "").slice(0, 100) : undefined;
+    console.error(`A page failed: ${kind} at ${place ?? "?"}`);
+    port.fault?.(`${method === "POST" ? "form" : "page"} ${PAGES.has(path) ? path : "?"}`, kind, place);
+    return script ? json(sentences.invalid, 500) : new Response(view.broke(port.look), { status: 500, headers: headersOf("same-origin") });
   }
 
   async function serve(req: Request, server?: Server<unknown>): Promise<Response | null> {
@@ -170,6 +210,8 @@ export function webPages(port: Port) {
     if (!PAGES.has(path)) return null;
     const get = req.method === "GET" || req.method === "HEAD";
     if (!get && req.method !== "POST") return new Response("Not allowed", { status: 405 });
+    const network = port.network(req, server);
+    if (network === null) return new Response("This request was refused.", { status: 403 });
     const jar = parseCookies(req);
     // This page's own copy: a second sentence belongs to one answer.
     const look = { ...port.look };
@@ -186,17 +228,19 @@ export function webPages(port: Port) {
     };
     const web = port.web, login = web ? new URL(web.login()).origin : "";
     const html = (text: string, status = 200) => respond(text, status, headersOf(path === "/mail-link" || path === "/login-pass" ? "no-referrer" : "same-origin", login));
-    const go = (location: string) => respond(null, 303, { location, "cache-control": "no-store" });
+    const go = (location: string) => respond(null, 303, { location: headerSafe(location), "cache-control": "no-store" });
     const plain = (text: string, status = 200) => respond(text, status, { "content-type": "text/plain", "cache-control": "no-store" });
 
     // A form is taken only from this app's own page, with the token that page was given (R-SEC-3).
-    const data = get ? new URLSearchParams() : new URLSearchParams(await req.text());
+    const sent = get ? "" : await readBody(req);
+    if (sent === null) return plain("That is too much to send.", 413);
+    const data = new URLSearchParams(sent);
     const val = (name: string) => data.get(name) ?? "";
     if (!get && (req.headers.get("origin") !== own || !jar[COOKIE.form] || !same(val("form"), jar[COOKIE.form]!))) {
       return plain("This request was refused. Reload the page and try again.", 403);
     }
 
-    const person: Person = { network: port.network(req, server), agent: req.headers.get("user-agent") ?? "", device: jar[COOKIE.device] };
+    const person: Person = { network, agent: req.headers.get("user-agent") ?? "", device: jar[COOKIE.device] };
     const cookie = jar[COOKIE.session];
     let held: Held | null = null, gone: string | undefined, unsure = false, waiting = false;
     if (cookie) {
@@ -212,6 +256,11 @@ export function webPages(port: Port) {
         if (gone) put(COOKIE.gone, pack({ say: gone }), 30 * 24 * 60 * minute);
       }
     }
+    // Somebody signed in is never turned away.
+    if (!held && port.take) {
+      const ms = port.take(network, `${req.method === "POST" ? "form" : "page"} ${path}`);
+      if (ms) throw new Flood(Math.ceil(ms / 1000));
+    }
     const step = unpack<Step>(jar[COOKIE.step]) ?? {};
     const keepStep = (s: Step) => put(COOKIE.step, pack(s), 30 * minute);
     const note = unpack<{ say: string }>(jar[COOKIE.note])?.say;
@@ -221,6 +270,7 @@ export function webPages(port: Port) {
 
     const call = async (at: string, body: object, as: Held | null = held) => {
       const { answer, device } = await port.call(at, body, person, as);
+      if ("no" in answer && answer.flood) throw new Flood(answer.wait ?? 60);
       if (device) {
         put(COOKIE.device, device, year);
         person.device = device;
@@ -278,6 +328,7 @@ export function webPages(port: Port) {
       if (!("ask" in answer)) return null;
       const next: Step = { ...at, signIn: answer.signIn ?? at.signIn };
       if (answer.ask === "code") {
+        next.slow = answer.also;
         if (answer.why === "common_password") next.purpose = "common";
         if (answer.why === "provider") Object.assign(next, { purpose: "tie", email: answer.email });
         keepStep(next);
@@ -466,7 +517,7 @@ export function webPages(port: Port) {
     const checkMail = (more: { error?: string; said?: string } = {}, status = 200) =>
       html(view.checkMail(look, {
         token: formToken, email: step.email ?? "", purpose: step.purpose ?? "sign-in", undo: step.undo,
-        old: step.purpose === "new-address" && held ? held.email ?? held.emailUnconfirmed : undefined, ...more,
+        old: step.purpose === "new-address" && held ? held.email ?? held.emailUnconfirmed : undefined, slow: step.slow, ...more,
       }), status);
     const signInAgain = () => {
       drop(COOKIE.step);
@@ -713,7 +764,7 @@ export function webPages(port: Port) {
     };
 
     if (forOperators) {
-      const shown = port.operator!.page!({ held, path, get, params: url.searchParams, data, look, token: formToken });
+      const shown = port.operator!.page!({ held, path, get, params: url.searchParams, data, look, token: formToken, from: network });
       return "go" in shown ? go(shown.go) : html(shown.html, shown.status);
     }
     if (path === "/account") return account();

@@ -214,6 +214,7 @@ export function statusPage(core: Core) {
     backupAt: number("backup_ok_at") || null,
     restoredFrom: number("restored_from") || null,
     mails: core.outbox.state(),
+    networks: core.limits.stopped24(),
     operators: accounts.operators(core.db),
     waiting: accounts.waitingForOperator(core.db),
     recoveries: waitingRecoveries(core.db).map((r) => ({ account: r.account, email: nameOfAccount(core, r.account), due: r.dueAt })),

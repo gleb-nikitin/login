@@ -17,6 +17,6 @@ export function loginPages(core: Core, calls: ReturnType<typeof api>, log: Log) 
   return async function (req: Request, server?: Server<unknown>): Promise<Response | null> {
     const path = new URL(req.url).pathname;
     if (path.startsWith(ASSETS)) return asset(path, core.settings.stylesheet);
-    return (await link(req, server)) ?? (await undo(req, server)) ?? (await setup(req)) ?? (await back(req)) ?? trip(req);
+    return (await link(req, server)) ?? (await undo(req, server)) ?? (await setup(req, server)) ?? (await back(req, server)) ?? trip(req, server);
   };
 }

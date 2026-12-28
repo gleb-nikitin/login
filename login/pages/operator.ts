@@ -13,6 +13,8 @@ export type Ask = {
   session: Session; path: string; get: boolean; params: URLSearchParams; data: URLSearchParams; look: Look;
   /** The form token and the account the page was shown to, carried by every form. */
   token: string; as: string;
+  /** The address this request came from, for the status page. */
+  from: string;
 };
 /** Of the folder that runs, from its list of files; a folder that was never released has none. */
 const version = (): string => {
@@ -138,6 +140,7 @@ ${warned.length
     return show(a.look, "Status", "/operator/status", `${back("/operator", "users")}${title("Status")}
 ${section("Backups", `<p>${s.backupAt ? `The last one arrived ${date(s.backupAt)}.` : "None has arrived yet."}</p>${s.restoredFrom ? `<p class="quiet">Restored from the backup of ${date(s.restoredFrom)}.</p>` : ""}`)}
 ${section("Mail", `<p>${s.mails.waiting} waiting, ${s.mails.failing} of them failed at least once.</p>`)}
+${section("Networks", `<p>${s.networks === 1 ? "1 network is" : `${s.networks} networks are`} stopped now after many wrong tries.</p><p class="quiet">This request came from ${esc(a.from)}. If that is not your own address, the setting proxy is wrong.</p>`)}
 ${section("Version", `<p>${esc(version())}</p>`)}
 ${section("Database", `<p>Migration ${s.migration}.</p>`)}
 ${section("Closed accounts a restore left", list(s.waiting.map((w) => `<li>${link(w.id, nameOf(w))}<br><span class="quiet">Open it or delete it.</span></li>`), "None."))}

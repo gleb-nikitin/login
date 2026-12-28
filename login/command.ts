@@ -1,8 +1,10 @@
 // The commands somebody with access to the server runs: bun login/command.ts <command>. Stop the server before `restore`.
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { openDb } from "./db";
-import { backup, folderBackups } from "./db/backup";
+import { fitting, forgetSecret, openDb } from "./db";
+import { backup, folderBackups, timed } from "./db/backup";
+import { address } from "./front";
+import { limitBook } from "./limits";
 import { importUsers } from "./db/import";
 import { domainFile, hosts, paths } from "./domain-files";
 import { makeSecretFile, openKeys } from "./db/keys";
@@ -20,6 +22,8 @@ const usage = `bun login/command.ts <command> [--settings login.settings.ts] [--
   import <file>           takes the users of an older login in, one line each (login/README.md, "Import")
   setup-link <address>    prints a link that adds a passkey or an authenticator app, once, within 30 minutes; with
     [--operator]          --operator it also gives the operator right, and makes the account if there is none
+  lift <address>          lets a network's new devices type passwords again after many wrong tries from it
+  forget-secret           lets the server start with a new secret file when the old one is lost for good (the guide)
   backup                  makes a backup now
   restore [<backup>] --lists <file,file|none> --blocked <id,id|none> [--distrust] [--yes]
                           the newest backup unless one is named. Without --yes it only says what would change.
@@ -54,7 +58,7 @@ export async function command(args: string[], say: (line: string) => void, load 
     return;
   }
   const { settings, hooks } = await load(flags.get("--settings") ?? "login.settings.ts", flags.get("--hooks") ?? "login.hooks.ts");
-  const store = () => hooks.backups ?? folderBackups(settings.backupFolder!);
+  const store = () => timed(hooks.backups ?? folderBackups(settings.backupFolder!));
   const database = join(settings.folder, "login.db");
 
   if (name === "secret") {
@@ -66,6 +70,7 @@ export async function command(args: string[], say: (line: string) => void, load 
     if (!existsSync(database)) throw new Wrong(`There is no database at ${database}. Start the server once first.`);
     const keys = openKeys(settings.secretFile), db = openDb(database);
     try {
+      fitting(db, keys);
       const made = setupLink({ db, mails: mailActions(db, keys, settings.limits), settings }, argument, flags.has("--operator"));
       if ("error" in made) throw new Wrong(made.error);
       say(`Open this within 30 minutes. It works once, and is for the account's owner alone:\n${made.link}`);
@@ -95,6 +100,7 @@ export async function command(args: string[], say: (line: string) => void, load 
     mkdirSync(settings.folder, { recursive: true, mode: 0o700 });
     const keys = openKeys(settings.secretFile), db = openDb(database);
     try {
+      fitting(db, keys);
       const done = importUsers(db, sessions(db, keys, settings.limits), settings.limits, settings.apps, await Bun.file(argument).text());
       say(`Imported ${done.accounts} accounts and ${done.deleted} deleted ids.`);
       if (done.kept.length) say(`Kept as they are, because somebody signed in or changed them here: ${done.kept.join(", ")}`);
@@ -102,6 +108,27 @@ export async function command(args: string[], say: (line: string) => void, load 
       rmSync(answer, { force: true });
       writeFileSync(answer, done.sessions.map((s) => JSON.stringify(s) + "\n").join(""), { mode: 0o600, flag: "wx" });
       say(`${done.sessions.length} sessions go on; their new ids and first refresh tokens are in ${answer}. Delete it and ${argument} once your code has them.`);
+    } finally {
+      db.close();
+    }
+  } else if (name === "lift") {
+    const who = address(argument);
+    if (!who) throw new Wrong("lift needs the network's address, such as 203.0.113.9.");
+    if (!existsSync(database)) throw new Wrong(`There is no database at ${database}.`);
+    const keys = openKeys(settings.secretFile), db = openDb(database);
+    try {
+      fitting(db, keys);
+      const gone = limitBook(db, keys, settings.limits).lift(who);
+      say(gone ? `Lifted: ${gone} counted tries of this network are gone.` : "Nothing was counted against this network.");
+    } finally {
+      db.close();
+    }
+  } else if (name === "forget-secret") {
+    if (!existsSync(database)) throw new Wrong(`There is no database at ${database}.`);
+    const db = openDb(database);
+    try {
+      forgetSecret(db);
+      say("Done. The next start takes the secret file it finds. Everybody signs in again, and authenticator apps are set up anew.");
     } finally {
       db.close();
     }

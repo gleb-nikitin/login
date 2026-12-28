@@ -1,5 +1,6 @@
 // What a project tells the login: its settings and hooks, every limit with its default, and the check that refuses to start.
 import { existsSync } from "node:fs";
+import { isIP } from "node:net";
 import type { Letter } from "./mail";
 import type { Words } from "./words";
 
@@ -23,6 +24,12 @@ export const defaults = {
   mailsPerQuarter: 5, mailsPerDay: 20,
   /** R-LIM-5, each per network in 15 minutes */
   networkAccounts: 30, networkMails: 30, networkWrong: 30,
+  /** R-LIM-11: calls, form posts and page views of one network in a minute. Files are not counted. */
+  networkRequestsPerMinute: 600,
+  /** R-LIM-10: wrong tries of one network in 24 hours, after which new devices there type no password. */
+  networkWrongPerDay: 100,
+  /** R-LIM-5: mail requests of one network in 24 hours. */
+  networkMailsPerDay: 100,
   /** R-SES-2, R-SES-4 */
   sessionIdle: 30 * day, sessionLife: 180 * day, accessLife: 10 * minute, refreshAgain: minute,
 };
@@ -45,8 +52,11 @@ export type App =
 
 /** What the company was given at each provider. A provider with something missing has no button (R-IN-6). */
 export type ProviderSettings = {
-  /** `clientId` and `secret` are of the web client; `apps` names the client id of each installed app with Google's own sheet. */
-  google?: { clientId: string; secret: string; apps?: Record<string, string> };
+  /**
+   * `clientId` and `secret` are of the web client; `apps` names the client id of each installed app with Google's own
+   * sheet. An Android app may have more than one (debug and release), and asks its sheet for a token for the web client.
+   */
+  google?: { clientId: string; secret: string; apps?: Record<string, string | string[]> };
   /** `serviceId` for the browser, `key` the .p8 file's text, `apps` the bundle id of each app with Apple's own sheet. */
   apple?: { teamId: string; keyId: string; key: string; serviceId: string; apps?: Record<string, string> };
   facebook?: { appId: string; secret: string };
@@ -78,6 +88,8 @@ export type Settings = {
   signUp?: boolean;
   /** The most mails the company's provider takes in a day (R-LIM-6). */
   mailsADay?: number;
+  /** Addresses or ranges of your own, such as "203.0.113.0/24", that the day's counts of R-LIM-5 and R-LIM-10 leave out. */
+  trustedNetworks?: string[];
   limits?: Partial<Omit<Limits, "mailLife">> & { mailLife?: Partial<Limits["mailLife"]> };
   /** R-LOG-1: how long rows stay, 0 to keep no log, and how many at most. */
   logDays?: number;
@@ -125,6 +137,19 @@ export type Hooks = {
 
 export type Checked = Required<Omit<Settings, "limits" | "backupFolder" | "mailsADay" | "stylesheet">> & { limits: Limits; backupFolder?: string; mailsADay?: number; stylesheet?: string };
 
+/** Every name a setting, an app, a provider and a hook may have: one we do not know is a slip, and is said. */
+const known = {
+  settings: ["company", "contact", "domain", "moreDomains", "loginHost", "proxy", "folder", "secretFile", "backupFolder",
+    "backupMinutes", "apps", "providers", "stylesheet", "signUp", "mailsADay", "trustedNetworks", "limits", "logDays", "logRows", "sourceLabels"],
+  app: ["name", "kind", "address", "key", "returns", "allUsers", "id", "signer"],
+  kinds: ["host", "web", "ios", "macos", "android", "windows", "linux"],
+  providers: { google: ["clientId", "secret", "apps"], apple: ["teamId", "keyId", "key", "serviceId", "apps"], facebook: ["appId", "secret"] },
+  hooks: ["sendMail", "backups", "maySignUp", "words", "mail", "newAccount"],
+};
+const only = (what: string, given: object, names: readonly string[]) => {
+  for (const name of Object.keys(given)) if (!names.includes(name)) throw new Wrong(`${what}${name}`, "is not one this code knows");
+};
+
 class Wrong extends Error {
   constructor(name: string, must: string) {
     super(`Setting ${name} ${must}.`);
@@ -143,6 +168,11 @@ const hostName = (name: string, value: unknown) => {
 
 /** Throws with the name of the first setting that is missing or wrong. Fills in every default. */
 export function check(settings: Settings, hooks: Hooks): Checked {
+  only("", settings, known.settings);
+  only("", hooks, known.hooks);
+  only("providers.", settings.providers ?? {}, Object.keys(known.providers));
+  for (const [name, fields] of Object.entries(known.providers))
+    only(`providers.${name}.`, settings.providers?.[name as keyof ProviderSettings] ?? {}, fields);
   text("company", settings.company);
   text("contact", settings.contact);
   hostName("domain", settings.domain);
@@ -176,6 +206,8 @@ export function check(settings: Settings, hooks: Hooks): Checked {
   const names = new Set<string>(), keys = new Set<string>();
   for (const app of settings.apps) {
     const at = `apps.${app.name}`;
+    only(`${at}.`, app, known.app);
+    if (!known.kinds.includes(app.kind)) throw new Wrong(`${at}.kind`, `must be one of ${known.kinds.join(", ")}`);
     if (!/^[a-z0-9-]{1,32}$/.test(app.name ?? "")) throw new Wrong("apps.name", "must be 1 to 32 small letters, digits or dashes");
     if (names.has(app.name)) throw new Wrong(at, "is named twice");
     names.add(app.name);
@@ -203,6 +235,14 @@ export function check(settings: Settings, hooks: Hooks): Checked {
     }
   }
 
+  if (settings.apps.filter((a) => a.kind === "host").length > 1) throw new Wrong("apps", "may name one host");
+  for (const entry of settings.trustedNetworks ?? []) {
+    const [ip = "", bits] = entry.split("/");
+    const family = isIP(ip), most = family === 6 ? 128 : 32;
+    if (!family || (bits !== undefined && !(/^\d+$/.test(bits) && Number(bits) <= most)))
+      throw new Wrong("trustedNetworks", `has "${entry}": give an address, or a range such as 203.0.113.0/24`);
+  }
+
   const limits: Limits = { ...structuredClone(defaults), ...settings.limits, mailLife: { ...defaults.mailLife, ...settings.limits?.mailLife } };
   for (const [name, value] of Object.entries(limits)) {
     if (!(name in defaults)) throw new Wrong(`limits.${name}`, "is not a limit of this code");
@@ -212,7 +252,7 @@ export function check(settings: Settings, hooks: Hooks): Checked {
 
   const filled = {
     ...settings, moreDomains: settings.moreDomains ?? [], backupMinutes: settings.backupMinutes ?? 5,
-    logDays: settings.logDays ?? 30, logRows: settings.logRows ?? 1_000_000, signUp: settings.signUp ?? true, providers: settings.providers ?? {}, sourceLabels: settings.sourceLabels ?? [], limits,
+    logDays: settings.logDays ?? 30, logRows: settings.logRows ?? 1_000_000, signUp: settings.signUp ?? true, providers: settings.providers ?? {}, sourceLabels: settings.sourceLabels ?? [], trustedNetworks: settings.trustedNetworks ?? [], limits,
   };
   if (filled.stylesheet !== undefined && !existsSync(filled.stylesheet)) throw new Wrong("stylesheet", `names a file that isn't there: ${filled.stylesheet}`);
   whole("backupMinutes", filled.backupMinutes);
