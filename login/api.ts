@@ -196,9 +196,10 @@ export function api(core: Core, log: Log) {
     let appName = "", fault: ReturnType<typeof failed>["fault"], given: Answer;
     const from = addressOf(core.settings.proxy, req, server);
     if (from === null) return new Response(JSON.stringify(refusal("refused")), { status: 403, headers });
-    const full = flood(from, "login", path, headers);
+    const cookie = parseCookies(req)[browser.COOKIE];
+    const full = flood(from, "login", path, headers, web.accountIn(core, cookie));
     if (full) return new Response(JSON.stringify(full), { status: 429, headers });
-    const page: web.Page = { cookie: parseCookies(req)[browser.COOKIE] };
+    const page: web.Page = { cookie };
     try {
       if (req.method !== "POST" || !req.headers.get("content-type")?.startsWith("application/json")) given = refusal("invalid");
       else {
@@ -271,11 +272,10 @@ export function api(core: Core, log: Log) {
 
       const token = req.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
       const session = token ? core.sessions.byAccess(token) : null;
-      // A call that needs a session, and a renewal, is its account's: a mobile carrier's many phones share one address.
-      // Every other call is its network's, signed in or not: a session gives it nothing.
+      // A live sign-in, by access token or refresh token, makes the request its account's, whatever it asks: a mobile
+      // carrier's many phones share one address. A dead or made-up token buys nothing (R-LIM-11).
       const refresh = (body as { refresh?: unknown }).refresh;
-      const account = call.needs === "session" ? session?.account
-        : path === "/api/refresh" && typeof refresh === "string" ? core.sessions.holds(refresh) : undefined;
+      const account = session?.account ?? (typeof refresh === "string" ? core.sessions.holds(refresh) : undefined);
       const full = flood(network, appName, name, headers, account);
       if (full) return new Response(JSON.stringify(full), { status: 429, headers });
 

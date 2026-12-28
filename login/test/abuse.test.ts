@@ -12,7 +12,7 @@ import { address, readBody, requestBudget } from "../front";
 import type { Letter } from "../mail";
 import { defaults, type Settings } from "../settings";
 import { day, host, minute } from "./support";
-import { browser, closesAfterEach, LOGIN, PHOTOS, world } from "./web-support";
+import { browser, closesAfterEach, HOST, LOGIN, PHOTOS, world } from "./web-support";
 
 closesAfterEach();
 const closing: (() => Promise<void>)[] = [];
@@ -173,7 +173,7 @@ describe("requests of one network in a minute (R-LIM-11)", () => {
     expect((await raw(h, "/api/ways", from("203.0.113.9")))!.status).toBe(200);
   });
 
-  test("a call that needs a session is its account's: a shared address does not stop the signed in", async () => {
+  test("a signed-in call is its account's: a shared address does not stop the signed in", async () => {
     const h = await open({ settings: { limits: { networkRequestsPerMinute: 3 } } });
     const s = await account(h);
     const other = await account(h, "tom@company.com");
@@ -189,9 +189,10 @@ describe("requests of one network in a minute (R-LIM-11)", () => {
     expect((await h.call("/api/refresh", { refresh: "made.up.token.x" }, net)).no).toBe("limit");
   });
 
-  test("a sign-up of one's own buys no way past the number: a call that needs no session is its network's", async () => {
+  test("a sign-up of one's own buys no way past the number: its requests stay within the account's", async () => {
     const h = await open({ settings: { limits: { networkRequestsPerMinute: 20 } } });
     const s = await account(h);
+    h.at.now += minute;
     let taken = 0;
     for (let i = 0; i < 100; i++) {
       const answer = await h.call("/api/passkey/options", {}, { network: "203.0.113.9", token: s.access });
@@ -200,6 +201,37 @@ describe("requests of one network in a minute (R-LIM-11)", () => {
     }
     expect(taken).toBe(20);
   });
+
+  test("a live sign-in makes any request its account's, sign-out too; a dead or made-up one buys nothing", async () => {
+    const h = await open({ settings: { limits: { networkRequestsPerMinute: 3 } } });
+    const s = await account(h);
+    const net = { network: "203.0.113.9" };
+    const tablet = (await h.call("/api/sign-in/password", { email: "rita@company.com", password: PASSWORD }, { network: "192.0.2.7", device: "tablet" })).done.session;
+    h.at.now += minute;
+    for (let i = 0; i < 3; i++) await raw(h, "/api/ways", from(net.network));
+    expect((await h.call("/api/ways", {}, net)).no).toBe("limit");
+    expect((await h.call("/api/ways", {}, { ...net, token: "made.up.token.x" })).no).toBe("limit");
+    expect((await h.call("/api/sign-out", { refresh: "made.up.token.x" }, net)).no).toBe("limit");
+    expect((await h.call("/api/ways", {}, { ...net, token: s.access })).done).toBeDefined();
+    expect((await h.call("/api/sign-out", { refresh: s.refresh, everywhere: true }, net)).done).toBeDefined();
+    expect((await h.call("/api/refresh", { refresh: tablet.refresh }, { network: "192.0.2.7" })).no).toBe("signed_out");
+    // The sign-in that has ended is nobody's again.
+    expect((await h.call("/api/ways", {}, { ...net, token: s.access })).no).toBe("limit");
+  });
+
+  test("a signed-in browser opens its account page, on either server, and the login's pages, at a busy address", async () => {
+    const w = await world({ home: "/", limits: { networkRequestsPerMinute: 40 } }), rita = browser(w.sites), others = browser(w.sites);
+    await w.confirmed(rita);
+    await rita.visit(`${PHOTOS}/sign-in`);
+    w.clock.wait(16 * minute);
+    for (let i = 0; i < 40; i++) await others.send(`${HOST}/forgot`);
+    for (const address of [`${HOST}/forgot`, `${LOGIN}/trip`, `${PHOTOS}/sign-in`]) expect((await others.send(address)).status).toBe(429);
+    const account = await rita.send(`${PHOTOS}/account`);
+    expect(account.status).toBe(200);
+    expect(account.text).toContain("Your account");
+    expect((await rita.send(`${HOST}/account`)).status).toBe(200);
+    expect((await rita.send(`${LOGIN}/trip`)).status).toBe(200);
+  }, 120_000);
 
   test("many accounts from one network do not add up without end: ten times the number for the signed in", async () => {
     const h = await open({ settings: { limits: { networkRequestsPerMinute: 3 } } });
@@ -341,10 +373,25 @@ describe("mail cannot be used up by strangers (R-LIM-5, R-LIM-12)", () => {
     await h.login.tick();
     const before = h.mails.length;
     const unknown = await ask("late@elsewhere.org"), known = await ask("rita@company.com", "reset");
-    for (const answer of [unknown, known]) expect(Object.keys(answer).sort()).toEqual(Object.keys(within).sort());
+    // The same answer for both, the one within the number gave, and the word that mail is slow.
+    for (const answer of [unknown, known]) expect(Object.keys(answer).sort()).toEqual([...Object.keys(within), "also"].sort());
     await h.login.tick();
     expect(h.mails.slice(before).map((m) => m.to)).toEqual(["rita@company.com"]);
     expect((await h.call("/api/code", { signIn: known.signIn, code: h.code("rita@company.com") }, { network: "203.0.113.9", device: "shared" })).no).toBeUndefined();
+  });
+
+  test("over a network's day of mails, every form that waits for one says mail is slow, account or not (R-LIM-12)", async () => {
+    const h = await open({ settings: { limits: { networkMailsPerDay: 1 } } });
+    await account(h);
+    const net = { network: "203.0.113.9", device: "shared" };
+    expect((await h.call("/api/sign-in/code", { email: "first@elsewhere.org" }, net)).also).toBeUndefined();
+    const slow = "Mail is slow today. If nothing comes, use a password or another way.";
+    for (const email of ["new@elsewhere.org", "rita@company.com"]) {
+      expect((await h.call("/api/sign-up", { email }, net)).also).toBe(slow);
+      const asked = await h.call("/api/sign-in/code", { email }, net);
+      expect(asked.also).toBe(slow);
+      expect((await h.call("/api/sign-in/code", { signIn: asked.signIn }, net)).also).toBe(slow);
+    }
   });
 
   test("the last fifth of the day is for accounts that exist, the screen says the same to all, the operators hear once", async () => {

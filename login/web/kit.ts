@@ -256,10 +256,9 @@ export function webPages(port: Port) {
         if (gone) put(COOKIE.gone, pack({ say: gone }), 30 * 24 * 60 * minute);
       }
     }
-    // The account's pages are their account's to count; the sign-in pages count by network, signed in or not.
+    // Whoever is signed in is counted by their account, whatever the page (R-LIM-11).
     if (port.take) {
-      const account = held && /^\/(account|operator|prove|sign-out|waiting)(\/|$)/.test(path) ? held.user : undefined;
-      const ms = port.take(network, `${req.method === "POST" ? "form" : "page"} ${path}`, account);
+      const ms = port.take(network, `${req.method === "POST" ? "form" : "page"} ${path}`, held?.user);
       if (ms) throw new Flood(Math.ceil(ms / 1000));
     }
     const step = unpack<Step>(jar[COOKIE.step]) ?? {};

@@ -128,7 +128,7 @@ function ask(core: Core, caller: Caller, u: Under, step: string, more: { why?: s
   if (caller.version < 1) return refused(core, u, refusal("update_app"));
   u.row.ask = step;
   keep(core, u, step);
-  return { ask: step, signIn: u.secret, ...more, ...(step === "code" ? slowMail(core) : {}) };
+  return { ask: step, signIn: u.secret, ...more, ...(step === "code" ? slowMail(core, caller) : {}) };
 }
 
 // --- the table of spec §3.1 --------------------------------------------------
@@ -295,8 +295,12 @@ function sendCode(core: Core, caller: Caller, u: Under, email: string, purpose: 
   });
 }
 
-/** Said with every form that waits for a mail, whether or not the address has an account (R-LIM-12, R-IN-3). */
-export const slowMail = (core: Core): { also?: string } => (mailIsShort(core) ? { also: sentences.mail_slow } : {});
+/**
+ * Said with every form that waits for a mail, whether or not the address has an account: the company's mail is nearly
+ * used up, or this network's number of mails for the day is (R-LIM-12, R-LIM-5, R-IN-3).
+ */
+export const slowMail = (core: Core, caller: Caller): { also?: string } =>
+  mailIsShort(core) || caller.accountsOnly ? { also: sentences.mail_slow } : {};
 
 /** Null when a mail may go now, or what to answer. */
 export function mayMail(core: Core, caller: Caller, email: string, signingIn = true): Answer | null {
@@ -700,7 +704,7 @@ export async function confirmAddress(core: Core, caller: Caller): Promise<Answer
   if (slow) return slow;
   return core.db.tx(() => {
     sendConfirm(core, caller, account.id, account.email!, caller.session!.id);
-    return { ask: "code", ...slowMail(core) };
+    return { ask: "code", ...slowMail(core, caller) };
   });
 }
 

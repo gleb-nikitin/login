@@ -4,7 +4,7 @@ import type { Limited } from "./limits";
 export type Answer =
   | { done: Record<string, unknown> }
   | { ask: string; /** With "code": what to know about the mail. */ also?: string; signIn?: string; warnings?: unknown[]; why?: string; code?: string; /** Of a new address (R-ACC-2). */ undo?: boolean; email?: string; /** Of "Switch from A to B?" (R-WEB-2). */ from?: string; to?: string; switch?: string }
-  | { no: string; say: string; /** What else can be done, apart from `say`. */ also?: string; field?: "email" | "password" | "code" | "name"; wait?: number; at?: number; /** Every call of this network is turned away for now, whatever it asked (R-LIM-11). */ flood?: true };
+  | { no: string; say: string; /** What else can be done, apart from `say`. */ also?: string; field?: "email" | "password" | "code" | "name"; wait?: number; at?: number; /** With "limit": too many requests in a minute; the same one is taken again after `wait`. */ flood?: true };
 
 export const sentences = {
   wrong_password: "Wrong email or password.",

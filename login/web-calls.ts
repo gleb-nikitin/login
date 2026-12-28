@@ -30,6 +30,9 @@ function openIn(core: Core, id: string | null): Session | null {
   const account = id && browser.accountOf(core.db, id);
   return account ? core.sessions.inBrowser(id!).find((s) => s.account === account) ?? null : null;
 }
+/** Whose requests a browser with this login cookie sends: the account signed in there (R-LIM-11). */
+export const accountIn = (core: Core, cookie: string | undefined): string | undefined =>
+  openIn(core, browser.find(core.db, core.keys, cookie))?.account;
 /** "Switch" answers the question that was asked: whoever else has opened there since was not named in it. */
 function unnamed(core: Core, p: passes.Pass, open: Session | null): boolean {
   if (!open || open.account === p.account) return false;

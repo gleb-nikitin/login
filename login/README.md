@@ -171,10 +171,10 @@ server {
 
 Every number is in `limits` of your settings (`RULES.md` section K says them all).
 
-- One network may make 600 calls, form posts and page views a minute (`networkRequestsPerMinute`) that need no
-  session, signed in or not; files are not counted. What needs a session, and a renewal, counts 600 a minute for its
-  account and ten times that for its network, so a carrier's many phones are not one. An IPv6 /48 is counted as well,
-  at four times either number. One too many answers 429 with `Retry-After`.
+- A request that carries a live sign-in (access token, session cookie or refresh token), whatever it asks, counts 600
+  a minute for its account and ten times that for its network, so a carrier's many phones are not one. Every other
+  call, form post and page view counts 600 a minute for its network (`networkRequestsPerMinute`); files are not
+  counted. An IPv6 /48 is counted as well, at four times either number. One too many answers 429 with `Retry-After`.
 - After 100 wrong tries of one network in 24 hours (`networkWrongPerDay`), devices new to an account can't type a
   password, or an authenticator code on its own, from there until the oldest of the 100 is a day old. A mailed link and
   code, passkeys, Google, Apple, Facebook and people's own devices still work.
@@ -182,7 +182,7 @@ Every number is in `limits` of your settings (`RULES.md` section K says them all
 - To open one network again, on the server: `bun login/command.ts lift 203.0.113.9`. The status page says how many are
   stopped, and the operators are mailed, once an hour at most.
 - One network asks for 100 mails a day (`networkMailsPerDay`); over it, its sign-in forms answer as always and mail
-  only addresses that have an account. With `mailsADay` set, the last fifth of the number is kept for accounts too.
+  only addresses that have an account, and tell everyone there that mail is slow today. With `mailsADay` set, the last fifth of the number is kept for accounts too.
 
 ## Updates
 

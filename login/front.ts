@@ -73,7 +73,7 @@ export function requestBudget(perMinute: number, now: () => number, room = 200_0
     return 0;
   }
   return {
-    /** 0: taken. Else in how many milliseconds it is taken again. `account`: the call is that signed-in account's. */
+    /** 0: taken. Else in how many milliseconds it is taken again. `account`: the request is that signed-in account's. */
     take(address: string, account?: string): number {
       const at = now();
       if (at - swept >= minute) {

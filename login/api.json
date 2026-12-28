@@ -6844,7 +6844,7 @@
      },
      "flood": {
       "type": "boolean",
-      "description": "With limit: every call of this network is turned away for wait seconds, whatever it asks."
+      "description": "With limit: this request was one too many in its minute; the same one is taken again after wait seconds."
      }
     },
     "additionalProperties": false,

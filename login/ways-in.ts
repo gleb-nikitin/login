@@ -168,7 +168,7 @@ export async function newAddress(core: Core, caller: Caller, body: { email: stri
       letter: "code", to: email, action: made.id, expiresAt: core.db.now() + core.limits.of.mailLife["new-address"],
       data: { token: made.token, code: made.code, purpose: "new-address", app: caller.app.name },
     });
-    return { ask: "code", undo: undoable(core, account, s), ...slowMail(core) };
+    return { ask: "code", undo: undoable(core, account, s), ...slowMail(core, caller) };
   });
 }
 
