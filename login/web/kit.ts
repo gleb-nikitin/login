@@ -27,8 +27,8 @@ export type Port = {
   /** Keeps a new session and returns what the browser's cookie holds. */
   keep(session: Signed, person: Person): string | Promise<string>;
   /**
-   * Returns a sentence for the user while the login has not yet confirmed it (R-SES-7). `held` is null while the
-   * login can't be asked who is here: the sign-out is noted and sent later.
+   * Returns a sentence for the user while the login has not confirmed it (R-SES-7). `held` is null while the login
+   * can't be asked who is here: a sign-out of this app is noted and sent later, one everywhere never is.
    */
   signOut(held: Held | null, cookie: string, everywhere: boolean, person: Person): Promise<string | void>;
   /** One row in the log for a page or a form of the login, by a fixed name (R-LOG-1). Only the host can write it. */
@@ -46,7 +46,7 @@ type Step = {
   purpose?: "sign-in" | "sign-up" | "reset" | "confirm" | "common" | "prove";
 };
 
-const AGAIN = "Sign in again to sign out everywhere.";
+const AGAIN = "Other devices are NOT signed out. Sign in and try again.";
 export const signOutAgain = AGAIN;
 /** The answers that say a sign-in is over for good; anything else may pass. */
 export const ENDED = new Set(["signed_out", "restored", "blocked"]);

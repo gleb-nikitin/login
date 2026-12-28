@@ -72,7 +72,7 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
     if (!server)
       for (const s of store.signedIn()) if (now() - s.checked_at >= 5 * minute) await access(s.cookie_digest, { device }, true);
     for (const s of store.waiting()) {
-      const { answer } = await ask("/api/sign-out", { refresh: store.open(s.refresh_enc), everywhere: s.sign_out === "everywhere" });
+      const { answer } = await ask("/api/sign-out", { refresh: store.open(s.refresh_enc), everywhere: false });
       if ("done" in answer || ("no" in answer && (answer.no === "signed_out" || answer.no === "restored"))) store.remove(s.cookie_digest);
     }
     // Only a server hears of its users' changes.
@@ -200,14 +200,13 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
       const s = store.find(cookie);
       if (!s) return everywhere ? signOutAgain : undefined;
       // Noted first: from here the cookie opens nothing, whatever the network does (R-SES-7).
-      store.signingOut(s.cookie_digest, everywhere ? "everywhere" : "here");
+      store.signingOut(s.cookie_digest);
       const { answer } = await ask("/api/sign-out", { refresh: store.open(s.refresh_enc), everywhere }, person.device ? { "x-device": person.device } : {});
-      if ("no" in answer && ENDED.has(answer.no)) {
-        store.remove(s.cookie_digest);
-        return everywhere ? signOutAgain : undefined;
-      }
-      if (!("done" in answer)) return `Signed out of this app only. The other apps follow when we are connected again.`;
-      store.remove(s.cookie_digest);
+      const over = "done" in answer || ("no" in answer && ENDED.has(answer.no));
+      if (over) store.remove(s.cookie_digest);
+      // Everywhere is claimed only when the login did it, now. Only this app's own sign-in is sent again later.
+      if (everywhere) return "done" in answer ? undefined : signOutAgain;
+      if (!over) return "Signed out of this app only. The other apps follow when we are connected again.";
     },
   };
   const pages = webPages(port);

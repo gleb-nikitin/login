@@ -5,7 +5,7 @@ import type { ListedUser } from "./restore-list";
 
 export type Kept = {
   cookie_digest: string; session_id: string; user_id: string; access_enc: string; refresh_enc: string; access_until: number;
-  checked_at: number; sign_out: "here" | "everywhere" | null;
+  checked_at: number; sign_out: "here" | null;
 };
 
 /** One change of R-APP-3 as the login tells it. */
@@ -92,7 +92,8 @@ export function openStore(path: string, key: string, now: () => number = Date.no
     forget: (d: string) => void db.query("DELETE FROM ended WHERE cookie_digest = ?").run(d),
     signedIn: () => db.query<Kept, []>("SELECT * FROM sessions WHERE sign_out IS NULL").all(),
     ofUser: (user: string) => db.query<Kept, [string]>("SELECT * FROM sessions WHERE user_id = ? AND sign_out IS NULL").all(user),
-    signingOut: (d: string, how: "here" | "everywhere") => void db.query("UPDATE sessions SET sign_out = ? WHERE cookie_digest = ?").run(how, d),
+    /** Only this app's own sign-in waits to be ended: a sign-out everywhere is never sent later. */
+    signingOut: (d: string) => void db.query("UPDATE sessions SET sign_out = 'here' WHERE cookie_digest = ?").run(d),
     waiting: () => db.query<Kept, []>("SELECT * FROM sessions WHERE sign_out IS NOT NULL").all(),
 
     /** A whole answer of the changes call, applied with its number in one transaction (R-APP-3). */

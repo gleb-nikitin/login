@@ -395,17 +395,39 @@ describe("sign-out that the login has not heard of (R-SES-7)", () => {
     expect(w.login.who(w.request(HOST, b))).toMatchObject({ user });
   });
 
-  test("everywhere, after an hour offline: noted, said as pending, and done once connected", async () => {
-    const w = await world(), { b } = await inBoth(w);
+  test("everywhere, after an hour offline: said at once as not done, and never sent later", async () => {
+    const w = await world(), { b, user } = await inBoth(w);
     w.cut(true);
     w.clock.wait(61 * minute);
     expect(w.photos.who(w.request(PHOTOS, b))).toMatchObject({ noAnswer: true });
     const out = await b.post(`${PHOTOS}/sign-out`, { everywhere: "1" }, `${PHOTOS}/account`);
     expect(out.to).toBe("/sign-in");
-    expect((await b.send(`${PHOTOS}/sign-in`)).text).toContain("The other apps follow when we are connected again.");
+    expect((await b.send(`${PHOTOS}/sign-in`)).text).toContain("Other devices are NOT signed out. Sign in and try again.");
+    expect(w.photos.who(w.request(PHOTOS, b))).toEqual({ signedOut: true });
     w.cut(false);
     await w.photos.tick();
-    expect(w.login.who(w.request(HOST, b))).toEqual({ signedOut: true });
+    expect(w.login.who(w.request(HOST, b))).toMatchObject({ user });
+  });
+
+  test("everywhere, interrupted when another device ends this sign-in: nothing is queued and nothing claimed (R-SES-7)", async () => {
+    const w = await world(), { b, user } = await inBoth(w);
+    const files = browser(w.sites);
+    await files.post(`${FILES}/sign-in`, { way: "password", email: "rita@company.com", password: PASSWORD });
+    const there = (w.photos.who(w.request(PHOTOS, b)) as { session: string }).session;
+    const token = (await b.send(`${PHOTOS}/account`)).text.match(/name="form" value="([^"]+)"/)![1]!;
+    w.cut(true);
+    const result = await b.send(`${PHOTOS}/sign-out`, { form: { form: token, as: user, everywhere: "1" } });
+    expect((await b.send(`${PHOTOS}${result.to}`)).text).toContain("Other devices are NOT signed out.");
+    await b.post(`${HOST}/account/devices/end`, { as: user, session: there }, `${HOST}/account`);
+    w.cut(false);
+    await w.photos.tick();
+    w.clock.wait(7 * minute);
+    await w.files.tick();
+    expect(w.login.who(w.request(HOST, b))).toMatchObject({ user });
+    expect(w.files.who(w.request(FILES, files))).toMatchObject({ user });
+    const db = new Database(w.file, { readonly: true });
+    expect(db.query("SELECT count(*) AS n FROM sessions WHERE sign_out IS NOT NULL").get()).toEqual({ n: 0 });
+    db.close();
   });
 });
 
@@ -500,7 +522,7 @@ describe("after a sign-up", () => {
 });
 
 describe("what a page claims", () => {
-  const AGAIN = "Sign in again to sign out everywhere.";
+  const AGAIN = "Other devices are NOT signed out. Sign in and try again.";
   /** The token and user id of an account page opened while still signed in. */
   const formOf = async (b: ReturnType<typeof browser>, site: string) => {
     const page = (await b.send(`${site}/account`)).text;
