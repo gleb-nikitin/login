@@ -311,11 +311,20 @@ ${warned
     : `<button class="button main">Send the link</button>`}`)}`);
 };
 
-export const secure = (look: Look, o: Form & { as: string }) =>
+export const secure = (look: Look, o: Form & { as: string; keepsPassword: boolean }) =>
   page(look, "Secure my account", `${back("/account", "account")}${title("Secure my account")}
-<p>This signs out every other browser, device and app at once, and switches your password off. This browser stays signed in.</p>
+<p>This signs out every other browser, device and app at once, your other apps in this browser too. You stay signed in here.</p>
+<p>${o.keepsPassword ? "Your password keeps working until you set a new one, because your email isn’t confirmed. Set one right after." : "Your password is switched off."}</p>
 <p>Then check each way in and remove what isn’t yours.</p>
 ${form(o, "/account/secure", `${hidden("as", o.as)}<button class="button main">Secure my account</button>`)}`);
+
+/** After it, where the old password still opens the account: a new one, right here (R-ACC-4). */
+export const oldPasswordWorks = (look: Look, o: Form & { as: string; email: string }) =>
+  page(look, "Set a new password", `${back("/account", "account")}${title("Set a new password")}
+<p class="notice" role="status">Everything else is signed out. Your old password still works until you replace it.</p>
+${form(o, "/account/password", `${hidden("as", o.as)}<input type="email" autocomplete="username" value="${esc(o.email)}" hidden readonly>
+${field({ name: "password", label: "New password", type: "password", autocomplete: "new-password", newPassword: true, focus: true, maxlength: 512 })}
+<button class="button main">Change password</button>`)}`);
 
 export const closeAccount = (look: Look, o: Form & { as: string }) =>
   page(look, "Close account", `${back("/account", "account")}${title("Close your account?")}
@@ -330,7 +339,7 @@ export const closed = (look: Look, day: string) =>
 
 export const keepAccount = (look: Look, o: Form & { email: string }) =>
   page(look, "Keep your account?", `${back("/sign-in", "sign in")}${title("Keep your account?")}
-<p><strong>${esc(o.email)}</strong> is closed and will be deleted.</p>
+<p>${o.email ? `<strong>${esc(o.email)}</strong>` : "This account"} is closed and will be deleted.</p>
 ${form(o, "/keep", `<button class="button main" name="keep" value="yes">Keep my account</button>`)}
 ${form(o, "/keep", `<button class="button">Leave it closed</button>`)}`);
 

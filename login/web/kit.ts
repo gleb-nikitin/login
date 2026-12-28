@@ -445,7 +445,8 @@ export function webPages(port: Port) {
     if (path === "/waiting" && url.searchParams.get("for") === "account") return plain(held?.user ?? (unsure ? "unsure" : "ended"));
     if (path === "/waiting") {
       const kind = url.searchParams.get("for");
-      const done = kind === "confirm" ? !!held?.email : kind === "address" ? !!held?.email && same(held.email, step.email ?? "") : !!held && !jar[COOKIE.step];
+      // Another tab that confirmed the new address has dropped the step: then the account screen says how things stand.
+      const done = kind === "confirm" ? !!held?.email : kind === "address" ? !!held?.email && (!step.email || same(held.email, step.email)) : !!held && !jar[COOKIE.step];
       return plain(done ? "done" : "wait");
     }
     if (path === "/continue") {
@@ -686,10 +687,16 @@ export function webPages(port: Port) {
       return go("/account");
     }
     if (path === "/account/secure") {
-      if (get) return html(view.secure(look, { token: formToken, as: held.user }));
+      if (get) {
+        const mine = await call("/api/account", {});
+        const keepsPassword = !held.email && "done" in mine && (mine.done.account as view.AccountView).password;
+        return html(view.secure(look, { token: formToken, as: held.user, keepsPassword }));
+      }
       const answer = await call("/api/account/secure", {});
       if ("ask" in answer && answer.ask === "fresh_proof") return go("/prove");
-      say("done" in answer ? "Everything else is signed out. Set a new password, then check your ways in." : refusalOf(answer)?.say ?? "Try again.");
+      const after = "done" in answer ? (answer.done.account as view.AccountView) : undefined;
+      if (after?.password && !after.email) return html(view.oldPasswordWorks(look, { token: formToken, as: held.user, email: after.email_unconfirmed ?? "" }));
+      say(after ? "Everything else is signed out. Set a new password, then check your ways in." : refusalOf(answer)?.say ?? "Try again.");
       return go("/account");
     }
     if (path === "/account/close") {

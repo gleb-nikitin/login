@@ -72,3 +72,6 @@ export function prune(db: Db): void {
   db.run("DELETE FROM trips WHERE expires_at <= ?", db.now() - 30 * 24 * 60 * 60_000);
   db.run("DELETE FROM browsers WHERE used_at <= ?", db.now() - cookieLife * 1000);
 }
+
+/** A deleted account is named by no browser (R-ACC-6). Inside the caller's transaction. */
+export const forgetAccount = (db: Db, account: string): void => void db.run("UPDATE browsers SET account_id = NULL WHERE account_id = ?", account);

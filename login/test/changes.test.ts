@@ -7,6 +7,7 @@ import { openDb } from "../db";
 import { backup, folderBackups } from "../db/backup";
 import { restore } from "../db/restore";
 import { passkeyDevice } from "./passkey-device";
+import * as view from "../web/views";
 import { day, host, minute } from "./support";
 import { browser, HOST, LOGIN, openLink, PASSWORD, PHOTOS, world } from "./web-support";
 
@@ -344,5 +345,68 @@ describe("the pages", () => {
     const closed = await b.post(`${PHOTOS}/account/close`, form(ask.text), `${PHOTOS}/account/close`);
     expect(closed.text).toContain("Your account is closed");
     expect((await b.send(`${PHOTOS}/account`)).to).toBe("/sign-in?next=%2Faccount");
+  });
+});
+
+describe("review of phase 4", () => {
+  const form = (text: string) => ({ as: text.match(/name="as" value="([^"]+)"/)![1]! });
+  test("Secure my account ends the other web app of the same browser too (R-SES-1, R-ACC-4)", async () => {
+    const w = await world(), b = browser(w.sites);
+    await w.confirmed(b);
+    await b.visit(`${PHOTOS}/account`);
+    expect(w.photos.who(w.request(PHOTOS, b)).signedOut).toBeFalsy();
+    const secure = await b.send(`${HOST}/account/secure`);
+    expect(secure.text).toContain("your other apps in this browser too");
+    await b.post(`${HOST}/account/secure`, form(secure.text), `${HOST}/account/secure`);
+    w.clock.wait(31_000);
+    await w.photos.tick();
+    const held = w.request(PHOTOS, b);
+    expect(w.photos.who(held).signedOut).toBe(true);
+    expect(w.login.who(w.request(HOST, b)).signedOut).toBeFalsy();
+  });
+
+  test("an unconfirmed account is told its password still works, and can replace it there (R-ACC-4)", async () => {
+    const w = await world(), b = browser(w.sites);
+    await w.signUp(b);
+    const before = await b.send(`${HOST}/account/secure`);
+    expect(before.text).toContain("Your password keeps working until you set a new one");
+    expect(before.text).not.toContain("switched off");
+    const after = await b.post(`${HOST}/account/secure`, form(before.text), `${HOST}/account/secure`);
+    expect(after.text).toContain("Your old password still works until you replace it.");
+    // What the form on that page posts, to the address it names.
+    expect(after.text).toContain('action="/account/password"');
+    const changed = await b.post(`${HOST}/account/password`, { ...form(after.text), password: "a harbour full of small boats" }, `${HOST}/account`);
+    expect(changed.to).toBe("/account");
+    const other = browser(w.sites);
+    expect((await other.post(`${HOST}/sign-in`, { way: "password", email: EMAIL, password: PASSWORD })).text).toContain("Wrong");
+  });
+
+  test("a deleted account leaves no session row behind (R-ACC-6)", async () => {
+    const w = await rita();
+    await w.h.call("/api/account/close", {}, w.as);
+    const rows = () => {
+      const db = openDb(join(w.h.dir, "data", "login.db"), () => w.h.at.now);
+      const found = db.get<{ n: number }>("SELECT COUNT(*) n FROM sessions WHERE account_id = ?", w.s.user)!.n;
+      db.close();
+      return found;
+    };
+    expect(rows()).toBeGreaterThan(0);
+    w.later(8 * day);
+    await w.h.login.tick();
+    expect(rows()).toBe(0);
+  });
+
+  test("the tab that asked for a new address finishes when another tab confirmed it (R-MAIL-2)", async () => {
+    const w = await world(), b = browser(w.sites);
+    await w.confirmed(b);
+    const page = await b.send(`${HOST}/account/email`);
+    await b.post(`${HOST}/account/email`, { ...form(page.text), email: NEW }, `${HOST}/account/email`);
+    expect((await b.send(`${HOST}/waiting?for=address`)).text).toBe("wait");
+    await openLink(b, (await w.mail(NEW)).link);
+    expect((await b.send(`${HOST}/waiting?for=address`)).text).toBe("done");
+  });
+
+  test("an account come back to by passkey is not named blank (R-ACC-6)", () => {
+    expect(view.keepAccount({ company: "Company" }, { token: "t", email: "" })).toContain("This account is closed and will be deleted.");
   });
 });

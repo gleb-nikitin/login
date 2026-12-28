@@ -9,7 +9,8 @@ import { forgetDevices } from "./limits";
 import { removeFor as removeMails, voidFor } from "./mail-actions";
 import * as passkeys from "./passkeys";
 import * as passwords from "./passwords";
-import { endAccountSessions } from "./sessions";
+import { forgetAccount } from "./browser";
+import { endAccountSessions, removeSessions } from "./sessions";
 import { removeFor as removeSignIns } from "./sign-in";
 import type { ListedUser } from "./web/restore-list";
 
@@ -139,6 +140,8 @@ export function erase(db: Db, id: string): void {
   voidFor(db, id);
   forgetDevices(db, id);
   endAccountSessions(db, id, "deleted");
+  removeSessions(db, id);
+  forgetAccount(db, id);
   // Its mail records and what a sign-in kept of it go too (R-ACC-6).
   const email = get(db, id)?.email;
   removeMails(db, id, email ?? null);
