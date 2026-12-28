@@ -12,6 +12,6 @@ let package = Package(
     targets: [
         .target(name: "LoginKit"),
         .target(name: "LoginUI", dependencies: ["LoginKit"], resources: [.process("Logos.xcassets")]),
-        .testTarget(name: "LoginKitTests", dependencies: ["LoginKit"]),
+        .testTarget(name: "LoginKitTests", dependencies: ["LoginKit"], exclude: ["cases.json"]),
     ]
 )

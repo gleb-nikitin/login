@@ -25,3 +25,8 @@ jobs:
       - name: The screens, for iPhone
         working-directory: swift
         run: xcodebuild -scheme LoginUI -destination 'generic/platform=iOS' build
+      - name: The sample app, for iPhone
+        working-directory: example/apple
+        run: xcodebuild -scheme Example -destination 'generic/platform=iOS' build
+      - name: The sample app, for Mac
+        run: swift build --package-path example/apple

@@ -34,7 +34,7 @@ public struct AccountView: View {
     @State private var code = ""
     @State private var proofPassword = ""
     @State private var proofCode = ""
-    @State private var said: String?
+    @State private var signedOut: String?
     @Environment(\.openURL) private var openURL
     private let sheets = Authorization()
     private let browser = BrowserRound()
@@ -49,6 +49,16 @@ public struct AccountView: View {
 
     private var model: AccountModel { box.model }
     private func act(_ work: @escaping @MainActor () async -> Void) { Task { await work() } }
+    /// A press that sends what was typed: passwords and codes are not kept after it (R-APP-6).
+    private func send(_ work: @escaping @MainActor () async -> Void) {
+        Task {
+            await work()
+            code = ""
+            proofPassword = ""
+            proofCode = ""
+            if !model.holdsPassword { password = "" }
+        }
+    }
 
     public var body: some View {
         Form {
@@ -64,6 +74,7 @@ public struct AccountView: View {
             }
         }
         .formStyle(.grouped)
+        .refreshable { await model.load() }
         .tint(options.tint)
         .task {
             await model.load()
@@ -77,26 +88,32 @@ public struct AccountView: View {
 
     @ViewBuilder private var proofSection: some View {
         Section("Confirm it’s you") {
-            if model.proof?.ways.contains("password") == true {
-                PasswordField(label: "Password", text: $proofPassword, note: model.refusal?.say)
-                Primary(title: "Confirm") { act { _ = await model.prove("/api/sign-in/password", .object(["password": .string(proofPassword)])) } }
-            }
-            if model.proof?.ways.contains("mail") == true {
-                Secondary(title: "Email me a code") { act { _ = await model.prove("/api/sign-in/code", .object([:])) } }
-                CodeField(text: $proofCode, note: model.refusal?.field == "code" ? model.refusal?.say : nil)
-                Primary(title: "Continue") { act { _ = await model.prove("/api/code", .object(["code": .string(proofCode)])) } }
-            }
-            if model.proof?.ways.contains("passkey") == true {
-                Secondary(title: "Use a passkey") {
-                    act {
-                        guard case .done(let done) = await model.prove("/api/passkey/options", .object([:])),
-                              let credential = await sheets.passkey(done["options"]) else { return }
-                        _ = await model.prove("/api/passkey/verify", .object(["credential": credential]))
+            if let refusal = model.refusal, refusal.field == nil { Note(text: refusal.say) }
+            if model.proofAsks == "second_step" {
+                CodeField(label: "Code from your authenticator app", text: $proofCode, note: model.refusal?.field == "code" ? model.refusal?.say : nil)
+                Primary(title: "Confirm") { send { _ = await model.prove("/api/sign-in/second-step", .object(["code": .string(proofCode)])) } }
+            } else {
+                if model.proof?.ways.contains("password") == true {
+                    PasswordField(label: "Password", text: $proofPassword, note: model.refusal?.field == "password" ? model.refusal?.say : nil)
+                    Primary(title: "Confirm") { send { _ = await model.prove("/api/sign-in/password", .object(["password": .string(proofPassword)])) } }
+                }
+                if model.proof?.ways.contains("mail") == true {
+                    Secondary(title: "Email me a code") { act { _ = await model.prove("/api/sign-in/code", .object([:])) } }
+                    CodeField(text: $proofCode, note: model.refusal?.field == "code" ? model.refusal?.say : nil)
+                    Primary(title: "Continue") { send { _ = await model.prove("/api/code", .object(["code": .string(proofCode)])) } }
+                }
+                if model.proof?.ways.contains("passkey") == true {
+                    Secondary(title: "Use a passkey") {
+                        act {
+                            guard case .done(let done) = await model.prove("/api/passkey/options", .object([:])),
+                                  let credential = await sheets.passkey(done["options"]) else { return }
+                            _ = await model.prove("/api/passkey/verify", .object(["credential": credential]))
+                        }
                     }
                 }
-            }
-            ForEach((model.proof?.ways ?? []).filter { ["google", "apple", "facebook"].contains($0) }, id: \.self) { provider in
-                Secondary(title: "Continue with \(provider.capitalized)") { act { await prove(with: provider) } }
+                ForEach((model.proof?.ways ?? []).filter { ["google", "apple", "facebook"].contains($0) }, id: \.self) { provider in
+                    Secondary(title: "Continue with \(provider.capitalized)") { act { await prove(with: provider) } }
+                }
             }
             Secondary(title: "Back to account") { model.cancelProof() }
         }
@@ -104,7 +121,7 @@ public struct AccountView: View {
 
     @ViewBuilder private func sections(_ a: AccountInfo) -> some View {
         if let only = a.onlyWay { Text(only) }
-        if let said { Text(said) }
+        if let said = model.said ?? signedOut { Text(said) }
         if let refusal = model.refusal { Note(text: refusal.say) }
         Section("Name") {
             TextField("Name", text: $name)
@@ -122,13 +139,13 @@ public struct AccountView: View {
             }
             if model.awaiting != nil {
                 CodeField(text: $code)
-                Button(model.awaiting == .newEmail ? "Change email" : "Confirm email") { act { await model.enter(code: code); code = "" } }
+                Button(model.awaiting == .newEmail ? "Change email" : "Confirm email") { send { await model.enter(code: code) } }
             }
         }
         Section("Password") {
             PasswordField(label: a.hasPassword ? "New password" : "Password", text: $password, new: true, note: model.warnings.first { $0.field == "password" }?.say)
             Button(!model.warnings.isEmpty ? "Continue anyway" : a.hasPassword ? "Change password" : "Set password") {
-                act { await model.setPassword(password, accept: model.warnings.isEmpty ? [] : ["short_password", "common_password"]) }
+                send { await model.setPassword(password, accept: model.warnings.isEmpty ? [] : ["short_password", "common_password"]) }
             }
         }
         Section("Passkeys") {
@@ -177,12 +194,12 @@ public struct AccountView: View {
             }
         }
         Section {
-            Button("Sign out") { act { said = await model.session.signOut() } }
-            Button("Sign out on all devices") { act { said = await model.session.signOut(everywhere: true) } }
+            Button("Sign out") { act { signedOut = await model.session.signOut() } }
+            Button("Sign out on all devices") { act { signedOut = await model.session.signOut(everywhere: true) } }
         }
         Section("Safety") {
             Button("Secure my account") { act { await model.secure() } }
-            Text("Signs out every other browser, device and app at once and switches your password off. You stay signed in here.").font(.footnote)
+            Text(a.secureSays).font(.footnote)
             Button("Close account", role: .destructive) { act { await model.close() } }
             Text("You’re signed out everywhere at once. It is deleted after 7 days. Sign in before then to keep it.").font(.footnote)
         }
@@ -196,7 +213,7 @@ public struct AccountView: View {
                 Text(setup.secret).font(.body.monospaced()).textSelection(.enabled)
                 Button("Open in authenticator app") { if let url = URL(string: setup.uri) { openURL(url) } }
                 CodeField(label: "Code from the app", text: $code)
-                Button("Turn on") { act { await model.confirmAuthenticator(code); code = "" } }
+                Button("Turn on") { send { await model.confirmAuthenticator(code) } }
             } else if a.authenticatorOn {
                 Text(a.secondStep ? "On. A sign-in with your password also asks for its code." : "On. It gets you back in if you lose the other ways.")
                 Button(a.secondStep ? "Turn the second step off" : "Turn the second step on") { act { await model.secondStep(!a.secondStep) } }

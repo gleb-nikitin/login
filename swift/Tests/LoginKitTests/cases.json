@@ -1,0 +1,6519 @@
+{
+ "version": 1,
+ "about": "One file of cases for the host and for every kit. The host checks its answers with them; a kit checks what its form does next. given: what exists before. Each step is a call, the answer (only the fields shown; \"*\" means present) and in form what the form then shows. {name} is a value saved by an earlier step; {code:a}, {link:a}, {codespaced:a} come from the newest mail to a, {wrongcode:a} differs from it; keep holds that code as {keptcode}; {totp:a} is the app's current code; {n} counts repeats; times repeats a step; wait moves the clock by seconds. A step is sent from one device and network unless it names another; version null sends none. The runner keeps, for each device name, the X-Device token its answers carried and the login's cookie of its browser; steps with origin are the browser of that name. In an expected answer null means the field is absent. auth names the saved access token, key the app whose server makes the call, with its key, origin the page that sends it.",
+ "cases": [
+  {
+   "id": "ways",
+   "phase": 1,
+   "rules": [
+    "R-IN-4"
+   ],
+   "name": "A form learns which ways to show and what to hint at.",
+   "given": {},
+   "steps": [
+    {
+     "call": "/api/ways",
+     "body": {
+      "side": "sign-in"
+     },
+     "answer": {
+      "done": {
+       "signUp": true,
+       "hints": {
+        "password": {
+         "short_below": 10
+        },
+        "email": {
+         "slips": {
+          "gmial.com": "gmail.com"
+         }
+        }
+       }
+      }
+     },
+     "form": {
+      "shows": "form"
+     }
+    }
+   ]
+  },
+  {
+   "id": "ways-closed",
+   "phase": 1,
+   "rules": [
+    "R-IN-7",
+    "R-WEB-4"
+   ],
+   "name": "With sign-up closed the form says so and no door makes an account.",
+   "given": {
+    "settings": {
+     "signUp": false
+    }
+   },
+   "steps": [
+    {
+     "call": "/api/ways",
+     "body": {
+      "side": "sign-up"
+     },
+     "answer": {
+      "done": {
+       "signUp": false
+      }
+     },
+     "form": {
+      "shows": "closed"
+     }
+    },
+    {
+     "call": "/api/sign-up",
+     "body": {
+      "email": "new@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "no": "closed_signup",
+      "say": "*"
+     },
+     "form": {
+      "shows": "message"
+     }
+    },
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "new@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "mails": {
+      "to": "new@example.com",
+      "count": 0
+     }
+    }
+   ]
+  },
+  {
+   "id": "sign-up-password",
+   "phase": 1,
+   "rules": [
+    "R-NEW-1",
+    "R-MAIL-4"
+   ],
+   "name": "A new account works at once, and its confirmation mail goes by itself.",
+   "given": {},
+   "steps": [
+    {
+     "call": "/api/sign-up",
+     "body": {
+      "email": "new@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email_unconfirmed": "new@example.com",
+        "offer": "confirm_email"
+       }
+      }
+     },
+     "form": {
+      "shows": "confirm"
+     }
+    },
+    {
+     "mails": {
+      "to": "new@example.com",
+      "count": 1
+     }
+    }
+   ]
+  },
+  {
+   "id": "sign-up-weak",
+   "phase": 1,
+   "rules": [
+    "R-IN-4"
+   ],
+   "name": "A short password gets a warning and is accepted if the user says so.",
+   "given": {},
+   "steps": [
+    {
+     "call": "/api/sign-up",
+     "body": {
+      "email": "new@example.com",
+      "password": "a"
+     },
+     "answer": {
+      "ask": "accept",
+      "warnings": [
+       {
+        "id": "short_password",
+        "field": "password"
+       }
+      ]
+     },
+     "form": {
+      "shows": "accept",
+      "under": "password"
+     }
+    },
+    {
+     "call": "/api/sign-up",
+     "body": {
+      "email": "new@example.com",
+      "password": "a",
+      "accept": [
+       "short_password"
+      ]
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*",
+        "offer": "confirm_email"
+       }
+      }
+     },
+     "form": {
+      "shows": "confirm"
+     }
+    }
+   ]
+  },
+  {
+   "id": "sign-up-common",
+   "phase": 1,
+   "rules": [
+    "R-IN-4",
+    "R-IN-2"
+   ],
+   "name": "A common password outside the 1,000 gets its warning on submit, never a refusal.",
+   "given": {},
+   "steps": [
+    {
+     "call": "/api/sign-up",
+     "body": {
+      "email": "new@example.com",
+      "password": "ltybcrj1992"
+     },
+     "answer": {
+      "ask": "accept",
+      "warnings": [
+       {
+        "id": "common_password",
+        "field": "password"
+       }
+      ]
+     },
+     "form": {
+      "shows": "accept",
+      "under": "password"
+     }
+    },
+    {
+     "call": "/api/sign-up",
+     "body": {
+      "email": "new@example.com",
+      "password": "ltybcrj1992",
+      "accept": [
+       "common_password"
+      ]
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*",
+        "offer": "confirm_email"
+       }
+      }
+     },
+     "form": {
+      "shows": "confirm"
+     }
+    }
+   ]
+  },
+  {
+   "id": "sign-up-doubtful",
+   "phase": 1,
+   "rules": [
+    "R-IN-4"
+   ],
+   "name": "A doubtful address is pointed out with the address meant, and is accepted.",
+   "given": {},
+   "steps": [
+    {
+     "call": "/api/sign-up",
+     "body": {
+      "email": "new@gmial.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "ask": "accept",
+      "warnings": [
+       {
+        "id": "doubtful_email",
+        "field": "email",
+        "use": "new@gmail.com"
+       }
+      ]
+     },
+     "form": {
+      "shows": "accept",
+      "under": "email"
+     }
+    },
+    {
+     "call": "/api/sign-up",
+     "body": {
+      "email": "new@gmial.com",
+      "password": "seven quiet rivers at dawn",
+      "accept": [
+       "doubtful_email"
+      ]
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*",
+        "offer": "confirm_email"
+       }
+      }
+     },
+     "form": {
+      "shows": "confirm"
+     }
+    }
+   ]
+  },
+  {
+   "id": "sign-up-taken",
+   "phase": 1,
+   "rules": [
+    "R-IN-3"
+   ],
+   "name": "Sign-up says when an address is taken.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-up",
+     "body": {
+      "email": "rita@example.com",
+      "password": "another long password"
+     },
+     "answer": {
+      "no": "taken",
+      "say": "*",
+      "field": "email"
+     },
+     "form": {
+      "shows": "message",
+      "under": "email"
+     }
+    }
+   ]
+  },
+  {
+   "id": "sign-up-empty-password",
+   "phase": 1,
+   "rules": [
+    "R-NEW-1"
+   ],
+   "name": "Without a password the sign-up goes by a mailed code, and the account exists once it is typed.",
+   "given": {},
+   "steps": [
+    {
+     "call": "/api/sign-up",
+     "body": {
+      "email": "new@example.com"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:new@example.com}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "email": "new@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "password",
+   "phase": 1,
+   "rules": [
+    "R-IN-1"
+   ],
+   "name": "Email and password sign in.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "password-case",
+   "phase": 1,
+   "rules": [
+    "R-IN-3"
+   ],
+   "name": "The address is compared trimmed and lower-case.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": " RITA@Example.com ",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "password-wrong",
+   "phase": 1,
+   "rules": [
+    "R-IN-3"
+   ],
+   "name": "A wrong password, an unknown address and an account without a password get one answer.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "not this one at all"
+     },
+     "answer": {
+      "no": "wrong",
+      "say": "*",
+      "field": "password"
+     },
+     "form": {
+      "shows": "message",
+      "under": "password"
+     }
+    }
+   ]
+  },
+  {
+   "id": "password-unknown",
+   "phase": 1,
+   "rules": [
+    "R-IN-3"
+   ],
+   "name": "A wrong password, an unknown address and an account without a password get one answer.",
+   "given": {
+    "accounts": []
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "nobody@example.com",
+      "password": "not this one at all"
+     },
+     "answer": {
+      "no": "wrong",
+      "say": "*",
+      "field": "password"
+     },
+     "form": {
+      "shows": "message",
+      "under": "password"
+     }
+    }
+   ]
+  },
+  {
+   "id": "password-none",
+   "phase": 1,
+   "rules": [
+    "R-IN-3"
+   ],
+   "name": "A wrong password, an unknown address and an account without a password get one answer.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "not this one at all"
+     },
+     "answer": {
+      "no": "wrong",
+      "say": "*",
+      "field": "password"
+     },
+     "form": {
+      "shows": "message",
+      "under": "password"
+     }
+    }
+   ]
+  },
+  {
+   "id": "password-limit-network",
+   "phase": 1,
+   "rules": [
+    "R-LIM-3",
+    "R-SEC-2"
+   ],
+   "name": "The sixth wrong password in a row waits in that network; a mailed code goes on.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "wrong wrong wrong"
+     },
+     "answer": {
+      "no": "wrong",
+      "say": "*"
+     },
+     "times": 5
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "no": "limit",
+      "say": "*",
+      "wait": "*"
+     },
+     "form": {
+      "shows": "message",
+      "under": "password"
+     }
+    },
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "password-limit-known-device",
+   "phase": 1,
+   "rules": [
+    "R-LIM-3",
+    "R-SEC-2"
+   ],
+   "name": "After a stranger's flood the user's own device still gets in.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "device": "mine"
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "wrong wrong wrong"
+     },
+     "answer": {
+      "no": "wrong",
+      "say": "*"
+     },
+     "times": 5,
+     "device": "stranger",
+     "network": "203.0.113.1"
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "wrong wrong wrong"
+     },
+     "answer": {
+      "no": "wrong",
+      "say": "*"
+     },
+     "times": 5,
+     "device": "stranger",
+     "network": "203.0.113.2"
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "wrong wrong wrong"
+     },
+     "answer": {
+      "no": "wrong",
+      "say": "*"
+     },
+     "times": 5,
+     "device": "stranger",
+     "network": "203.0.113.3"
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "wrong wrong wrong"
+     },
+     "answer": {
+      "no": "wrong",
+      "say": "*"
+     },
+     "times": 5,
+     "device": "stranger",
+     "network": "203.0.113.4"
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "no": "limit",
+      "say": "*"
+     },
+     "device": "stranger",
+     "network": "203.0.113.5"
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     },
+     "device": "mine"
+    }
+   ]
+  },
+  {
+   "id": "code",
+   "phase": 1,
+   "rules": [
+    "R-MAIL-1",
+    "R-MAIL-5"
+   ],
+   "name": "A mailed code signs in, once, pasted with spaces too.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "mails": {
+      "to": "rita@example.com",
+      "count": 1
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "  {codespaced:rita@example.com} "
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "no": "link_over",
+      "say": "*"
+     },
+     "form": {
+      "shows": "message",
+      "under": "code"
+     }
+    }
+   ]
+  },
+  {
+   "id": "code-wrong-lengths",
+   "phase": 1,
+   "rules": [
+    "R-MAIL-5",
+    "R-LIM-1"
+   ],
+   "name": "A wrong code of any length gets the same answer and costs one try; after five the code is over.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "1"
+     },
+     "answer": {
+      "no": "wrong",
+      "say": "*",
+      "field": "code"
+     },
+     "form": {
+      "shows": "message",
+      "under": "code"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "12345678901234567890"
+     },
+     "answer": {
+      "no": "wrong",
+      "say": "*",
+      "field": "code"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{wrongcode:rita@example.com}"
+     },
+     "answer": {
+      "no": "wrong",
+      "say": "*"
+     },
+     "times": 3
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "no": "link_over",
+      "say": "*"
+     },
+     "form": {
+      "shows": "message",
+      "under": "code"
+     }
+    }
+   ]
+  },
+  {
+   "id": "code-unknown-address",
+   "phase": 1,
+   "rules": [
+    "R-IN-3"
+   ],
+   "name": "An address without an account shows the same screen; its code asks before it creates one.",
+   "given": {},
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "new@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "mails": {
+      "to": "new@example.com",
+      "count": 1
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:new@example.com}"
+     },
+     "answer": {
+      "ask": "create"
+     },
+     "form": {
+      "shows": "create"
+     }
+    },
+    {
+     "call": "/api/sign-in/create",
+     "body": {
+      "signIn": "{signIn}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "email": "new@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "code-sign-up-side",
+   "phase": 1,
+   "rules": [
+    "R-IN-3"
+   ],
+   "name": "On the sign-up side the code creates the account at once.",
+   "given": {},
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "new@example.com",
+      "purpose": "sign-up"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:new@example.com}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "email": "new@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "code-stranger",
+   "phase": 1,
+   "rules": [
+    "R-MAIL-1"
+   ],
+   "name": "A code still works after a stranger has asked for another.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "keep": "mine"
+    },
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "device": "stranger",
+     "network": "203.0.113.9"
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{keptcode}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "code-resend",
+   "phase": 1,
+   "rules": [
+    "R-MAIL-1"
+   ],
+   "name": "A newer mail asked for in the same app cancels the older one.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "keep": "old"
+    },
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "signIn": "{signIn}"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     }
+    },
+    {
+     "mails": {
+      "to": "rita@example.com",
+      "count": 2
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{keptcode}"
+     },
+     "answer": {
+      "no": "wrong",
+      "say": "*"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "code-expired",
+   "phase": 1,
+   "rules": [
+    "R-LIM-1"
+   ],
+   "name": "A code works for ten minutes.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "wait": 601
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "no": "link_over",
+      "say": "*"
+     },
+     "form": {
+      "shows": "message",
+      "under": "code"
+     }
+    }
+   ]
+  },
+  {
+   "id": "link",
+   "phase": 1,
+   "rules": [
+    "R-MAIL-2"
+   ],
+   "name": "The app that asked hands the link in and is in.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/link",
+     "body": {
+      "token": "{link:rita@example.com}",
+      "signIn": "{signIn}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "no": "link_over",
+      "say": "*"
+     }
+    }
+   ]
+  },
+  {
+   "id": "link-elsewhere",
+   "phase": 1,
+   "rules": [
+    "R-MAIL-2",
+    "R-MAIL-3"
+   ],
+   "name": "Anyone else who opens the link is shown the code and signed in nowhere; opening it spends nothing.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/link",
+     "body": {
+      "token": "{link:rita@example.com}"
+     },
+     "answer": {
+      "ask": "show_code",
+      "code": "{code:rita@example.com}"
+     },
+     "form": {
+      "shows": "show_code"
+     },
+     "device": "other"
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "link-stopped",
+   "phase": 1,
+   "rules": [
+    "R-LIM-2",
+    "R-MAIL-2"
+   ],
+   "name": "After ten wrong codes in a day, typed codes stop on unknown devices; the link still signs in where it was asked for.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{wrongcode:rita@example.com}"
+     },
+     "answer": {
+      "no": "wrong",
+      "say": "*"
+     },
+     "times": 5
+    },
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{wrongcode:rita@example.com}"
+     },
+     "answer": {
+      "no": "wrong",
+      "say": "*"
+     },
+     "times": 4
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{wrongcode:rita@example.com}"
+     },
+     "answer": {
+      "no": "codes_stopped",
+      "say": "*"
+     },
+     "form": {
+      "shows": "message",
+      "under": "code"
+     }
+    },
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "no": "codes_stopped",
+      "say": "*"
+     },
+     "form": {
+      "shows": "message",
+      "under": "code"
+     }
+    },
+    {
+     "call": "/api/link",
+     "body": {
+      "token": "{link:rita@example.com}"
+     },
+     "answer": {
+      "no": "codes_stopped",
+      "say": "*"
+     },
+     "form": {
+      "shows": "message"
+     },
+     "device": "other"
+    },
+    {
+     "call": "/api/link",
+     "body": {
+      "token": "{link:rita@example.com}",
+      "signIn": "{signIn}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "mail-limit",
+   "phase": 1,
+   "rules": [
+    "R-LIM-4"
+   ],
+   "name": "Five mails to one address in a quarter of an hour.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "times": 5
+    },
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "no": "limit",
+      "say": "*",
+      "wait": "*"
+     },
+     "form": {
+      "shows": "message",
+      "under": "email"
+     }
+    },
+    {
+     "mails": {
+      "to": "rita@example.com",
+      "count": 5
+     }
+    }
+   ]
+  },
+  {
+   "id": "mail-limit-network",
+   "phase": 1,
+   "rules": [
+    "R-LIM-5"
+   ],
+   "name": "Thirty mail requests from a network stop no sign-in and no new account there.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "{n}@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "times": 30
+    },
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "last@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "no": "limit",
+      "say": "*"
+     }
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     }
+    },
+    {
+     "call": "/api/sign-up",
+     "body": {
+      "email": "new@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*"
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "reset",
+   "phase": 1,
+   "rules": [
+    "R-SES-3",
+    "R-IN-2"
+   ],
+   "name": "A mailed code sets a new password; the old one and every old session end.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "oldRefresh": "done.session.refresh"
+     }
+    },
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "reset"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "ask": "new_password"
+     },
+     "form": {
+      "shows": "new_password"
+     }
+    },
+    {
+     "call": "/api/sign-in/new-password",
+     "body": {
+      "signIn": "{signIn}",
+      "password": "a new and longer phrase"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{oldRefresh}"
+     },
+     "answer": {
+      "no": "signed_out",
+      "say": "*"
+     }
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "no": "wrong",
+      "say": "*"
+     }
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "a new and longer phrase"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "reset-weak",
+   "phase": 1,
+   "rules": [
+    "R-IN-4"
+   ],
+   "name": "A weak new password is warned about, not refused.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "reset"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "ask": "new_password"
+     }
+    },
+    {
+     "call": "/api/sign-in/new-password",
+     "body": {
+      "signIn": "{signIn}",
+      "password": "x"
+     },
+     "answer": {
+      "ask": "accept"
+     },
+     "form": {
+      "shows": "accept",
+      "under": "password"
+     }
+    },
+    {
+     "call": "/api/sign-in/new-password",
+     "body": {
+      "signIn": "{signIn}",
+      "password": "x",
+      "accept": [
+       "short_password"
+      ]
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "common-unknown-device",
+   "phase": 1,
+   "rules": [
+    "R-IN-2"
+   ],
+   "name": "A common password on a new device also needs a mailed code, where the address is confirmed.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "password123"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "password123"
+     },
+     "answer": {
+      "ask": "code",
+      "why": "common_password",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "password123"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "common-unconfirmed",
+   "phase": 1,
+   "rules": [
+    "R-IN-2"
+   ],
+   "name": "Not before the address is confirmed.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": false,
+      "password": "password123",
+      "signedIn": true
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "password123"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "short-not-common",
+   "phase": 1,
+   "rules": [
+    "R-IN-2"
+   ],
+   "name": "Not for one of five or more characters that is not on the list.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "zq8#k"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "zq8#k"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "whose-theirs",
+   "phase": 1,
+   "rules": [
+    "R-NEW-3"
+   ],
+   "name": "\"It was someone else\": nothing of the stranger's opens the account any more.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": false,
+      "password": "the stranger's own words",
+      "signedIn": true
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "ask": "whose",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "whose"
+     }
+    },
+    {
+     "call": "/api/sign-in/whose",
+     "body": {
+      "signIn": "{signIn}",
+      "mine": false
+     },
+     "answer": {
+      "ask": "new_password"
+     },
+     "form": {
+      "shows": "new_password"
+     }
+    },
+    {
+     "call": "/api/sign-in/new-password",
+     "body": {
+      "signIn": "{signIn}",
+      "password": "my own long phrase"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "the stranger's own words"
+     },
+     "answer": {
+      "no": "wrong",
+      "say": "*"
+     }
+    }
+   ]
+  },
+  {
+   "id": "whose-mine",
+   "phase": 1,
+   "rules": [
+    "R-NEW-3"
+   ],
+   "name": "\"It was me\" with the earlier password: everything stays.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": false,
+      "password": "the stranger's own words",
+      "signedIn": true
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "ask": "whose",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "whose"
+     }
+    },
+    {
+     "call": "/api/sign-in/whose",
+     "body": {
+      "signIn": "{signIn}",
+      "mine": true
+     },
+     "answer": {
+      "ask": "earlier_way"
+     },
+     "form": {
+      "shows": "earlier_way"
+     }
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "signIn": "{signIn}",
+      "password": "the stranger's own words"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "the stranger's own words"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "whose-unanswered",
+   "phase": 1,
+   "rules": [
+    "R-NEW-3"
+   ],
+   "name": "Without an answer nothing changes.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": false,
+      "password": "the stranger's own words",
+      "signedIn": true
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "ask": "whose",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "whose"
+     }
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "the stranger's own words"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "email_unconfirmed": "rita@example.com"
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "confirm-inside",
+   "phase": 1,
+   "rules": [
+    "R-NEW-3",
+    "R-NEW-2"
+   ],
+   "name": "A code typed inside the account confirms and removes nothing.",
+   "given": {},
+   "steps": [
+    {
+     "call": "/api/sign-up",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access"
+     }
+    },
+    {
+     "call": "/api/account/confirm/code",
+     "body": {
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "done": {}
+     },
+     "form": {
+      "shows": "done"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/account",
+     "body": {},
+     "answer": {
+      "done": {
+       "account": {
+        "email": "rita@example.com",
+        "password": true
+       }
+      }
+     },
+     "auth": "access"
+    }
+   ]
+  },
+  {
+   "id": "confirm-again",
+   "phase": 1,
+   "rules": [
+    "R-MAIL-1"
+   ],
+   "name": "The confirmation can be sent again from the account.",
+   "given": {},
+   "steps": [
+    {
+     "call": "/api/sign-up",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access"
+     }
+    },
+    {
+     "call": "/api/account/confirm",
+     "body": {},
+     "answer": {
+      "ask": "code"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "auth": "access"
+    },
+    {
+     "mails": {
+      "to": "rita@example.com",
+      "count": 2
+     }
+    },
+    {
+     "call": "/api/account/confirm/code",
+     "body": {
+      "code": "{wrongcode:rita@example.com}"
+     },
+     "answer": {
+      "no": "wrong",
+      "say": "*",
+      "field": "code"
+     },
+     "form": {
+      "shows": "message",
+      "under": "code"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/account/confirm/code",
+     "body": {
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "done": {}
+     },
+     "auth": "access"
+    }
+   ]
+  },
+  {
+   "id": "old-version",
+   "phase": 1,
+   "rules": [
+    "R-APP-8"
+   ],
+   "name": "An app without a version never gets in with less: it is asked to update.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "password123"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "password123"
+     },
+     "answer": {
+      "no": "update_app",
+      "say": "*"
+     },
+     "form": {
+      "shows": "message"
+     },
+     "version": null
+    }
+   ]
+  },
+  {
+   "id": "old-version-plain",
+   "phase": 1,
+   "rules": [
+    "R-APP-8"
+   ],
+   "name": "Where a password alone is enough, an app without a version gets in.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     },
+     "version": null
+    }
+   ]
+  },
+  {
+   "id": "refresh",
+   "phase": 1,
+   "rules": [
+    "R-SES-4"
+   ],
+   "name": "A refresh gives new tokens, and the same ones when sent again within a minute; later, the session ends.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{refresh}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "second": "done.session.refresh"
+     }
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{refresh}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "refresh": "{second}"
+       }
+      }
+     }
+    },
+    {
+     "wait": 61
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{refresh}"
+     },
+     "answer": {
+      "no": "signed_out",
+      "say": "*"
+     },
+     "form": {
+      "shows": "signed_out"
+     }
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{second}"
+     },
+     "answer": {
+      "no": "signed_out",
+      "say": "*"
+     }
+    }
+   ]
+  },
+  {
+   "id": "session-idle",
+   "phase": 1,
+   "rules": [
+    "R-SES-2"
+   ],
+   "name": "A session ends after thirty days without use.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "wait": 2592001
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{refresh}"
+     },
+     "answer": {
+      "no": "signed_out",
+      "say": "*"
+     },
+     "form": {
+      "shows": "signed_out"
+     }
+    }
+   ]
+  },
+  {
+   "id": "sign-out",
+   "phase": 1,
+   "rules": [
+    "R-SES-3",
+    "R-SES-7"
+   ],
+   "name": "Sign out ends this session, and sending it again changes nothing.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "call": "/api/sign-out",
+     "body": {
+      "refresh": "{refresh}"
+     },
+     "answer": {
+      "done": {}
+     },
+     "form": {
+      "shows": "done"
+     },
+     "times": 2
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{refresh}"
+     },
+     "answer": {
+      "no": "signed_out",
+      "say": "*"
+     }
+    }
+   ]
+  },
+  {
+   "id": "sign-out-everywhere",
+   "phase": 1,
+   "rules": [
+    "R-SES-3"
+   ],
+   "name": "Sign out on all devices.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "other": "done.session.refresh"
+     },
+     "device": "other"
+    },
+    {
+     "call": "/api/sign-out",
+     "body": {
+      "refresh": "{refresh}",
+      "everywhere": true
+     },
+     "answer": {
+      "done": {}
+     }
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{other}"
+     },
+     "answer": {
+      "no": "signed_out",
+      "say": "*"
+     }
+    }
+   ]
+  },
+  {
+   "id": "who",
+   "phase": 1,
+   "rules": [
+    "R-APP-2",
+    "R-SES-5"
+   ],
+   "name": "Another server asks who a token belongs to, and learns when it no longer counts.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ],
+    "apps": [
+     "web"
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "call": "/api/who",
+     "body": {
+      "token": "{access}"
+     },
+     "answer": {
+      "done": {
+       "user": "*",
+       "session": "*",
+       "email": "rita@example.com"
+      }
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/sign-out",
+     "body": {
+      "refresh": "{refresh}"
+     },
+     "answer": {
+      "done": {}
+     }
+    },
+    {
+     "call": "/api/who",
+     "body": {
+      "token": "{access}"
+     },
+     "answer": {
+      "done": {
+       "signedOut": true
+      }
+     },
+     "key": "web"
+    }
+   ]
+  },
+  {
+   "id": "account",
+   "phase": 1,
+   "rules": [
+    "R-APP-2",
+    "R-BACK-2"
+   ],
+   "name": "The account screen.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "call": "/api/account",
+     "body": {},
+     "answer": {
+      "done": {
+       "account": {
+        "user": "*",
+        "email": "rita@example.com",
+        "password": true,
+        "only_way": null,
+        "devices": "*",
+        "activity": "*",
+        "hints": "*"
+       }
+      }
+     },
+     "form": {
+      "shows": "account"
+     },
+     "auth": "access"
+    }
+   ]
+  },
+  {
+   "id": "account-one-way",
+   "phase": 1,
+   "rules": [
+    "R-BACK-2"
+   ],
+   "name": "Whoever has only the mailbox is told what losing it costs.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access"
+     }
+    },
+    {
+     "call": "/api/account",
+     "body": {},
+     "answer": {
+      "done": {
+       "account": {
+        "password": false,
+        "only_way": "*"
+       }
+      }
+     },
+     "form": {
+      "shows": "account"
+     },
+     "auth": "access"
+    }
+   ]
+  },
+  {
+   "id": "account-signed-out",
+   "phase": 1,
+   "rules": [
+    "R-SES-2"
+   ],
+   "name": "Without a live session an account call says so.",
+   "given": {},
+   "steps": [
+    {
+     "call": "/api/account",
+     "body": {},
+     "answer": {
+      "no": "signed_out",
+      "say": "*"
+     },
+     "form": {
+      "shows": "signed_out"
+     },
+     "auth": "nothing"
+    }
+   ]
+  },
+  {
+   "id": "name",
+   "phase": 1,
+   "rules": [
+    "R-ACC-7"
+   ],
+   "name": "The name is one for all apps.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "call": "/api/account/name",
+     "body": {
+      "name": "Rita B"
+     },
+     "answer": {
+      "done": {}
+     },
+     "form": {
+      "shows": "done"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/account",
+     "body": {},
+     "answer": {
+      "done": {
+       "account": {
+        "name": "Rita B"
+       }
+      }
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/account/name",
+     "body": {
+      "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     },
+     "answer": {
+      "no": "invalid",
+      "say": "*",
+      "field": "name"
+     },
+     "form": {
+      "shows": "message",
+      "under": "name"
+     },
+     "auth": "access"
+    }
+   ]
+  },
+  {
+   "id": "end-device",
+   "phase": 1,
+   "rules": [
+    "R-SES-3"
+   ],
+   "name": "Ending a line of the device list.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "other": "done.session.refresh",
+      "otherSession": "done.session.session"
+     },
+     "device": "other"
+    },
+    {
+     "call": "/api/account/devices/end",
+     "body": {
+      "session": "{otherSession}"
+     },
+     "answer": {
+      "done": {}
+     },
+     "form": {
+      "shows": "done"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{other}"
+     },
+     "answer": {
+      "no": "signed_out",
+      "say": "*"
+     }
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{refresh}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "change-password",
+   "phase": 1,
+   "rules": [
+    "R-SES-3",
+    "R-ACC-1"
+   ],
+   "name": "Changing the password ends every session, and this device gets a new one.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "other": "done.session.refresh"
+     },
+     "device": "other"
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "call": "/api/account/password",
+     "body": {
+      "password": "a new and longer phrase"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     },
+     "save": {
+      "new": "done.session.refresh"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{other}"
+     },
+     "answer": {
+      "no": "signed_out",
+      "say": "*"
+     }
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{refresh}"
+     },
+     "answer": {
+      "no": "signed_out",
+      "say": "*"
+     }
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{new}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "fresh-proof",
+   "phase": 1,
+   "rules": [
+    "R-ACC-1"
+   ],
+   "name": "Ten minutes after signing in, a change asks for a fresh proof first.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "wait": 601
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{refresh}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access"
+     }
+    },
+    {
+     "call": "/api/account/password",
+     "body": {
+      "password": "a new and longer phrase"
+     },
+     "answer": {
+      "ask": "fresh_proof"
+     },
+     "form": {
+      "shows": "fresh_proof"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/account/prove",
+     "body": {},
+     "answer": {
+      "done": {
+       "signIn": "*"
+      }
+     },
+     "save": {
+      "signIn": "done.signIn"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "signIn": "{signIn}",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "proved": "{session}"
+      }
+     },
+     "form": {
+      "shows": "done"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/account/password",
+     "body": {
+      "password": "a new and longer phrase"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "auth": "access"
+    }
+   ]
+  },
+  {
+   "id": "fresh-proof-mail",
+   "phase": 1,
+   "rules": [
+    "R-ACC-1"
+   ],
+   "name": "A mailed code proves inside the session too, and starts no other.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "wait": 601
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{refresh}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access"
+     }
+    },
+    {
+     "call": "/api/account/prove",
+     "body": {},
+     "answer": {
+      "done": {
+       "signIn": "*"
+      }
+     },
+     "save": {
+      "signIn": "done.signIn"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "signIn": "{signIn}"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "done": {
+       "proved": "{session}"
+      }
+     },
+     "form": {
+      "shows": "done"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/account/password",
+     "body": {
+      "password": "a new and longer phrase"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "auth": "access"
+    }
+   ]
+  },
+  {
+   "id": "link-confirm",
+   "phase": 1,
+   "rules": [
+    "R-MAIL-2",
+    "R-NEW-2"
+   ],
+   "name": "The app that asked hands the confirmation link in with its session.",
+   "given": {},
+   "steps": [
+    {
+     "call": "/api/sign-up",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*",
+        "offer": "confirm_email"
+       }
+      }
+     },
+     "form": {
+      "shows": "confirm"
+     },
+     "save": {
+      "access": "done.session.access"
+     }
+    },
+    {
+     "call": "/api/link",
+     "body": {
+      "token": "{link:rita@example.com}"
+     },
+     "answer": {
+      "done": {}
+     },
+     "form": {
+      "shows": "done"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/account",
+     "body": {},
+     "answer": {
+      "done": {
+       "account": {
+        "email": "rita@example.com",
+        "email_unconfirmed": null
+       }
+      }
+     },
+     "auth": "access"
+    }
+   ]
+  },
+  {
+   "id": "link-confirm-elsewhere",
+   "phase": 1,
+   "rules": [
+    "R-MAIL-2",
+    "R-MAIL-3"
+   ],
+   "name": "Opened anywhere else it shows the code, and the code confirms where it was asked for.",
+   "given": {},
+   "steps": [
+    {
+     "call": "/api/sign-up",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*",
+        "offer": "confirm_email"
+       }
+      }
+     },
+     "form": {
+      "shows": "confirm"
+     },
+     "save": {
+      "access": "done.session.access"
+     }
+    },
+    {
+     "call": "/api/link",
+     "body": {
+      "token": "{link:rita@example.com}"
+     },
+     "answer": {
+      "ask": "show_code",
+      "code": "{code:rita@example.com}"
+     },
+     "form": {
+      "shows": "show_code"
+     },
+     "device": "other"
+    },
+    {
+     "call": "/api/account",
+     "body": {},
+     "answer": {
+      "done": {
+       "account": {
+        "email": null,
+        "email_unconfirmed": "rita@example.com"
+       }
+      }
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/account/confirm/code",
+     "body": {
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "done": {}
+     },
+     "auth": "access"
+    }
+   ]
+  },
+  {
+   "id": "code-fresh-twice",
+   "phase": 1,
+   "rules": [
+    "R-MAIL-1"
+   ],
+   "name": "A device that has never signed in is the same device from its first call: its newer mail cancels its older one.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "save": {
+      "first": "signIn"
+     },
+     "device": "fresh"
+    },
+    {
+     "keep": "old"
+    },
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "device": "fresh"
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{first}",
+      "code": "{keptcode}"
+     },
+     "answer": {
+      "no": "link_over",
+      "say": "*"
+     },
+     "device": "fresh"
+    }
+   ]
+  },
+  {
+   "id": "code-fresh-two-devices",
+   "phase": 1,
+   "rules": [
+    "R-MAIL-1"
+   ],
+   "name": "Two devices on one network that have never signed in do not cancel each other.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "save": {
+      "first": "signIn"
+     },
+     "device": "one"
+    },
+    {
+     "keep": "one"
+    },
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "device": "two"
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{first}",
+      "code": "{keptcode}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     },
+     "device": "one"
+    }
+   ]
+  },
+  {
+   "id": "changes",
+   "phase": 1,
+   "rules": [
+    "R-APP-3"
+   ],
+   "name": "A server elsewhere learns what happened to its users.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ],
+    "apps": [
+     "web"
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/server/changes",
+     "body": {},
+     "answer": {
+      "done": {
+       "number": "*"
+      }
+     },
+     "save": {
+      "after": "done.number"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/sign-out",
+     "body": {
+      "refresh": "{refresh}"
+     },
+     "answer": {
+      "done": {}
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/server/changes",
+     "body": {
+      "after": "{after}"
+     },
+     "answer": {
+      "done": {
+       "number": "*",
+       "changes": [
+        {
+         "kind": "session_ended",
+         "session": "{session}"
+        }
+       ]
+      }
+     },
+     "key": "web"
+    }
+   ]
+  },
+  {
+   "id": "server-end",
+   "phase": 1,
+   "rules": [
+    "R-APP-4"
+   ],
+   "name": "A web app's server ends sessions of its own app, and repeating it changes nothing.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ],
+    "apps": [
+     "web"
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/server/end",
+     "body": {
+      "sessions": [
+       "{session}"
+      ]
+     },
+     "answer": {
+      "done": {}
+     },
+     "key": "web",
+     "times": 2
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{refresh}"
+     },
+     "answer": {
+      "no": "signed_out",
+      "say": "*"
+     },
+     "key": "web"
+    }
+   ]
+  },
+  {
+   "id": "changes-rebuild",
+   "phase": 1,
+   "rules": [
+    "R-APP-3",
+    "R-APP-5"
+   ],
+   "name": "A server that must rebuild gets its app's users and the ids of its deleted ones, however long ago they came, and nobody else's.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     },
+     {
+      "email": "tom@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn",
+      "apps": [
+       "gallery"
+      ]
+     },
+     {
+      "email": "gone@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn",
+      "deleted": true,
+      "apps": [
+       "web"
+      ]
+     },
+     {
+      "email": "left@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn",
+      "deleted": true,
+      "apps": [
+       "gallery"
+      ]
+     }
+    ],
+    "apps": [
+     "web",
+     "gallery"
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/server/changes",
+     "body": {},
+     "answer": {
+      "done": {
+       "number": "*",
+       "rebuild": true,
+       "users": [
+        {
+         "user": "{user}",
+         "email": "rita@example.com"
+        }
+       ],
+       "changes": [
+        {
+         "kind": "deleted"
+        }
+       ]
+      }
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/server/changes",
+     "body": {},
+     "answer": {
+      "done": {
+       "rebuild": true,
+       "users": [
+        {
+         "email": "tom@example.com"
+        }
+       ],
+       "changes": [
+        {
+         "kind": "deleted"
+        }
+       ]
+      }
+     },
+     "key": "gallery"
+    },
+    {
+     "call": "/api/server/changes",
+     "body": {
+      "after": "0.999999"
+     },
+     "answer": {
+      "done": {
+       "rebuild": true,
+       "users": "*"
+      }
+     },
+     "key": "web"
+    }
+   ]
+  },
+  {
+   "id": "key-wrong",
+   "phase": 1,
+   "rules": [
+    "R-APP-5"
+   ],
+   "name": "Without its key a server is told nothing.",
+   "given": {},
+   "steps": [
+    {
+     "call": "/api/who",
+     "body": {
+      "token": "anything"
+     },
+     "answer": {
+      "no": "refused",
+      "say": "*"
+     },
+     "key": "wrong"
+    }
+   ]
+  },
+  {
+   "id": "pass",
+   "phase": 3,
+   "rules": [
+    "R-WEB-2"
+   ],
+   "name": "A pass opens a web app signed in, once.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ],
+    "apps": [
+     "web"
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "call": "/api/web/pass",
+     "body": {
+      "app": "web"
+     },
+     "answer": {
+      "done": {
+       "url": "*",
+       "pass": "*"
+      }
+     },
+     "save": {
+      "pass": "done.pass"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/web/pass/take",
+     "body": {
+      "pass": "{pass}"
+     },
+     "answer": {
+      "done": {
+       "code": "*"
+      }
+     },
+     "save": {
+      "taken": "done.code"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/web/pass/trade",
+     "body": {
+      "code": "{taken}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     },
+     "save": {
+      "opened": "done.session.refresh"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/web/pass/take",
+     "body": {
+      "pass": "{pass}"
+     },
+     "answer": {
+      "no": "link_over",
+      "say": "*"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{opened}"
+     },
+     "answer": {
+      "no": "signed_out",
+      "say": "*"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{refresh}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "pass-stay",
+   "phase": 3,
+   "rules": [
+    "R-WEB-2"
+   ],
+   "name": "Another account is open in that browser: \"Stay\" changes nothing.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     },
+     {
+      "email": "tom@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ],
+    "apps": [
+     "web",
+     "gallery"
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "tom@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*"
+       }
+      }
+     },
+     "save": {
+      "tom": "done.session.access"
+     },
+     "device": "tom-phone"
+    },
+    {
+     "call": "/api/web/pass",
+     "body": {
+      "app": "gallery"
+     },
+     "answer": {
+      "done": {
+       "pass": "*"
+      }
+     },
+     "save": {
+      "tomPass": "done.pass"
+     },
+     "auth": "tom",
+     "device": "tom-phone"
+    },
+    {
+     "call": "/api/web/browser/ask",
+     "body": {
+      "app": "gallery",
+      "pass": "{tomPass}"
+     },
+     "answer": {
+      "done": {
+       "pass": "*"
+      }
+     },
+     "origin": "gallery"
+    },
+    {
+     "call": "/api/web/pass/take",
+     "body": {
+      "pass": "{tomPass}"
+     },
+     "answer": {
+      "done": {
+       "code": "*"
+      }
+     },
+     "save": {
+      "tomTaken": "done.code"
+     },
+     "key": "gallery"
+    },
+    {
+     "call": "/api/web/pass/trade",
+     "body": {
+      "code": "{tomTaken}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*"
+       }
+      }
+     },
+     "save": {
+      "tomWeb": "done.session.refresh"
+     },
+     "key": "gallery"
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     },
+     "device": "rita-phone"
+    },
+    {
+     "call": "/api/web/pass",
+     "body": {
+      "app": "web"
+     },
+     "answer": {
+      "done": {
+       "pass": "*"
+      }
+     },
+     "save": {
+      "pass": "done.pass"
+     },
+     "auth": "access",
+     "device": "rita-phone"
+    },
+    {
+     "call": "/api/web/browser/ask",
+     "body": {
+      "app": "web",
+      "pass": "{pass}"
+     },
+     "answer": {
+      "ask": "switch",
+      "from": "tom@example.com",
+      "to": "rita@example.com",
+      "switch": "*"
+     },
+     "form": {
+      "shows": "switch"
+     },
+     "save": {
+      "switch": "switch"
+     },
+     "origin": "web"
+    },
+    {
+     "call": "/api/web/pass/answer",
+     "body": {
+      "switch": "{switch}",
+      "go": false
+     },
+     "answer": {
+      "done": {}
+     },
+     "form": {
+      "shows": "done"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/web/pass/take",
+     "body": {
+      "pass": "{pass}"
+     },
+     "answer": {
+      "no": "link_over",
+      "say": "*"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{tomWeb}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*"
+       }
+      }
+     },
+     "key": "gallery"
+    }
+   ]
+  },
+  {
+   "id": "trip-stay",
+   "phase": 3,
+   "rules": [
+    "R-WEB-1",
+    "R-WEB-2"
+   ],
+   "name": "On another listed domain the login's own page asks, and stays.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     },
+     {
+      "email": "tom@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ],
+    "apps": [
+     "web",
+     "gallery"
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "tom@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*"
+       }
+      }
+     },
+     "save": {
+      "tom": "done.session.access"
+     },
+     "device": "tom-phone"
+    },
+    {
+     "call": "/api/web/pass",
+     "body": {
+      "app": "gallery"
+     },
+     "answer": {
+      "done": {
+       "pass": "*"
+      }
+     },
+     "save": {
+      "tomPass": "done.pass"
+     },
+     "auth": "tom",
+     "device": "tom-phone"
+    },
+    {
+     "call": "/api/web/trip",
+     "body": {
+      "state": "s1",
+      "purpose": "set",
+      "pass": "{tomPass}"
+     },
+     "answer": {
+      "done": {
+       "url": "*"
+      }
+     },
+     "save": {
+      "trip": "done.url#"
+     },
+     "key": "gallery"
+    },
+    {
+     "call": "/api/web/trip/open",
+     "body": {
+      "trip": "{trip}"
+     },
+     "answer": {
+      "done": {
+       "url": "*"
+      }
+     },
+     "save": {
+      "tomCode": "done.url?code"
+     },
+     "origin": "login"
+    },
+    {
+     "call": "/api/web/trip/trade",
+     "body": {
+      "code": "{tomCode}",
+      "state": "s1"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*"
+       }
+      }
+     },
+     "save": {
+      "tomWeb": "done.session.refresh"
+     },
+     "key": "gallery"
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     },
+     "device": "rita-phone"
+    },
+    {
+     "call": "/api/web/pass",
+     "body": {
+      "app": "web"
+     },
+     "answer": {
+      "done": {
+       "pass": "*"
+      }
+     },
+     "save": {
+      "pass": "done.pass"
+     },
+     "auth": "access",
+     "device": "rita-phone"
+    },
+    {
+     "call": "/api/web/trip",
+     "body": {
+      "state": "s2",
+      "purpose": "set",
+      "pass": "{pass}"
+     },
+     "answer": {
+      "done": {
+       "url": "*"
+      }
+     },
+     "save": {
+      "trip2": "done.url#"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/web/trip/open",
+     "body": {
+      "trip": "{trip2}"
+     },
+     "answer": {
+      "ask": "switch",
+      "from": "tom@example.com",
+      "to": "rita@example.com"
+     },
+     "form": {
+      "shows": "switch"
+     },
+     "origin": "login"
+    },
+    {
+     "call": "/api/web/trip/open",
+     "body": {
+      "trip": "{trip2}",
+      "go": false
+     },
+     "answer": {
+      "done": {
+       "url": "*"
+      }
+     },
+     "form": {
+      "shows": "done"
+     },
+     "origin": "login"
+    },
+    {
+     "call": "/api/web/pass/take",
+     "body": {
+      "pass": "{pass}"
+     },
+     "answer": {
+      "no": "link_over",
+      "say": "*"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{tomWeb}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*"
+       }
+      }
+     },
+     "key": "gallery"
+    }
+   ]
+  },
+  {
+   "id": "pass-switch",
+   "phase": 3,
+   "rules": [
+    "R-WEB-2"
+   ],
+   "name": "Another account is open in that browser: \"Switch\" signs it out everywhere there.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     },
+     {
+      "email": "tom@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ],
+    "apps": [
+     "web",
+     "gallery"
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "tom@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*"
+       }
+      }
+     },
+     "save": {
+      "tom": "done.session.access"
+     },
+     "device": "tom-phone"
+    },
+    {
+     "call": "/api/web/pass",
+     "body": {
+      "app": "gallery"
+     },
+     "answer": {
+      "done": {
+       "pass": "*"
+      }
+     },
+     "save": {
+      "tomPass": "done.pass"
+     },
+     "auth": "tom",
+     "device": "tom-phone"
+    },
+    {
+     "call": "/api/web/browser/ask",
+     "body": {
+      "app": "gallery",
+      "pass": "{tomPass}"
+     },
+     "answer": {
+      "done": {
+       "pass": "*"
+      }
+     },
+     "origin": "gallery"
+    },
+    {
+     "call": "/api/web/pass/take",
+     "body": {
+      "pass": "{tomPass}"
+     },
+     "answer": {
+      "done": {
+       "code": "*"
+      }
+     },
+     "save": {
+      "tomTaken": "done.code"
+     },
+     "key": "gallery"
+    },
+    {
+     "call": "/api/web/pass/trade",
+     "body": {
+      "code": "{tomTaken}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*"
+       }
+      }
+     },
+     "save": {
+      "tomWeb": "done.session.refresh"
+     },
+     "key": "gallery"
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     },
+     "device": "rita-phone"
+    },
+    {
+     "call": "/api/web/pass",
+     "body": {
+      "app": "web"
+     },
+     "answer": {
+      "done": {
+       "pass": "*"
+      }
+     },
+     "save": {
+      "pass": "done.pass"
+     },
+     "auth": "access",
+     "device": "rita-phone"
+    },
+    {
+     "call": "/api/web/browser/ask",
+     "body": {
+      "app": "web",
+      "pass": "{pass}"
+     },
+     "answer": {
+      "ask": "switch",
+      "from": "tom@example.com",
+      "to": "rita@example.com",
+      "switch": "*"
+     },
+     "form": {
+      "shows": "switch"
+     },
+     "save": {
+      "switch": "switch"
+     },
+     "origin": "web"
+    },
+    {
+     "call": "/api/web/pass/answer",
+     "body": {
+      "switch": "{switch}",
+      "go": true
+     },
+     "answer": {
+      "done": {
+       "code": "*"
+      }
+     },
+     "save": {
+      "taken": "done.code"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/web/pass/trade",
+     "body": {
+      "code": "{taken}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{tomWeb}"
+     },
+     "answer": {
+      "no": "signed_out",
+      "say": "*"
+     },
+     "key": "gallery"
+    }
+   ]
+  },
+  {
+   "id": "trip-switch",
+   "phase": 3,
+   "rules": [
+    "R-WEB-1",
+    "R-WEB-2"
+   ],
+   "name": "On another listed domain the login's own page asks, and switches.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     },
+     {
+      "email": "tom@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ],
+    "apps": [
+     "web",
+     "gallery"
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "tom@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*"
+       }
+      }
+     },
+     "save": {
+      "tom": "done.session.access"
+     },
+     "device": "tom-phone"
+    },
+    {
+     "call": "/api/web/pass",
+     "body": {
+      "app": "gallery"
+     },
+     "answer": {
+      "done": {
+       "pass": "*"
+      }
+     },
+     "save": {
+      "tomPass": "done.pass"
+     },
+     "auth": "tom",
+     "device": "tom-phone"
+    },
+    {
+     "call": "/api/web/trip",
+     "body": {
+      "state": "s1",
+      "purpose": "set",
+      "pass": "{tomPass}"
+     },
+     "answer": {
+      "done": {
+       "url": "*"
+      }
+     },
+     "save": {
+      "trip": "done.url#"
+     },
+     "key": "gallery"
+    },
+    {
+     "call": "/api/web/trip/open",
+     "body": {
+      "trip": "{trip}"
+     },
+     "answer": {
+      "done": {
+       "url": "*"
+      }
+     },
+     "save": {
+      "tomCode": "done.url?code"
+     },
+     "origin": "login"
+    },
+    {
+     "call": "/api/web/trip/trade",
+     "body": {
+      "code": "{tomCode}",
+      "state": "s1"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*"
+       }
+      }
+     },
+     "save": {
+      "tomWeb": "done.session.refresh"
+     },
+     "key": "gallery"
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     },
+     "device": "rita-phone"
+    },
+    {
+     "call": "/api/web/pass",
+     "body": {
+      "app": "web"
+     },
+     "answer": {
+      "done": {
+       "pass": "*"
+      }
+     },
+     "save": {
+      "pass": "done.pass"
+     },
+     "auth": "access",
+     "device": "rita-phone"
+    },
+    {
+     "call": "/api/web/trip",
+     "body": {
+      "state": "s2",
+      "purpose": "set",
+      "pass": "{pass}"
+     },
+     "answer": {
+      "done": {
+       "url": "*"
+      }
+     },
+     "save": {
+      "trip2": "done.url#"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/web/trip/open",
+     "body": {
+      "trip": "{trip2}"
+     },
+     "answer": {
+      "ask": "switch",
+      "from": "tom@example.com",
+      "to": "rita@example.com"
+     },
+     "form": {
+      "shows": "switch"
+     },
+     "origin": "login"
+    },
+    {
+     "call": "/api/web/trip/open",
+     "body": {
+      "trip": "{trip2}",
+      "go": true
+     },
+     "answer": {
+      "done": {
+       "url": "*"
+      }
+     },
+     "save": {
+      "code": "done.url?code"
+     },
+     "origin": "login"
+    },
+    {
+     "call": "/api/web/trip/trade",
+     "body": {
+      "code": "{code}",
+      "state": "s2"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{tomWeb}"
+     },
+     "answer": {
+      "no": "signed_out",
+      "say": "*"
+     },
+     "key": "gallery"
+    }
+   ]
+  },
+  {
+   "id": "trip",
+   "phase": 3,
+   "rules": [
+    "R-WEB-1"
+   ],
+   "name": "The redirect from another listed domain, when nobody is signed in there.",
+   "given": {
+    "apps": [
+     "web"
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/web/trip",
+     "body": {
+      "state": "abc",
+      "purpose": "ask"
+     },
+     "answer": {
+      "done": {
+       "url": "*"
+      }
+     },
+     "save": {
+      "trip": "done.url#"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/web/trip/open",
+     "body": {
+      "trip": "{trip}"
+     },
+     "answer": {
+      "done": {
+       "url": "*"
+      }
+     },
+     "save": {
+      "code": "done.url?code"
+     },
+     "origin": "login"
+    },
+    {
+     "call": "/api/web/trip/trade",
+     "body": {
+      "code": "{code}",
+      "state": "abc"
+     },
+     "answer": {
+      "done": {
+       "signedOut": true
+      }
+     },
+     "key": "web"
+    }
+   ]
+  },
+  {
+   "id": "browser",
+   "phase": 3,
+   "rules": [
+    "R-WEB-1",
+    "R-SEC-3"
+   ],
+   "name": "A page sets the account of its browser and another page asks for it.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ],
+    "apps": [
+     "web"
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "call": "/api/web/pass",
+     "body": {
+      "app": "web"
+     },
+     "answer": {
+      "done": {
+       "pass": "*"
+      }
+     },
+     "save": {
+      "pass": "done.pass"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/web/browser/set",
+     "body": {
+      "app": "web",
+      "pass": "{pass}"
+     },
+     "answer": {
+      "done": {}
+     },
+     "origin": "web"
+    },
+    {
+     "call": "/api/web/browser/ask",
+     "body": {
+      "app": "web"
+     },
+     "answer": {
+      "done": {
+       "pass": "*"
+      }
+     },
+     "form": {
+      "shows": "done"
+     },
+     "origin": "web"
+    },
+    {
+     "call": "/api/web/browser/ask",
+     "body": {
+      "app": "web"
+     },
+     "answer": {
+      "no": "refused",
+      "say": "*"
+     },
+     "origin": "https://look-alike.example"
+    }
+   ]
+  },
+  {
+   "id": "authenticator-back",
+   "phase": 4,
+   "rules": [
+    "R-BACK-3"
+   ],
+   "name": "The address and one code of the authenticator app get back in.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn",
+      "authenticator": true
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/authenticator/sign-in",
+     "body": {
+      "email": "rita@example.com",
+      "code": "{totp:rita@example.com}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "authenticator-back-limit",
+   "phase": 4,
+   "rules": [
+    "R-LIM-7",
+    "R-IN-3"
+   ],
+   "name": "Five wrong codes in a day stop this way, for an unknown address too.",
+   "given": {},
+   "steps": [
+    {
+     "call": "/api/authenticator/sign-in",
+     "body": {
+      "email": "nobody@example.com",
+      "code": "000000"
+     },
+     "answer": {
+      "no": "wrong",
+      "say": "*",
+      "field": "code"
+     },
+     "times": 5
+    },
+    {
+     "call": "/api/authenticator/sign-in",
+     "body": {
+      "email": "nobody@example.com",
+      "code": "000000"
+     },
+     "answer": {
+      "no": "limit",
+      "say": "*",
+      "wait": "*"
+     },
+     "form": {
+      "shows": "message",
+      "under": "code"
+     }
+    }
+   ]
+  },
+  {
+   "id": "second-step",
+   "phase": 4,
+   "rules": [
+    "R-IN-2"
+   ],
+   "name": "After the password, the second step; a mailed code gets in without it.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn",
+      "authenticator": true,
+      "secondStep": true
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "ask": "second_step",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "second_step"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/sign-in/second-step",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{totp:rita@example.com}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    },
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "authenticator-setup",
+   "phase": 4,
+   "rules": [
+    "R-BACK-3"
+   ],
+   "name": "Setting the app up shows a QR picture and the key, and one right code turns it on.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "call": "/api/account/authenticator/start",
+     "body": {},
+     "answer": {
+      "done": {
+       "secret": "*",
+       "uri": "*",
+       "qr": "*"
+      }
+     },
+     "form": {
+      "shows": "authenticator"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/account/authenticator/confirm",
+     "body": {
+      "code": "{totp:rita@example.com}"
+     },
+     "answer": {
+      "done": {}
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/account/authenticator/second-step",
+     "body": {
+      "on": true
+     },
+     "answer": {
+      "done": {
+       "say": "*"
+      }
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/account/authenticator/remove",
+     "body": {},
+     "answer": {
+      "done": {}
+     },
+     "auth": "access"
+    }
+   ]
+  },
+  {
+   "id": "passkey",
+   "phase": 4,
+   "rules": [
+    "R-IN-2"
+   ],
+   "name": "A passkey is added inside the account and signs in with one press.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "call": "/api/account/passkey/options",
+     "body": {},
+     "answer": {
+      "done": {
+       "options": "*"
+      }
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/account/passkey/add",
+     "body": {
+      "credential": "{passkey:new}"
+     },
+     "answer": {
+      "done": {}
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/passkey/options",
+     "body": {},
+     "answer": {
+      "done": {
+       "signIn": "*",
+       "options": "*"
+      }
+     },
+     "save": {
+      "signIn": "done.signIn"
+     }
+    },
+    {
+     "call": "/api/passkey/verify",
+     "body": {
+      "signIn": "{signIn}",
+      "credential": "{passkey:sign}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    },
+    {
+     "call": "/api/account/passkey/remove",
+     "body": {
+      "id": "{passkey:id}"
+     },
+     "answer": {
+      "done": {}
+     },
+     "auth": "access"
+    }
+   ]
+  },
+  {
+   "id": "new-address",
+   "phase": 4,
+   "rules": [
+    "R-ACC-2"
+   ],
+   "name": "A new address replaces the old one once proved; the old one can undo it.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "call": "/api/account/email",
+     "body": {
+      "email": "rita@new.example"
+     },
+     "answer": {
+      "ask": "code",
+      "undo": true
+     },
+     "form": {
+      "shows": "code"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/account/email/code",
+     "body": {
+      "code": "{code:rita@new.example}"
+     },
+     "answer": {
+      "done": {}
+     },
+     "form": {
+      "shows": "done"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/undo",
+     "body": {
+      "token": "{link:rita@example.com}"
+     },
+     "answer": {
+      "done": {}
+     },
+     "form": {
+      "shows": "done"
+     }
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{refresh}"
+     },
+     "answer": {
+      "no": "signed_out",
+      "say": "*"
+     }
+    },
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/code",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code:rita@example.com}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "{user}",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "new-address-link",
+   "phase": 4,
+   "rules": [
+    "R-MAIL-2",
+    "R-ACC-2"
+   ],
+   "name": "The new address is proved by its link too: in the app that asked it is done, elsewhere the code shows.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "call": "/api/account/email",
+     "body": {
+      "email": "rita@new.example"
+     },
+     "answer": {
+      "ask": "code"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/link",
+     "body": {
+      "token": "{link:rita@new.example}"
+     },
+     "answer": {
+      "ask": "show_code",
+      "code": "{code:rita@new.example}"
+     },
+     "form": {
+      "shows": "show_code"
+     },
+     "device": "other"
+    },
+    {
+     "call": "/api/link",
+     "body": {
+      "token": "{link:rita@new.example}"
+     },
+     "answer": {
+      "done": {}
+     },
+     "form": {
+      "shows": "done"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/account",
+     "body": {},
+     "answer": {
+      "done": {
+       "account": {
+        "email": "rita@new.example"
+       }
+      }
+     },
+     "auth": "access"
+    }
+   ]
+  },
+  {
+   "id": "secure",
+   "phase": 4,
+   "rules": [
+    "R-ACC-4"
+   ],
+   "name": "\"Secure my account\" ends every other session and the password.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "other": "done.session.refresh"
+     },
+     "device": "other"
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "call": "/api/account/secure",
+     "body": {},
+     "answer": {
+      "done": {
+       "account": {
+        "password": false
+       }
+      }
+     },
+     "form": {
+      "shows": "account"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{other}"
+     },
+     "answer": {
+      "no": "signed_out",
+      "say": "*"
+     }
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{refresh}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     }
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "no": "wrong",
+      "say": "*"
+     }
+    }
+   ]
+  },
+  {
+   "id": "secure-fresh",
+   "phase": 4,
+   "rules": [
+    "R-ACC-1",
+    "R-ACC-4"
+   ],
+   "name": "Without a fresh proof it asks for one first.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "wait": 601
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{refresh}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access"
+     }
+    },
+    {
+     "call": "/api/account/secure",
+     "body": {},
+     "answer": {
+      "ask": "fresh_proof"
+     },
+     "form": {
+      "shows": "fresh_proof"
+     },
+     "auth": "access"
+    }
+   ]
+  },
+  {
+   "id": "secure-unconfirmed",
+   "phase": 4,
+   "rules": [
+    "R-ACC-4"
+   ],
+   "name": "Without a confirmed address the password stays until a new one is set.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": false,
+      "password": "seven quiet rivers at dawn",
+      "signedIn": true
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access"
+     }
+    },
+    {
+     "call": "/api/account/secure",
+     "body": {},
+     "answer": {
+      "done": {
+       "account": {
+        "password": true
+       }
+      }
+     },
+     "form": {
+      "shows": "account"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*"
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "close-and-keep",
+   "phase": 4,
+   "rules": [
+    "R-ACC-6"
+   ],
+   "name": "A closed account asks \"Keep my account?\" within seven days.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "call": "/api/account/close",
+     "body": {},
+     "answer": {
+      "done": {
+       "deleteAt": "*"
+      }
+     },
+     "form": {
+      "shows": "closed_account"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "ask": "keep",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "keep"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/sign-in/keep",
+     "body": {
+      "signIn": "{signIn}",
+      "keep": true
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "google-token",
+   "phase": 5,
+   "rules": [
+    "R-IN-5"
+   ],
+   "name": "A Google token for an address Google runs opens that account.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@gmail.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/provider/start",
+     "body": {
+      "provider": "google"
+     },
+     "answer": {
+      "done": {
+       "signIn": "*",
+       "nonce": "*"
+      }
+     },
+     "save": {
+      "signIn": "done.signIn"
+     }
+    },
+    {
+     "call": "/api/provider/token",
+     "body": {
+      "signIn": "{signIn}",
+      "token": "{google:rita@gmail.com}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "provider-browser",
+   "phase": 5,
+   "rules": [
+    "R-IN-6",
+    "R-SEC-3",
+    "R-NEW-4"
+   ],
+   "name": "Through the system browser: the login's page hands the answer in, the app trades its code; the address the provider sent is filled in.",
+   "given": {},
+   "steps": [
+    {
+     "call": "/api/provider/start",
+     "body": {
+      "provider": "facebook",
+      "challenge": "{challenge}",
+      "return": "{return}"
+     },
+     "answer": {
+      "done": {
+       "signIn": "*",
+       "url": "*"
+      }
+     },
+     "save": {
+      "signIn": "done.signIn"
+     }
+    },
+    {
+     "call": "/api/provider/answer",
+     "body": {
+      "params": "{facebook:fred@example.com}"
+     },
+     "answer": {
+      "done": {
+       "url": "*"
+      }
+     },
+     "save": {
+      "code": "done.url?code"
+     },
+     "origin": "login"
+    },
+    {
+     "call": "/api/provider/return",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code}",
+      "verifier": "{verifier}"
+     },
+     "answer": {
+      "ask": "email",
+      "email": "fred@example.com",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "email"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/sign-in/email",
+     "body": {
+      "signIn": "{signIn}",
+      "skip": true
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "access": "*",
+        "refresh": "*"
+       }
+      }
+     },
+     "form": {
+      "shows": "done"
+     }
+    }
+   ]
+  },
+  {
+   "id": "connect",
+   "phase": 5,
+   "rules": [
+    "R-IN-6"
+   ],
+   "name": "Connecting a provider from the account keeps the session, and it can be removed.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "call": "/api/account/provider/connect",
+     "body": {
+      "provider": "google"
+     },
+     "answer": {
+      "done": {
+       "signIn": "*",
+       "nonce": "*"
+      }
+     },
+     "save": {
+      "signIn": "done.signIn"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/provider/token",
+     "body": {
+      "signIn": "{signIn}",
+      "token": "{google:other@gmail.com}"
+     },
+     "answer": {
+      "done": {
+       "connected": "google"
+      }
+     },
+     "form": {
+      "shows": "done"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/account",
+     "body": {},
+     "answer": {
+      "done": {
+       "account": {
+        "user": "{user}",
+        "providers": [
+         {
+          "provider": "google"
+         }
+        ]
+       }
+      }
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/account/provider/remove",
+     "body": {
+      "provider": "google"
+     },
+     "answer": {
+      "done": {}
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/account",
+     "body": {},
+     "answer": {
+      "done": {
+       "account": {
+        "providers": []
+       }
+      }
+     },
+     "auth": "access"
+    }
+   ]
+  },
+  {
+   "id": "connect-browser",
+   "phase": 5,
+   "rules": [
+    "R-IN-6"
+   ],
+   "name": "Connecting through the system browser ties to the account that began it, not to another.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     },
+     {
+      "email": "fred@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "call": "/api/account/provider/connect",
+     "body": {
+      "provider": "facebook",
+      "challenge": "{challenge}",
+      "return": "{return}"
+     },
+     "answer": {
+      "done": {
+       "signIn": "*",
+       "url": "*"
+      }
+     },
+     "save": {
+      "signIn": "done.signIn"
+     },
+     "auth": "access"
+    },
+    {
+     "call": "/api/provider/answer",
+     "body": {
+      "params": "{facebook:fred@example.com}"
+     },
+     "answer": {
+      "done": {
+       "url": "*"
+      }
+     },
+     "save": {
+      "code": "done.url?code"
+     },
+     "origin": "login"
+    },
+    {
+     "call": "/api/provider/return",
+     "body": {
+      "signIn": "{signIn}",
+      "code": "{code}",
+      "verifier": "{verifier}"
+     },
+     "answer": {
+      "done": {
+       "connected": "facebook"
+      }
+     },
+     "form": {
+      "shows": "done"
+     },
+     "auth": "access"
+    }
+   ]
+  }
+ ]
+}

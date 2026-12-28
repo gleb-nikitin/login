@@ -20,12 +20,18 @@ const libraries = (): Record<string, string> => {
 };
 const listed = (folder: string) => Object.fromEntries(filesIn(join(root, folder)).map((path) => [path, sha(readFileSync(join(root, folder, path)))]));
 const manifest = (version: string): Release => ({ version, libraries: libraries(), files: listed("login") });
-/** The Swift folder's list also says what nobody has built on Apple hardware. */
+/** A copy of the Swift folder alone still has the contract's cases, for its own tests. */
+const cases = "swift/Tests/LoginKitTests/cases.json";
+/** The Swift folder's list also says what nobody has built on Apple hardware, and where a newer one is found. */
 const swiftManifest = (version: string) => {
   const files = listed("swift");
   return {
-    version, files,
-    neverCompiled: Object.keys(files).filter((path) => path.startsWith("Sources/LoginUI/")),
+    version,
+    releases: "https://github.com/gleb-nikitin/login/releases",
+    advisories: "https://github.com/gleb-nikitin/login/security/advisories",
+    files,
+    neverCompiled: [...Object.keys(files).filter((path) => path.startsWith("Sources/LoginUI/")),
+      "Sources/LoginKit/Store.swift: KeychainStore only", "../example/apple/App.swift", "../example/apple/Package.swift on Apple hardware"],
     neverOnApple: Object.keys(files).filter((path) => path.endsWith(".swift")),
   };
 };
@@ -102,6 +108,8 @@ async function faults(): Promise<string[]> {
     }
   }
 
+  if (read(cases) !== read("login/cases.json")) found.push(`${cases} differs from login/cases.json: bun check.ts release <version>`);
+
   // A release's list must be true: on its tag, and as long as nothing has been released.
   if (tag || !git("tag", "--list", "v*")) {
     for (const [folder, list] of Object.entries(lists)) {
@@ -120,6 +128,7 @@ if (import.meta.main) {
   const [command, version] = process.argv.slice(2);
   if (command === "release") {
     if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) throw new Error("bun check.ts release <version such as 1.0.1>");
+    writeFileSync(join(root, cases), read("login/cases.json"));
     for (const [folder, list] of Object.entries(lists)) writeFileSync(join(root, folder, "release.json"), text(list(version!)));
     console.log(`Written: login/release.json and swift/release.json ${version}. Commit them, then tag v${version}.`);
   } else {

@@ -8,8 +8,9 @@ edit it. iOS 17 and macOS 14 or later, Swift 6. No third-party library.
 
 | Files | Tried |
 |---|---|
-| `Sources/LoginKit` (calls, tokens, the form's steps, the account) | compiled with Swift 6.4 on Linux and tested against a running login and against every case of the contract. Never compiled or run on Apple hardware; its key store (`Store.swift`, `KeychainStore`) is not even compiled on Linux. |
-| `Sources/LoginUI` (the screens, the system sheets, the logos) and `../example/apple/App.swift` | **never compiled and never run.** Only checked for syntax. Expect to fix compile errors first. |
+| `Sources/LoginKit` (calls, tokens, the form's steps, the account) | compiled with Swift 6.4 on Linux and tested against a running login and against every case of the contract. Never compiled or run on Apple hardware. |
+| `KeychainStore` in `Sources/LoginKit/Store.swift` | **never compiled and never run.** |
+| `Sources/LoginUI` (the screens, the system sheets, the logos) and the sample, `../example/apple/App.swift` | **never compiled and never run.** Only checked for syntax. Expect to fix compile errors first. |
 
 So: build it, run the tests, and try every way in on a device before you ship. Please send back what you had to change.
 
@@ -32,6 +33,10 @@ await session.onChange { person in … }                                        
 let token = await session.accessToken()                                                          // for your own API
 ```
 
+`LoginView` takes the mailed links that open the app while it shows. While somebody is signed in, hand them over in one
+place of your own, `.onOpenURL { url in Task { sentence = await session.said(link: url) } }`, and show the sentence, as the
+sample's home screen does. A second handler would spend the same link twice.
+
 Your API gets `Authorization: Bearer <token>` and asks the login who it is (`login.who(request)` in the host, or
 `/api/who` from another server). Keep `session` one for the whole app: a refresh token works once, and `LoginSession`
 makes one refresh at a time.
@@ -47,8 +52,9 @@ Google and Facebook show only where Apple does (its rule 4.8).
 ## Update
 
 Each release has `release.json` here: the version, every file with its hash, and what was never tried on Apple hardware.
-There is no update command in Swift. When a release or advisory appears on GitHub, compare its version with yours and read
-whether it concerns you; put the new folder in place of the old one on a branch of its own, run your tests and try the
+There is no update command in Swift. Watch the [releases](https://github.com/gleb-nikitin/login/releases) and the
+[security advisories](https://github.com/gleb-nikitin/login/security/advisories) (GitHub: Watch, Custom, both). When one
+appears, compare its version with yours and read whether it concerns you; put the new folder in place of the old one on a branch of its own, run your tests and try the
 sign-in by hand.
 
 ## The files
@@ -59,6 +65,8 @@ sign-in by hand.
 - `Sources/LoginUI`: `LoginView.swift`, `AccountView.swift`, `Fields.swift`, `Sheets.swift`, `Theme.swift`, and
   `Logos.xcassets`: each `Contents.json` with `google.svg`, `apple.svg` and `facebook.svg`, which belong to Google, Apple and
   Meta and are not under this licence.
-- `Tests/LoginKitTests`: `CasesTests.swift` (the contract's cases) and `LiveTests.swift` (a running login; from a copy of the
-  whole repository: `bun example/apple/test.ts`, else `LOGIN_ADDRESS=… swift test` against your own test server).
+- `Tests/LoginKitTests`: `swift test` in this folder alone runs `CasesTests.swift` (the contract's cases, from `cases.json`)
+  and `FormTests.swift` (what the screens are told, against a played login). `LiveTests.swift` needs a running login: from a
+  copy of the whole repository `bun example/apple/test.ts`, else `LOGIN_ADDRESS=… swift test` against your own test server,
+  which must have the example's test mailbox at `/mailbox`.
 - `release.json`: see Update.

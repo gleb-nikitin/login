@@ -13,7 +13,7 @@ private func mailedCode(to: String, not earlier: String = "") async throws -> St
     for _ in 0..<50 {
         let (data, _) = try await URLSession.shared.data(from: URL(string: "\(address!)/mailbox")!)
         let page = String(decoding: data, as: UTF8.self)
-        if let mail = page.components(separatedBy: "<li>").first(where: { $0.contains("To \(to) ") }),
+        if let mail = page.components(separatedBy: "<li>").first(where: { $0.contains("To \(to) ") && $0.contains("Code: ") }),
            let found = mail.range(of: #"Code: \d{4}\s*\d{4}"#, options: .regularExpression),
            mail[found].filter(\.isNumber) != earlier {
             return mail[found].filter(\.isNumber)
@@ -21,6 +21,14 @@ private func mailedCode(to: String, not earlier: String = "") async throws -> St
         try await Task.sleep(nanoseconds: 200_000_000)
     }
     throw CancellationError()
+}
+
+/// The newest mail to `to` as the mailbox shows it.
+private func mailedLink(to: String) async throws -> URL {
+    let (data, _) = try await URLSession.shared.data(from: URL(string: "\(address!)/mailbox")!)
+    let mail = String(decoding: data, as: UTF8.self).components(separatedBy: "<li>").first { $0.contains("To \(to) ") && $0.contains("Code: ") }
+    guard let mail, let link = mail.range(of: #"https?://[^"<\s]+#[-.\w]+"#, options: .regularExpression), let url = URL(string: String(mail[link])) else { throw CancellationError() }
+    return url
 }
 
 @MainActor private func device() -> (LoginSession, SignInFlow) {
@@ -150,5 +158,43 @@ private func email() -> String { "rita-\(UUID().uuidString.prefix(8).lowercased(
         let said = await gone.signOut()
         #expect(said?.contains("this app only") == true)
         #expect(store.read("pending") != nil && store.read("refresh") == nil)
+    }
+
+    @Test func aWrongCodeStaysAndTheAccountScreenShowsWhatTheLoginSays() async throws {
+        let (session, flow) = device(), to = email()
+        await flow.open(.signUp)
+        await flow.submit(email: to, password: password)
+        await flow.enter(code: "1")
+        #expect(flow.step == .code(email: to, why: "confirm") && flow.refusal?.field == "code")
+        #expect(await session.person?.emailUnconfirmed == to)
+        let account = AccountModel(session)
+        await account.load()
+        #expect(account.account?.events.isEmpty == false)
+        _ = try await mailedCode(to: to)
+        await flow.open(link: try await mailedLink(to: to))
+        #expect(flow.step == .signedIn)
+        #expect(await session.person?.email == to)
+
+        let next = email()
+        await account.changeEmail(next)
+        #expect(account.awaiting == .newEmail)
+        await account.enter(code: try await mailedCode(to: next))
+        #expect(account.awaiting == nil && account.account?.email == next)
+        #expect(await session.person?.email == next)
+    }
+
+    @Test func securingAnUnconfirmedAccountSaysThatThePasswordStays() async throws {
+        let (session, flow) = device(), to = email()
+        await flow.open(.signUp)
+        await flow.submit(email: to, password: password)
+        let account = AccountModel(session)
+        await account.load()
+        #expect(account.account?.keepsPassword == true)
+        await account.secure()
+        #expect(account.said?.contains("old password still works") == true)
+        let (_, again) = device()
+        await again.open(.signIn)
+        await again.submit(email: to, password: password)
+        #expect(again.step == .signedIn)
     }
 }

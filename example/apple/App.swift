@@ -21,7 +21,8 @@ private let options = LoginOptions(returnURL: URL(string: "company-example://log
     @State private var person: Person?
     var body: some Scene {
         WindowGroup {
-            Group {
+            // One view around both, so that the listener below is added once.
+            ZStack {
                 if let person { Home(person: person) }
                 else { LoginView(session: login.session, options: options) }
             }
@@ -37,16 +38,21 @@ private let options = LoginOptions(returnURL: URL(string: "company-example://log
 
 private struct Home: View {
     var person: Person
+    @State private var linkSaid: String?
     var body: some View {
         NavigationStack {
             VStack(spacing: 12) {
                 Text("Hello\(person.name.map { ", \($0)" } ?? "").")
                 Text("Your user id is \(person.user).").textSelection(.enabled)
+                if person.emailUnconfirmed != nil { Text("Your email is not confirmed yet. Confirm it in your account.") }
+                if let linkSaid { Text(linkSaid) }
                 NavigationLink("Your account") {
                     AccountView(session: login.session, options: options, webApps: [WebApp(title: "Photos", app: "photos")])
                 }
             }
             .padding()
         }
+        // A mailed link opened while somebody is signed in; the sign-in form handles its own.
+        .onOpenURL { url in Task { linkSaid = await login.session.said(link: url) } }
     }
 }

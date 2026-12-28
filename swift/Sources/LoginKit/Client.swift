@@ -18,12 +18,19 @@ public struct LoginConfiguration: Sendable {
     }
 }
 
+/// How a request travels. The tests put their own login here.
+typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+
 public actor LoginClient {
     public let configuration: LoginConfiguration
     private let store: SecureStore
-    private let session: URLSession
+    private let transport: Transport
 
     public init(_ configuration: LoginConfiguration, store: SecureStore) {
+        self.init(configuration, store: store, transport: nil)
+    }
+
+    init(_ configuration: LoginConfiguration, store: SecureStore, transport: Transport?) {
         self.configuration = configuration
         self.store = store
         let own = URLSessionConfiguration.ephemeral
@@ -31,7 +38,8 @@ public actor LoginClient {
         // The kit keeps its tokens itself: no cookies, no cache on the disk.
         own.httpCookieStorage = nil
         own.urlCache = nil
-        self.session = URLSession(configuration: own)
+        let session = URLSession(configuration: own)
+        self.transport = transport ?? { try await session.data(for: $0) }
     }
 
     public static let unreachable = Answer.no(.init(code: "unreachable", say: "Can’t reach the server. Check your connection."))
@@ -47,7 +55,7 @@ public actor LoginClient {
         if let access { request.setValue("Bearer \(access)", forHTTPHeaderField: "authorization") }
         do {
             request.httpBody = try JSONEncoder().encode(body)
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await transport(request)
             if let device = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "x-device") { store.write("device", device) }
             return Answer(try JSONDecoder().decode(JSON.self, from: data))
         } catch {

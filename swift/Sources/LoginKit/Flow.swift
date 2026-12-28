@@ -53,6 +53,7 @@ public enum Step: Sendable, Equatable {
     private var accept: [String] = []
     private var purpose: String?
     private var typed = ""
+    private var beforeShown: Step = .form
     /// Sent with a sign-up: where it came from, as the app knows it.
     public var source: [String: String] = [:]
 
@@ -60,10 +61,20 @@ public enum Step: Sendable, Equatable {
 
     private func changed() { onChange?() }
 
+    /// The Sign in / Sign up switch: on the first screen, also when it says that new accounts are closed.
+    public var showsSides: Bool { step == .form || step == .closed }
+    /// A warning waits for "Continue anyway", which sends the same password again. Otherwise the form's fields that hold
+    /// a password or a code are emptied after every press (R-APP-6).
+    public var holdsPassword: Bool { !warnings.isEmpty }
+
     public func open(_ side: Side) async {
         self.side = side
+        await session.release()
         reset()
         let answer = await run("/api/ways", ["side": .string(side.rawValue)])
+        // A sign-out the login has not confirmed stays in sight.
+        notice = await session.signedOutNotice
+        changed()
         guard case .done(let done) = answer else { return }
         hints = Hints(done["hints"])
         company = done["brand"].text ?? ""
@@ -120,20 +131,37 @@ public enum Step: Sendable, Equatable {
 
     public func enter(code: String) async {
         if purpose == "confirm" {
-            await finish(await session.call("/api/account/confirm/code", .object(["code": .string(code)])), "/api/account/confirm/code")
-            if refusal == nil { step = .signedIn }
+            await confirming("/api/account/confirm/code", .object(["code": .string(code)]))
             return
         }
         await send("/api/code", [("signIn", signed), ("code", .string(code))])
     }
 
     public func resend() async {
-        if purpose == "confirm" { await finish(await session.call("/api/account/confirm"), "/api/account/confirm") }
+        if purpose == "confirm" { await confirming("/api/account/confirm") }
         else { await send("/api/sign-in/code", [("signIn", signed)]) }
     }
 
+    /// A call of the confirmation step. Only the login's "done" leaves it.
+    private func confirming(_ path: String, _ body: JSON = .object([:])) async {
+        let answer = await run(path, body, inside: true)
+        if case .done = answer { await confirmed() }
+        else if case .no(let no) = answer, no.code == "signed_out" { reset(); refusal = no }
+        changed()
+    }
+
+    private func confirmed() async {
+        await session.refresh()
+        await session.release()
+        purpose = nil
+        if await session.person != nil { step = .signedIn } else { reset() }
+    }
+
     /// "Later" on the confirmation: the account is in already.
-    public func later() { step = .signedIn }
+    public func later() async {
+        await session.release()
+        step = .signedIn
+    }
 
     public func createAccount() async { await send("/api/sign-in/create", [("signIn", signed)]) }
     public func whose(mine: Bool) async { await send("/api/sign-in/whose", [("signIn", signed), ("mine", .bool(mine))]) }
@@ -157,8 +185,28 @@ public enum Step: Sendable, Equatable {
 
     /// A mailed link that opened the app: what stands after its `#`.
     public func open(link: URL) async {
-        guard let token = link.fragment, !token.isEmpty else { return }
-        await send("/api/link", [("token", .string(token)), ("signIn", signIn.map(JSON.string))])
+        refusal = nil
+        busy = true
+        let answer = await session.open(link: link, signIn: signIn)
+        busy = false
+        guard let answer else { return }
+        if case .no(let no) = answer { refusal = no }
+        if case .done(let done) = answer, !done["session"].exists, !done["proved"].exists {
+            // It confirmed the address of the account that is in.
+            await session.release()
+            purpose = nil
+            step = .signedIn
+            return
+        }
+        await finish(answer, "/api/link")
+    }
+
+    /// Where "Back to …" goes from that code.
+    public var shownCodeBack: String { if case .code = beforeShown { return "your code" }; return "sign in" }
+
+    /// Back from the code of a link that was not this sign-in's: to the step it interrupted.
+    public func leaveShownCode() {
+        if case .code = beforeShown { step = beforeShown } else { reset() }
     }
 
     // MARK: passkeys and providers, whose sheets the screens show
@@ -195,7 +243,7 @@ public enum Step: Sendable, Equatable {
     private var sourced: JSON? { source.isEmpty ? nil : .object(source.mapValues(JSON.string)) }
     private func list(_ items: [String]) -> JSON? { items.isEmpty ? nil : .array(items.map(JSON.string)) }
 
-    private func run(_ path: String, _ body: JSON) async -> Answer {
+    private func run(_ path: String, _ body: JSON, inside: Bool = false) async -> Answer {
         refusal = nil
         warnings = []
         notice = nil
@@ -203,9 +251,12 @@ public enum Step: Sendable, Equatable {
         defer { busy = false }
         // Signed in already: a proof inside the account goes with its session.
         let answer: Answer
-        if await session.person != nil, signIn != nil { answer = await session.call(path, body) }
+        let signedInAlready = await session.person != nil
+        if inside || (signedInAlready && signIn != nil) { answer = await session.call(path, body) }
         else { answer = await session.client.call(path, body) }
         if case .no(let no) = answer { refusal = no }
+        // The login is in reach again: a sign-out still waiting goes now.
+        if answer != LoginClient.unreachable { await session.sendPending() }
         return answer
     }
 
@@ -236,7 +287,9 @@ public enum Step: Sendable, Equatable {
             case "second_step": step = .secondStep
             case "keep": step = .keep
             case "email": step = .addEmail(body["email"].text ?? "")
-            case "show_code": step = .showCode(body["code"].text ?? "")
+            case "show_code":
+                if case .showCode = step {} else { beforeShown = step }
+                step = .showCode(body["code"].text ?? "")
             default: break
             }
         case .no(let no):
@@ -247,11 +300,16 @@ public enum Step: Sendable, Equatable {
     }
 
     private func signedIn(_ answer: JSON) async {
-        await session.adopt(answer)
+        let confirm = answer["offer"].text == "confirm_email"
+        guard await session.adopt(answer, waiting: confirm) else {
+            reset()
+            refusal = .init(code: "not_saved", say: "This device couldn’t save your sign-in. Try again.")
+            return
+        }
         signIn = nil
         accept = []
         notice = answer["said"].text
-        if answer["offer"].text == "confirm_email" {
+        if confirm {
             purpose = "confirm"
             step = .code(email: answer["email_unconfirmed"].text ?? typed, why: "confirm")
         } else {

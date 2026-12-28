@@ -4,7 +4,7 @@ import Testing
 @testable import LoginKit
 
 private func cases() throws -> JSON {
-    let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../login/cases.json").standardized
+    let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("cases.json")
     return try JSONDecoder().decode(JSON.self, from: Data(contentsOf: file))
 }
 

@@ -223,7 +223,9 @@ Name each released iPhone, Mac or Android app in the settings with what the syst
 `login.handle` then answers `/.well-known/apple-app-site-association` and `assetlinks.json` on your domain and on the hosts
 of those `https` return addresses. For a name your server does not serve, `bun login/command.ts domain-files <folder>` writes
 them into a new folder: publish them there, as JSON and without a redirect, in place of all the ones before. Opened without the app, such a return address shows the code to type, where your server serves its host; on a host it does
-not serve, make that path a page that says to type the code from the mail. In the app, add your domain as an associated domain
+not serve, make that path a page that says to type the code from the mail.
+On a third host that your server does serve, the exact path `/mail-link` answers 404: use a distinct path there, such as
+`/phone/mail-link`. In the app, add your domain as an associated domain
 (`webcredentials:company.com`, `applinks:…`) or in its asset statements. An Android app shows a passkey only once named so.
 Not yet tried on a phone.
 
