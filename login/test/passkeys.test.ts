@@ -199,3 +199,24 @@ test("a mail proof of one address does not confirm the passkey's account", async
   const answer = await h.call("/api/passkey/verify", { signIn: own.signIn, credential: key.sign(options.done.options, PHONE) }, { device: "eve2" });
   expect(answer.done.session.email_unconfirmed).toBe("victim@company.com");
 }, 60_000);
+
+test("sign-up offers no passkey, on pages and to apps; sign-in does (R-IN-2)", async () => {
+  const made = await host();
+  closing.push(async () => { await made.login.stop(); made.remove(); });
+  const ways = async (side: string) => (await made.call("/api/ways", { side })).done.ways.map((w: { id: string }) => w.id);
+  expect(await ways("sign-up")).not.toContain("passkey");
+  expect(await ways("sign-in")).toContain("passkey");
+  const page = async (path: string) =>
+    (await (await made.login.handle(new Request(`${APP}${path}`, { headers: { "x-forwarded-for": "10.0.0.1" } })))!.text());
+  expect(await page("/sign-up")).not.toContain("data-passkey");
+  expect(await page("/sign-in")).toContain("data-passkey=\"new\"");
+  // A form answered with a fault is the same form: still none.
+  const form = await made.login.handle(new Request(`${APP}/sign-up`, { headers: { "x-forwarded-for": "10.0.0.1" } }));
+  const token = (await form!.text()).match(/name="form" value="([^"]+)"/)![1]!;
+  const again = await made.login.handle(new Request(`${APP}/sign-up`, { method: "POST",
+    headers: { "x-forwarded-for": "10.0.0.1", origin: APP, cookie: form!.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ") },
+    body: new URLSearchParams({ form: token, email: "" }) }));
+  const text = await again!.text();
+  expect(text).toContain("Enter your email address.");
+  expect(text).not.toContain("data-passkey");
+});

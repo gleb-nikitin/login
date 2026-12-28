@@ -104,8 +104,9 @@ export const arrival = (look: Look, o: { login: string; app: string; form: strin
 export const returning = (look: Look, form: string) => passing(look, `data-return="${esc(form)}"`, {});
 
 export const signIn = (look: Look, o: Entry) => entry(look, false, o);
+/** Sign-up offers no passkey: there is no account to hold one yet. It signs in, and is added in the account. */
 export const signUp = (look: Look, o: Entry) =>
-  o.signUp ? entry(look, true, o)
+  o.signUp ? entry(look, true, { ...o, passkey: false })
     : page(look, "Sign up", `${title("New accounts are closed")}<a class="button main" href="/sign-in${esc(o.query)}">Sign in</a>`, { before: tabs(true, o.query) });
 
 export const forgot = (look: Look, o: Form & { email?: string; error?: string; warnings?: Warning[] }) => {

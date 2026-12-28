@@ -29,7 +29,7 @@ type Asks = { core: Core; caller: Caller; body: Body; withKey: boolean };
 type Call = { needs?: "key" | "session"; run: (a: Asks) => Answer | Promise<Answer>; mails?: boolean; counts?: boolean };
 
 const calls: Record<string, Call> = {
-  "/api/ways": { run: ({ core, caller }) => signIn.ways(core, caller) },
+  "/api/ways": { run: ({ core, caller, body }) => signIn.ways(core, caller, body) },
   "/api/sign-up": { mails: true, run: ({ core, caller, body }) => signIn.signUp(core, caller, body) },
   "/api/sign-in/password": { mails: true, run: ({ core, caller, body }) => signIn.password(core, caller, body) },
   "/api/sign-in/code": { mails: true, run: ({ core, caller, body }) => signIn.requestCode(core, caller, body) },

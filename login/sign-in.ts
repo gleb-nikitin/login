@@ -749,8 +749,10 @@ export async function changePassword(core: Core, caller: Caller, body: { passwor
   });
 }
 
-export async function ways(core: Core, caller: Caller): Promise<Answer> {
-  const list = [{ id: "password", group: 1 }, { id: "mail", group: 1 }, ...(passkeys.usable(caller.app) ? [{ id: "passkey", group: 2 }] : []),
+export async function ways(core: Core, caller: Caller, body: { side?: "sign-in" | "sign-up" | "forgot" } = {}): Promise<Answer> {
+  // No passkey at sign-up: there is no account to hold one yet. It signs in, and is added in the account.
+  const passkey = body.side !== "sign-up" && passkeys.usable(caller.app);
+  const list = [{ id: "password", group: 1 }, { id: "mail", group: 1 }, ...(passkey ? [{ id: "passkey", group: 2 }] : []),
     ...offered(core.settings.providers, caller.app).map((id) => ({ id, group: 3 }))];
   return { done: { ways: list, signUp: core.settings.signUp, hints: hints(), brand: core.settings.company } };
 }

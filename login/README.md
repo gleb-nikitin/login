@@ -270,7 +270,7 @@ it in `providers.ts` before Meta retires it.
 
 ## Passkeys
 
-The buttons are on the forms and the account screen of web apps; nothing to set up beyond HTTPS. Passkeys belong to your
+A passkey is added in the account and signs in from the sign-in form; sign-up offers none, since there is no account to hold one yet. The buttons are on that form and the account screen of web apps; nothing to set up beyond HTTPS. Passkeys belong to your
 `domain` for good: change it and everybody makes a new one. They work on addresses under it. For a further domain, browsers
 ask `https://<domain>/.well-known/webauthn`: `login.handle` answers it when your server gets that host, else publish
 `{ "origins": [...] }` there with your app addresses. An iPhone, Mac or named Android app makes and signs them with

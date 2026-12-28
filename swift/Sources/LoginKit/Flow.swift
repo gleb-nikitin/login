@@ -87,7 +87,8 @@ public enum Step: Sendable, Equatable {
     /// Google, Apple and Facebook as far as this app shows them.
     public var shownWays: [Way] {
         let apple = ways.contains { $0.id == "apple" }
-        return ways.filter { !hidden.contains($0.id) && (apple || ($0.id != "google" && $0.id != "facebook")) }
+        // No passkey at sign-up, whatever the server lists: there is no account to hold one yet.
+        return ways.filter { !hidden.contains($0.id) && (apple || ($0.id != "google" && $0.id != "facebook")) && !(side == .signUp && $0.id == "passkey") }
     }
 
     public func reset() {
