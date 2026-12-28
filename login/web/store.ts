@@ -1,0 +1,126 @@
+// web.db, the file of a server with the web kit: which cookie holds which session, its tokens, and what it knows of its users.
+import { Database } from "bun:sqlite";
+import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
+import type { ListedUser } from "./restore-list";
+
+export type Kept = {
+  cookie_digest: string; session_id: string; user_id: string; access_enc: string; refresh_enc: string; access_until: number;
+  checked_at: number; sign_out: "here" | "everywhere" | null;
+};
+
+/** One change of R-APP-3 as the login tells it. */
+export type Told = { kind: string; user: string; at: number; session?: string; name?: string; email?: string; confirmed?: boolean };
+export type Listing = {
+  user: string; name: string; email: string; confirmed: boolean; changed_hands?: number; closed: boolean; blocked: boolean;
+};
+
+export type Store = ReturnType<typeof openStore>;
+
+export function openStore(path: string, key: string, now: () => number = Date.now) {
+  const db = new Database(path, { create: true, strict: true });
+  for (const pragma of ["busy_timeout = 5000", "journal_mode = WAL", "synchronous = FULL"]) db.run(`PRAGMA ${pragma}`);
+  db.run(`CREATE TABLE IF NOT EXISTS sessions (cookie_digest TEXT PRIMARY KEY, session_id TEXT NOT NULL, user_id TEXT NOT NULL,
+            access_enc TEXT NOT NULL, refresh_enc TEXT NOT NULL, access_until INTEGER NOT NULL, checked_at INTEGER NOT NULL, sign_out TEXT) STRICT`);
+  // Sign-ins the login ended, until their browser has been told why.
+  db.run("CREATE TABLE IF NOT EXISTS ended (cookie_digest TEXT PRIMARY KEY, refresh_enc TEXT NOT NULL, at INTEGER NOT NULL) STRICT");
+  db.run("CREATE TABLE IF NOT EXISTS cursor (id INTEGER PRIMARY KEY CHECK (id = 1), number TEXT NOT NULL, complete_at INTEGER NOT NULL) STRICT");
+  db.run(`CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, confirmed INTEGER NOT NULL,
+            changed_hands_at INTEGER, closed INTEGER NOT NULL, blocked INTEGER NOT NULL, deleted INTEGER NOT NULL) STRICT`);
+
+  // Tokens at rest are sealed with a key out of this app's own, which is not in the file.
+  const secret = Buffer.from(hkdfSync("sha256", key, "", "web.db tokens", 32));
+  const seal = (text: string) => {
+    const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", secret, iv);
+    const body = Buffer.concat([cipher.update(text, "utf8"), cipher.final()]);
+    return Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64url");
+  };
+  const open = (sealed: string) => {
+    const data = Buffer.from(sealed, "base64url");
+    const decipher = createDecipheriv("aes-256-gcm", secret, data.subarray(0, 12), { authTagLength: 16 });
+    decipher.setAuthTag(data.subarray(12, 28));
+    return Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString("utf8");
+  };
+  const digest = (cookie: string) => createHash("sha256").update(cookie).digest("base64url");
+
+  const cursor = () => db.query<{ number: string; complete_at: number }, []>("SELECT number, complete_at FROM cursor").get();
+  type UserRow = { id: string; name: string; email: string; confirmed: number; changed_hands_at: number | null; closed: number; blocked: number; deleted: number };
+  const userRow = (id: string) => db.query<UserRow, [string]>("SELECT * FROM users WHERE id = ?").get(id);
+  const put = (u: UserRow) =>
+    db.query(`INSERT INTO users VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email,
+        confirmed = excluded.confirmed, changed_hands_at = excluded.changed_hands_at, closed = excluded.closed, blocked = excluded.blocked, deleted = excluded.deleted`)
+      .run(u.id, u.name, u.email, u.confirmed, u.changed_hands_at, u.closed, u.blocked, u.deleted);
+  const blank = (id: string): UserRow => ({ id, name: "", email: "", confirmed: 0, changed_hands_at: null, closed: 0, blocked: 0, deleted: 0 });
+  const endUser = (id: string) => db.query("DELETE FROM sessions WHERE user_id = ? AND sign_out IS NULL").run(id);
+
+  function learn(c: Told) {
+    const u = userRow(c.user) ?? blank(c.user);
+    if (c.name !== undefined) Object.assign(u, { name: c.name, email: c.email ?? "", confirmed: +!!c.confirmed });
+    if (c.kind === "session_ended") db.query("DELETE FROM sessions WHERE session_id = ?").run(c.session!);
+    if (c.kind === "changed_hands") u.changed_hands_at = c.at;
+    if (c.kind === "blocked" || c.kind === "unblocked") u.blocked = +(c.kind === "blocked");
+    if (c.kind === "closed" || c.kind === "reopened") u.closed = +(c.kind === "closed");
+    if (c.kind === "deleted") Object.assign(u, blank(c.user), { deleted: 1 });
+    if (c.kind === "blocked" || c.kind === "closed" || c.kind === "deleted") endUser(c.user);
+    put(u);
+  }
+
+  return {
+    digest, seal, open, cursor,
+    find: (cookie: string) => db.query<Kept, [string]>("SELECT * FROM sessions WHERE cookie_digest = ?").get(digest(cookie)),
+    byDigest: (d: string) => db.query<Kept, [string]>("SELECT * FROM sessions WHERE cookie_digest = ?").get(d),
+    user: userRow,
+    add(cookie: string, s: { session: string; user: string; access: string; refresh: string; until: number; name?: string; email?: string; confirmed: boolean }) {
+      db.transaction(() => {
+        db.query("INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, NULL)")
+          .run(digest(cookie), s.session, s.user, seal(s.access), seal(s.refresh), s.until, now());
+        put({ ...(userRow(s.user) ?? blank(s.user)), name: s.name ?? "", email: s.email ?? "", confirmed: +s.confirmed });
+      }).immediate();
+    },
+    refreshed(d: string, t: { access: string; refresh: string; until: number }) {
+      db.query("UPDATE sessions SET access_enc = ?, refresh_enc = ?, access_until = ?, checked_at = ? WHERE cookie_digest = ?")
+        .run(seal(t.access), seal(t.refresh), t.until, now(), d);
+    },
+    remove: (d: string) => void db.query("DELETE FROM sessions WHERE cookie_digest = ?").run(d),
+    /** The login ended it: the row goes, and what is needed to ask why stays for its browser. */
+    end(d: string) {
+      db.transaction(() => {
+        db.query("INSERT OR REPLACE INTO ended SELECT cookie_digest, refresh_enc, ? FROM sessions WHERE cookie_digest = ?").run(now(), d);
+        db.query("DELETE FROM sessions WHERE cookie_digest = ?").run(d);
+      }).immediate();
+    },
+    ended: (cookie: string) => db.query<{ cookie_digest: string; refresh_enc: string }, [string]>("SELECT cookie_digest, refresh_enc FROM ended WHERE cookie_digest = ?").get(digest(cookie)),
+    forget: (d: string) => void db.query("DELETE FROM ended WHERE cookie_digest = ?").run(d),
+    signedIn: () => db.query<Kept, []>("SELECT * FROM sessions WHERE sign_out IS NULL").all(),
+    ofUser: (user: string) => db.query<Kept, [string]>("SELECT * FROM sessions WHERE user_id = ? AND sign_out IS NULL").all(user),
+    signingOut: (d: string, how: "here" | "everywhere") => void db.query("UPDATE sessions SET sign_out = ? WHERE cookie_digest = ?").run(how, d),
+    waiting: () => db.query<Kept, []>("SELECT * FROM sessions WHERE sign_out IS NOT NULL").all(),
+
+    /** A whole answer of the changes call, applied with its number in one transaction (R-APP-3). */
+    apply(answer: { number: string; rebuild?: boolean; users?: Listing[]; changes: Told[] }, sentAt: number) {
+      db.transaction(() => {
+        if (answer.rebuild) {
+          // Sessions started before the question was asked are over; users are read again.
+          db.query("INSERT OR REPLACE INTO ended SELECT cookie_digest, refresh_enc, ? FROM sessions WHERE checked_at < ? AND sign_out IS NULL").run(sentAt, sentAt);
+          db.query("DELETE FROM sessions WHERE checked_at < ? AND sign_out IS NULL").run(sentAt);
+          db.query("DELETE FROM ended WHERE at <= ?").run(sentAt - 30 * 24 * 60 * 60_000);
+          // Whom the login does not name any more is suspended, never erased.
+          db.query("UPDATE users SET blocked = 1 WHERE deleted = 0").run();
+          for (const u of answer.users ?? [])
+            put({ id: u.user, name: u.name, email: u.email, confirmed: +u.confirmed, changed_hands_at: u.changed_hands ?? null, closed: +u.closed, blocked: +u.blocked, deleted: 0 });
+          for (const c of answer.changes) learn(c);
+        } else for (const c of answer.changes) learn(c);
+        db.query("INSERT INTO cursor VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET number = excluded.number, complete_at = excluded.complete_at")
+          .run(answer.number, sentAt);
+      }).immediate();
+    },
+
+    listed(): { users: ListedUser[]; deleted: string[] } {
+      const rows = db.query<UserRow, []>("SELECT * FROM users ORDER BY id").all();
+      return {
+        users: rows.filter((u) => !u.deleted).map((u) => ({ id: u.id, name: u.name, email: u.email, confirmed: !!u.confirmed, changedHands: u.changed_hands_at, closed: !!u.closed })),
+        deleted: rows.filter((u) => u.deleted).map((u) => u.id),
+      };
+    },
+    close: () => db.close(),
+  };
+}

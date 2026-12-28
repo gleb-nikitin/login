@@ -1,0 +1,528 @@
+// The one door (R-IN-1): every way in goes through here, and only this file starts a session.
+import * as accounts from "./accounts";
+import * as activity from "./activity";
+import type { Core, Caller } from "./core";
+import type { Db } from "./db";
+import { randomToken } from "./db/keys";
+import { hints, warnings } from "./hints";
+import * as passwords from "./passwords";
+import { limited, no, refusal, sentences, type Answer } from "./say";
+import type { Purpose } from "./mail-actions";
+import type { Kind, Session, Tokens } from "./sessions";
+
+/** A sign-in not finished in this time is over. */
+const life = 30 * 60_000;
+
+/** Rows long over go. Inside the caller's transaction. */
+export const prune = (db: Db): void => void db.run("DELETE FROM sign_ins WHERE expires_at <= ?", db.now() - 30 * 24 * 60 * 60_000);
+
+/** Every sign-in under way is over. Inside the caller's transaction. */
+export const endAll = (db: Db): void => void db.run(`UPDATE sign_ins SET ended_at = ?, "end" = 'replaced' WHERE ended_at IS NULL`, db.now());
+
+/** What a way has proved and what has been answered so far. */
+type Given = {
+  password?: boolean; common?: boolean; mail?: boolean;
+  /** "It was me": an earlier way in is asked for too (R-NEW-3). */
+  earlier?: boolean;
+  /** A clean start: a new password may be set. */
+  clean?: boolean;
+  newPassword?: boolean;
+  offer?: string;
+  said?: string;
+};
+type Intent = "sign-in" | "sign-up" | "reset" | "prove";
+type Row = {
+  id: string; secret_digest: string; app: string; intent: Intent; session_id: string | null; device_id: string;
+  account_id: string | null; email_enc: string | null; way: string; ask: string | null; given: string;
+  utm_source: string | null; utm_medium: string | null; utm_campaign: string | null; utm_term: string | null; utm_content: string | null;
+  referrer: string | null; expires_at: number; ended_at: number | null;
+};
+/** A row and the secret its app holds. */
+type Under = { row: Row; secret: string; given: Given; /** What the project's hook said of a new account, asked before the transaction. */ may?: boolean };
+
+export type Start = { intent: Intent; way: string; email?: string; account?: string; session?: string; source?: accounts.Source };
+
+const kindOf = (c: Caller): Kind => (c.cookie ? "host" : c.app.kind === "host" || c.app.kind === "web" ? "web" : "installed");
+const from = (core: Core, caller: Caller, account: string | undefined) =>
+  ({ network: caller.network, device: caller.device, known: !!account && core.limits.isKnown(caller.device, account) });
+/** Addresses are accepted up to 254 bytes (R-IN-4). */
+const tooLong = (email: string) => Buffer.byteLength(email.trim()) > 254;
+export const signUpOpen = async (core: Core, email: string): Promise<boolean> =>
+  core.settings.signUp && (core.hooks.maySignUp ? await core.hooks.maySignUp(accounts.normalEmail(email)) : true);
+
+// --- the row -----------------------------------------------------------------
+
+function begin(core: Core, caller: Caller, s: Start): Under {
+  const { db, keys } = core;
+  const id = db.newId("sin"), secret = `${id}.${randomToken()}`, source = s.source ?? {};
+  db.run(`INSERT INTO sign_ins (id, secret_digest, app, version, intent, session_id, device_id, network_digest, account_id, email_enc,
+            way, given, utm_source, utm_medium, utm_campaign, utm_term, utm_content, referrer, created_at, expires_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id, keys.digest("sign-in", secret), caller.app.name, caller.version, s.intent, s.session ?? null, caller.device,
+    keys.digest("network", caller.network), s.account ?? null, s.email === undefined ? null : keys.seal("sign-in", s.email), s.way,
+    source.utm_source ?? null, source.utm_medium ?? null, source.utm_campaign ?? null, source.utm_term ?? null, source.utm_content ?? null,
+    source.referrer ?? null, db.now(), db.now() + life);
+  return { row: db.get<Row>("SELECT * FROM sign_ins WHERE id = ?", id)!, secret, given: {} };
+}
+
+/** The sign-in under way behind a secret, from the app that began it. */
+function find(core: Core, caller: Caller, secret: string): Under | null {
+  const row = core.db.get<Row>("SELECT * FROM sign_ins WHERE id = ? AND ended_at IS NULL AND expires_at > ?", secret.split(".")[0]!, core.db.now());
+  if (!row || row.app !== caller.app.name || row.secret_digest !== core.keys.digest("sign-in", secret)) return null;
+  return { row, secret, given: JSON.parse(row.given) as Given };
+}
+
+const emailOf = (core: Core, row: Row): string | undefined => {
+  if (row.account_id) return accounts.get(core.db, row.account_id)?.email ?? undefined;
+  return row.email_enc ? core.keys.open("sign-in", row.email_enc) ?? undefined : undefined;
+};
+const sourceOf = (r: Row): accounts.Source => Object.fromEntries(
+  (["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "referrer"] as const).flatMap((k) => (r[k] ? [[k, r[k]]] : [])));
+
+const keep = (core: Core, u: Under, ask: string | null) =>
+  core.db.run("UPDATE sign_ins SET given = ?, account_id = ?, ask = ? WHERE id = ?", JSON.stringify(u.given), u.row.account_id, ask, u.row.id);
+const finish = (core: Core, u: Under, end: "done" | "refused") =>
+  core.db.run(`UPDATE sign_ins SET ended_at = ?, "end" = ?, given = ?, account_id = ? WHERE id = ?`,
+    core.db.now(), end, JSON.stringify(u.given), u.row.account_id, u.row.id);
+const refused = (core: Core, u: Under, answer: Answer): Answer => (finish(core, u, "refused"), answer);
+
+/** The next step. An app too old to have it starts nothing (R-APP-8). */
+function ask(core: Core, caller: Caller, u: Under, step: string, more: { why?: string } = {}): Answer {
+  if (caller.version < 1) return refused(core, u, refusal("update_app"));
+  u.row.ask = step;
+  keep(core, u, step);
+  return { ask: step, signIn: u.secret, ...more };
+}
+
+// --- the table of spec §3.1 --------------------------------------------------
+
+/** What happens next for this sign-in, in the one order (R-IN-1). Inside the caller's transaction. */
+function proceed(core: Core, caller: Caller, u: Under): Answer {
+  const { db } = core, { row, given } = u;
+  let account = row.account_id ? accounts.get(db, row.account_id) : accounts.byEmail(db, emailOf(core, row) ?? "");
+
+  // 1. No account yet: only the mailbox gets this far.
+  if (!account) {
+    if (!given.mail) return refused(core, u, refusal("refused"));
+    if (!core.settings.signUp || u.may === false) return refused(core, u, refusal("closed_signup"));
+    if (row.intent !== "sign-up") return ask(core, caller, u, "create");
+    const made = makeAccount(core, caller, u);
+    if (typeof made !== "string") return made;
+    account = accounts.get(db, made)!;
+  }
+  row.account_id = account.id;
+
+  // 2.
+  if (account.blockedAt || account.deletedAt) return refused(core, u, refusal("blocked"));
+
+  // 3. An address nobody confirmed, and the mailbox is proved now, on a device not signed in to the account (R-NEW-3).
+  if (account.confirmedAt === null && given.mail) {
+    if (given.earlier) {
+      if (!given.password) return ask(core, caller, u, "earlier_way");
+    } else if (account.cleanOnProof) {
+      accounts.startClean(db, account.id, "system");
+      given.clean = true;
+    } else if (!core.sessions.onDevice(account.id, row.device_id)) {
+      if (account.firstInAt !== null) return ask(core, caller, u, "whose");
+      given.offer = "new_password";
+      given.said = sentences.existed;
+    }
+    accounts.confirm(db, account.id);
+    account = accounts.get(db, account.id)!;
+  }
+
+  // 5. A common password on an unknown device also needs a mailed code (R-IN-2).
+  if (given.password && given.common && !given.mail && account.confirmedAt !== null && !core.limits.isKnown(row.device_id, account.id)) {
+    const slow = mayMail(core, caller, account.email!);
+    if (slow) return slow;
+    sendCode(core, caller, u, account.email!, "sign-in", "common");
+    return ask(core, caller, u, "code", { why: "common_password" });
+  }
+
+  // 7. Closed: only a restore leaves this until closing is built.
+  if (account.closedAt !== null) return refused(core, u, refusal("unsettled"));
+
+  // 8.
+  if ((row.intent === "reset" || given.clean) && !given.newPassword) return ask(core, caller, u, "new_password");
+
+  // 9. Done.
+  if (row.intent === "prove") {
+    core.sessions.proved(row.session_id!, account.id);
+    finish(core, u, "done");
+    return { done: { proved: row.session_id! } };
+  }
+  const newDevice = !core.limits.isKnown(row.device_id, account.id), first = account.firstInAt === null;
+  const made = core.sessions.start({
+    account: account.id, app: caller.app.name, kind: kindOf(caller), device: row.device_id, label: caller.label, way: row.way,
+    version: caller.version,
+  });
+  core.limits.markKnown(row.device_id, account.id);
+  accounts.signedIn(db, account.id);
+  activity.write(db, { account: account.id, kind: "signed-in", by: "user", session: made.id });
+  if (newDevice && !first && account.email)
+    core.outbox.queue({ letter: "new-device", to: account.email, data: { label: caller.label }, expiresAt: db.now() + 24 * 60 * 60_000 });
+  finish(core, u, "done");
+  return { done: { session: sessionAnswer(account, made.id, row.way, made, given) } };
+}
+
+function makeAccount(core: Core, caller: Caller, u: Under, name?: string): string | Answer {
+  const slow = core.limits.newAccount(from(core, caller, undefined));
+  if (slow) return limited(slow);
+  const email = emailOf(core, u.row)!;
+  const id = accounts.create(core.db, { email, app: caller.app.name, way: u.row.way, name, confirmed: true, source: sourceOf(u.row) });
+  if (!id) return refusal("taken", "email");
+  u.row.account_id = id;
+  return id;
+}
+
+/** The answer that carries a session, the same for every way in and for a refresh. */
+export function sessionAnswer(
+  account: accounts.Account, id: string, way: string, held: Partial<Tokens> & { cookie?: string }, extra: { offer?: string; said?: string } = {},
+) {
+  const confirmed = account.confirmedAt !== null;
+  return {
+    user: account.id, session: id, ...(account.name ? { name: account.name } : {}),
+    ...(account.email ? (confirmed ? { email: account.email } : { email_unconfirmed: account.email }) : {}),
+    way, ...(held.cookie ? { cookie: held.cookie } : { access: held.access, accessUntil: held.until, refresh: held.refresh }),
+    ...(extra.offer ? { offer: extra.offer } : {}), ...(extra.said ? { said: extra.said } : {}),
+  };
+}
+
+// --- mail --------------------------------------------------------------------
+
+/** One mailed code and link for a sign-in under way. The same work for a known and an unknown address (R-IN-3). */
+function sendCode(core: Core, caller: Caller, u: Under, email: string, purpose: Purpose, why?: "common"): void {
+  const made = core.mails.create({ purpose, email, app: caller.app.name, device: caller.device, signIn: u.row.id });
+  core.outbox.queue({
+    letter: "code", to: email, action: made.id, expiresAt: core.db.now() + core.limits.of.mailLife[purpose],
+    data: { token: made.token, code: made.code, purpose, app: caller.app.name, ...(why ? { why } : {}) },
+  });
+}
+
+/** Null when a mail may go now, or what to answer. */
+function mayMail(core: Core, caller: Caller, email: string): Answer | null {
+  const account = accounts.byEmail(core.db, email);
+  const slow = core.limits.mail(email, from(core, caller, account?.id));
+  if (slow) return limited(slow, "email");
+  const daily = core.settings.mailsADay;
+  return daily !== undefined && core.outbox.today() >= daily ? no("limit", sentences.mail_full) : null;
+}
+
+export async function requestCode(
+  core: Core, caller: Caller, body: { email?: string; purpose?: "sign-in" | "sign-up" | "reset"; signIn?: string; source?: accounts.Source },
+): Promise<Answer> {
+  let u: Under | null = null;
+  let email = body.email;
+  if (body.signIn) {
+    u = find(core, caller, body.signIn);
+    if (!u || (u.row.intent === "prove" && caller.session?.id !== u.row.session_id)) return refusal("link_over");
+    email = emailOf(core, u.row);
+  }
+  if (!email?.trim()) return refusal("invalid", "email");
+  if (tooLong(email)) return no("invalid", sentences.email_long, { field: "email" });
+  const slow = mayMail(core, caller, email);
+  if (slow) return slow;
+  const intent: Intent = u ? u.row.intent : body.purpose ?? "sign-in";
+  return core.db.tx(() => {
+    u ??= begin(core, caller, { intent, way: "mail", email: email!.trim(), source: body.source });
+    sendCode(core, caller, u, email!.trim(), intent === "sign-up" ? "create" : intent === "reset" ? "reset" : "sign-in");
+    return ask(core, caller, u, "code");
+  });
+}
+
+/** Whether typed codes are stopped for the device that asked (R-LIM-2). */
+const codesStopped = (core: Core, caller: Caller, u: Under, email: string) =>
+  core.limits.stopped("code", email, { ...from(core, caller, u.row.account_id ?? undefined), device: u.row.device_id,
+    known: !!u.row.account_id && core.limits.isKnown(u.row.device_id, u.row.account_id) });
+
+export async function submitCode(core: Core, caller: Caller, body: { signIn: string; code: string }): Promise<Answer> {
+  const u = find(core, caller, body.signIn);
+  if (!u || (u.row.intent === "prove" && caller.session?.id !== u.row.session_id)) return refusal("link_over", "code");
+  const email = emailOf(core, u.row);
+  if (!email) return refusal("link_over", "code");
+  u.row.account_id ??= accounts.byEmail(core.db, email)?.id ?? null;
+  if (!u.row.account_id) u.may = await signUpOpen(core, email);
+  const taken = core.limits.take("code", email, from(core, caller, u.row.account_id ?? undefined));
+  if ("limit" in taken) return taken.limit === "R-LIM-2" ? refusal("codes_stopped", "code") : limited(taken, "code");
+  return core.db.tx(() => {
+    const used = core.mails.useCode({ signIn: u.row.id }, body.code);
+    if (!used.ok) {
+      if (used.none) {
+        taken.right();
+        return refusal("link_over", "code");
+      }
+      return codesStopped(core, caller, u, email) ? refusal("codes_stopped", "code") : no("wrong", sentences.wrong_code, { field: "code" });
+    }
+    taken.right();
+    u.given.mail = true;
+    return proceed(core, caller, u);
+  });
+}
+
+/** A mailed link, handed in by whoever it reached (R-MAIL-2). */
+export async function openLink(core: Core, caller: Caller, body: { token: string; signIn?: string }): Promise<Answer> {
+  const before = core.mails.peek(body.token);
+  const may = before && !accounts.byEmail(core.db, before.email) ? await signUpOpen(core, before.email) : undefined;
+  return core.db.tx(() => {
+    const action = core.mails.peek(body.token);
+    if (!action) return refusal("link_over");
+    const web = caller.app.kind === "web" || caller.app.kind === "host";
+    const elsewhere = { ask: "show_code", code: action.code } as const;
+    if (action.session) {
+      // Confirming an address was asked for inside a session, and only that session finishes it.
+      if (caller.session?.id !== action.session) return elsewhere;
+      core.mails.useLink(body.token);
+      accounts.confirm(core.db, action.account!);
+      return { done: {} };
+    }
+    const own = body.signIn ? find(core, caller, body.signIn) : null;
+    if (own && own.row.id === action.signIn && (own.row.intent !== "prove" || caller.session?.id === own.row.session_id)) {
+      core.mails.useLink(body.token);
+      own.given.mail = true;
+      own.may = may;
+      return proceed(core, caller, own);
+    }
+    const row = action.signIn ? core.db.get<Row>("SELECT * FROM sign_ins WHERE id = ?", action.signIn) : undefined;
+    if (row) {
+      row.account_id ??= accounts.byEmail(core.db, action.email)?.id ?? null;
+      if (codesStopped(core, caller, { row, secret: "", given: {} }, action.email))
+        return no("codes_stopped", web ? sentences.codes_stopped_link_web : sentences.codes_stopped_link);
+    }
+    return elsewhere;
+  });
+}
+
+// --- password ----------------------------------------------------------------
+
+export async function password(
+  core: Core, caller: Caller, body: { email?: string; password: string; signIn?: string; source?: accounts.Source },
+): Promise<Answer> {
+  let u: Under | null = null;
+  let email = body.email;
+  if (body.signIn) {
+    u = find(core, caller, body.signIn);
+    const proving = u?.row.intent === "prove" && caller.session?.id === u.row.session_id;
+    if (!u || !(proving || u.row.ask === "earlier_way")) return refusal("link_over");
+    email = emailOf(core, u.row);
+  }
+  if (!email?.trim()) return refusal("invalid", "email");
+  if (!passwords.fits(body.password)) return no("invalid", sentences.password_long, { field: "password" });
+  const account = accounts.byEmail(core.db, email);
+  const taken = core.limits.take("password", email, from(core, caller, account?.id));
+  if ("limit" in taken) return limited(taken, "password");
+  const kept = account && passwords.of(core.db, account.id);
+  if (!(await passwords.check(kept?.hash, body.password))) return no("wrong", sentences.wrong_password, { field: "password" });
+  taken.right();
+  return core.db.tx(() => {
+    // Read again: the password may have changed while it was being checked (R-SEC-5).
+    if (passwords.of(core.db, account!.id)?.hash !== kept!.hash) return no("wrong", sentences.wrong_password, { field: "password" });
+    const common = passwords.isCommon(body.password);
+    if (kept!.common === null) passwords.set(core.db, account!.id, kept!.hash, common);
+    u ??= begin(core, caller, { intent: "sign-in", way: "password", account: account!.id, source: body.source });
+    u.given.password = true;
+    u.given.common = common;
+    return proceed(core, caller, u);
+  });
+}
+
+export async function signUp(
+  core: Core, caller: Caller, body: { email: string; password?: string; name?: string; accept?: string[]; source?: accounts.Source },
+): Promise<Answer> {
+  if (tooLong(body.email)) return no("invalid", sentences.email_long, { field: "email" });
+  if (!(await signUpOpen(core, body.email))) return refusal("closed_signup");
+  if (body.password === undefined || body.password === "") {
+    const doubts = warnings(body.email, undefined, body.accept);
+    if (doubts.length) return { ask: "accept", warnings: doubts };
+    return requestCode(core, caller, { email: body.email, purpose: "sign-up", source: body.source });
+  }
+  if (!body.email.trim()) return refusal("invalid", "email");
+  if (!passwords.fits(body.password)) return no("invalid", sentences.password_long, { field: "password" });
+  if (body.name !== undefined && [...body.name].length > 64) return no("invalid", sentences.name_long, { field: "name" });
+  const found = warnings(body.email, body.password, body.accept);
+  if (found.length) return { ask: "accept", warnings: found };
+  if (accounts.byEmail(core.db, body.email)) return refusal("taken", "email");
+  const slow = core.limits.newAccount(from(core, caller, undefined));
+  if (slow) return limited(slow);
+  const hashed = await passwords.hash(body.password);
+  return core.db.tx(() => {
+    const email = body.email.trim();
+    const id = accounts.create(core.db, { email, app: caller.app.name, way: "password", name: body.name, source: body.source });
+    if (!id) return refusal("taken", "email");
+    passwords.set(core.db, id, hashed, passwords.isCommon(body.password!));
+    const u = begin(core, caller, { intent: "sign-up", way: "password", account: id });
+    u.given = { password: true, common: false, offer: "confirm_email" };
+    const answer = proceed(core, caller, u);
+    // The confirmation mail goes by itself (R-NEW-1).
+    if ("done" in answer) sendConfirm(core, caller, id, email, (answer.done.session as { session: string }).session);
+    return answer;
+  });
+}
+
+function sendConfirm(core: Core, caller: Caller, account: string, email: string, session: string): void {
+  const made = core.mails.create({ purpose: "confirm", email, app: caller.app.name, device: caller.device, account, session });
+  core.outbox.queue({
+    letter: "code", to: email, action: made.id, expiresAt: core.db.now() + core.limits.of.mailLife.confirm,
+    data: { token: made.token, code: made.code, purpose: "confirm", app: caller.app.name },
+  });
+}
+
+// --- the steps a sign-in asks for --------------------------------------------
+
+export async function create(core: Core, caller: Caller, body: { signIn: string; name?: string }): Promise<Answer> {
+  const before = find(core, caller, body.signIn);
+  const email = before?.given.mail ? emailOf(core, before.row) : undefined;
+  const may = email && !accounts.byEmail(core.db, email) ? await signUpOpen(core, email) : undefined;
+  return core.db.tx(() => {
+    const u = find(core, caller, body.signIn);
+    if (!u || u.row.ask !== "create" || !u.given.mail) return refusal("link_over");
+    if (!core.settings.signUp) return refused(core, u, refusal("closed_signup"));
+    if (body.name !== undefined && [...body.name].length > 64) return no("invalid", sentences.name_long, { field: "name" });
+    if (accounts.byEmail(core.db, emailOf(core, u.row)!)) return proceed(core, caller, u);
+    if (may === false) return refused(core, u, refusal("closed_signup"));
+    u.may = may;
+    const made = makeAccount(core, caller, u, body.name);
+    return typeof made === "string" ? proceed(core, caller, u) : made;
+  });
+}
+
+export async function whose(core: Core, caller: Caller, body: { signIn: string; mine: boolean }): Promise<Answer> {
+  return core.db.tx(() => {
+    const u = find(core, caller, body.signIn);
+    if (!u || u.row.ask !== "whose" || !u.given.mail) return refusal("link_over");
+    const id = u.row.account_id!;
+    if (body.mine) u.given.earlier = true;
+    else {
+      accounts.startClean(core.db, id, "user");
+      accounts.confirm(core.db, id);
+      u.given.clean = true;
+    }
+    return proceed(core, caller, u);
+  });
+}
+
+export async function newPassword(
+  core: Core, caller: Caller, body: { signIn: string; password?: string; accept?: string[]; skip?: boolean },
+): Promise<Answer> {
+  const before = find(core, caller, body.signIn);
+  if (!before || before.row.ask !== "new_password") return refusal("link_over");
+  let hashed: string | undefined;
+  if (body.skip) {
+    if (before.row.intent === "reset") return refusal("invalid", "password");
+  } else {
+    if (!body.password || !passwords.fits(body.password)) return no("invalid", sentences.password_long, { field: "password" });
+    const found = warnings(undefined, body.password, body.accept);
+    if (found.length) return { ask: "accept", warnings: found, signIn: body.signIn };
+    hashed = await passwords.hash(body.password);
+  }
+  return core.db.tx(() => {
+    const u = find(core, caller, body.signIn);
+    if (!u || u.row.ask !== "new_password") return refusal("link_over");
+    const account = accounts.get(core.db, u.row.account_id!)!;
+    if (hashed) {
+      passwords.set(core.db, account.id, hashed, passwords.isCommon(body.password!));
+      if (u.row.intent === "reset") core.sessions.endAccount(account.id, "password-changed");
+      told(core, account, "password-changed");
+    }
+    u.given.newPassword = true;
+    u.given.offer = undefined;
+    return proceed(core, caller, u);
+  });
+}
+
+/** A changed way in: an activity line and a mail that says where to secure the account (R-ACC-5). */
+function told(core: Core, account: accounts.Account, kind: "password-changed"): void {
+  activity.write(core.db, { account: account.id, kind, by: "user" });
+  if (account.email) core.outbox.queue({ letter: kind, to: account.email, expiresAt: core.db.now() + 24 * 60 * 60_000 });
+}
+
+// --- stay in -----------------------------------------------------------------
+
+/** Why a token opens nothing: after a restore, one of ours that the database does not know says so (R-RST-2). */
+export function signedOut(core: Core, token: string): Answer {
+  const restored = Number(core.db.meta("restored_from") ?? 0);
+  if (restored && core.sessions.ours(token) && !core.sessions.endedBefore(token.split(".")[0]!))
+    return no("restored", sentences.restored, { at: restored });
+  return refusal("signed_out");
+}
+
+export async function refresh(core: Core, caller: Caller, body: { refresh: string }): Promise<Answer> {
+  const tokens = core.sessions.refresh(body.refresh, caller.device);
+  const session = tokens && core.sessions.byAccess(tokens.access);
+  if (!session) return signedOut(core, body.refresh);
+  return { done: { session: sessionAnswer(accounts.get(core.db, session.account)!, session.id, session.way, tokens) } };
+}
+
+// --- inside an account -------------------------------------------------------
+
+/** R-ACC-1: a complete sign-in from the last 10 minutes, made in this session. */
+const fresh = (core: Core, s: Session) => s.provedAt !== null && core.db.now() - s.provedAt <= 10 * 60_000;
+
+export async function prove(core: Core, caller: Caller): Promise<Answer> {
+  const s = caller.session!;
+  return core.db.tx(() => {
+    const u = begin(core, caller, { intent: "prove", way: "password", account: s.account, session: s.id });
+    const ways = [...(passwords.of(core.db, s.account) ? [{ id: "password", group: 1 }] : []), { id: "mail", group: 1 }];
+    return { done: { signIn: u.secret, ways } };
+  });
+}
+
+export async function confirmAddress(core: Core, caller: Caller): Promise<Answer> {
+  const account = accounts.get(core.db, caller.session!.account)!;
+  if (!account.email || account.confirmedAt !== null) return { done: {} };
+  const slow = mayMail(core, caller, account.email);
+  if (slow) return slow;
+  return core.db.tx(() => {
+    sendConfirm(core, caller, account.id, account.email!, caller.session!.id);
+    return { ask: "code" };
+  });
+}
+
+export async function confirmCode(core: Core, caller: Caller, body: { code: string }): Promise<Answer> {
+  const s = caller.session!, account = accounts.get(core.db, s.account)!;
+  if (!account.email) return refusal("link_over", "code");
+  const taken = core.limits.take("code", account.email, from(core, caller, account.id));
+  if ("limit" in taken) return taken.limit === "R-LIM-2" ? refusal("codes_stopped", "code") : limited(taken, "code");
+  return core.db.tx(() => {
+    const used = core.mails.useCode({ session: s.id }, body.code);
+    if (!used.ok) {
+      if (used.none) {
+        taken.right();
+        return refusal("link_over", "code");
+      }
+      return no("wrong", sentences.wrong_code, { field: "code" });
+    }
+    taken.right();
+    accounts.confirm(core.db, account.id);
+    return { done: {} };
+  });
+}
+
+export async function changePassword(core: Core, caller: Caller, body: { password: string; accept?: string[] }): Promise<Answer> {
+  const s = caller.session!;
+  if (!fresh(core, s)) return { ask: "fresh_proof" };
+  if (!body.password || !passwords.fits(body.password)) return no("invalid", sentences.password_long, { field: "password" });
+  const found = warnings(undefined, body.password, body.accept);
+  if (found.length) return { ask: "accept", warnings: found };
+  const hashed = await passwords.hash(body.password);
+  return core.db.tx(() => {
+    const now = core.sessions.live(s.account, s.id);
+    if (!now) return refusal("signed_out");
+    if (!fresh(core, now)) return { ask: "fresh_proof" };
+    const account = accounts.get(core.db, s.account)!;
+    passwords.set(core.db, account.id, hashed, passwords.isCommon(body.password));
+    core.sessions.endAccount(account.id, "password-changed");
+    told(core, account, "password-changed");
+    // Every session ends, this one too, and this device gets a new one of the same sign-in.
+    const made = core.sessions.start({
+      account: account.id, app: caller.app.name, kind: kindOf(caller), device: caller.device, label: now.label, way: now.way,
+      version: caller.version,
+    });
+    core.sessions.carry(made.id, now.signedInAt);
+    return { done: { session: sessionAnswer(account, made.id, now.way, made) } };
+  });
+}
+
+export async function ways(core: Core): Promise<Answer> {
+  const list = [{ id: "password", group: 1 }, { id: "mail", group: 1 }];
+  return { done: { ways: list, signUp: core.settings.signUp, hints: hints(), brand: core.settings.company } };
+}

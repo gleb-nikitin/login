@@ -1,0 +1,42 @@
+// The login's own page for a mailed link that opened no app: the code to type, and a button that opens the app (R-MAIL-2).
+import type { Server } from "bun";
+import { labelOf, networkOf, type api } from "../api";
+import type { Caller, Core } from "../core";
+import type { Log } from "../log";
+import { asset, parseCookies } from "../web/kit";
+import { ASSETS, type Look } from "../web/html";
+import * as view from "../web/views";
+
+export function mailLink(core: Core, calls: ReturnType<typeof api>, log: Log) {
+  const look: Look = { company: core.settings.company };
+
+  return async function (req: Request, server?: Server<unknown>): Promise<Response | null> {
+    const url = new URL(req.url);
+    if (url.pathname.startsWith(ASSETS)) return asset(url.pathname);
+    if (url.pathname !== "/mail-link") return null;
+    const headers = {
+      "cache-control": "no-store", "referrer-policy": "no-referrer", "x-frame-options": "DENY",
+      "content-security-policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
+    };
+    if (req.method !== "POST") log.record({ app: "login", name: "page /mail-link", result: "200", ms: 0 });
+    if (req.method !== "POST")
+      return new Response(view.linkOpened(look, { token: "page" }), { headers: { ...headers, "content-type": "text/html; charset=utf-8" } });
+
+    // Only this page's own script asks, and nothing here signs anybody in: there is no sign-in or session to hand in.
+    if (req.headers.get("origin") !== url.origin && req.headers.get("origin") !== `https://${url.host}`) return new Response("Refused", { status: 403 });
+    const token = new URLSearchParams(await req.text()).get("token") ?? "";
+    const found = core.mails.peek(token);
+    // The login page asks as the app the mail was made for, and gets back the code or a sentence.
+    const app = core.settings.apps.find((a) => a.name === found?.app) ?? core.settings.apps[0]!;
+    const caller: Caller = {
+      app, version: 1, device: core.limits.device(parseCookies(req)["__Host-login-device"]).id, network: networkOf(core, req, server) ?? "unknown",
+      label: labelOf(app, req.headers.get("user-agent") ?? ""), session: null,
+    };
+    const answer = await calls.inside("/api/link", { token }, caller);
+    const back = app.kind !== "host" && app.kind !== "web" ? app.returns?.[0] : undefined;
+    const panel = "ask" in answer && answer.ask === "show_code"
+      ? view.linkCode(answer.code!, back ? { name: app.name, address: `${back}#${token}` } : undefined)
+      : view.linkSaid("no" in answer ? answer.say : "Open this mail on the device where you are signing in.");
+    return Response.json({ panel }, { headers });
+  };
+}

@@ -1,0 +1,168 @@
+// Sessions: the only file that writes them. One account in one app on one device (R-SES-1 to R-SES-4).
+import { timingSafeEqual } from "node:crypto";
+import * as accounts from "./accounts";
+import * as changes from "./changes";
+import type { Db } from "./db";
+import { randomToken, type Keys } from "./db/keys";
+import type { Limits } from "./settings";
+
+export type Kind = "installed" | "web" | "host";
+export type Start = {
+  account: string; app: string; kind: Kind; device?: string; browser?: string; label: string; way: string; version: number;
+  /** A session an import brings over keeps its times and always has tokens (R-IMP-1). */
+  earlier?: { signedIn: number; used: number };
+};
+export type Tokens = { access: string; refresh: string; until: number };
+export type Started = { id: string; cookie?: string } & Partial<Tokens>;
+export type Session = {
+  id: string; account: string; app: string; kind: Kind; device: string | null; browser: string | null; label: string; way: string;
+  signedInAt: number; usedAt: number; provedAt: number | null; strongAt: number | null;
+};
+export type Sessions = ReturnType<typeof sessions>;
+
+type Row = {
+  id: string; account_id: string; app: string; kind: Kind; device_id: string | null; browser_id: string | null; label: string; way: string;
+  signed_in_at: number; used_at: number; proved_at: number | null; strong_at: number | null;
+  generation: number; family_digest: string | null; access_until: number | null; refreshed_at: number | null;
+};
+const session = (r: Row): Session => ({
+  id: r.id, account: r.account_id, app: r.app, kind: r.kind, device: r.device_id, browser: r.browser_id, label: r.label, way: r.way,
+  signedInAt: r.signed_in_at, usedAt: r.used_at, provedAt: r.proved_at, strongAt: r.strong_at,
+});
+
+/** Everything of this account. Other servers are told even if nothing was left to end here. */
+export function endAccountSessions(db: Db, account: string, reason: string): void {
+  db.run(`UPDATE sessions SET ended_at = ?, "end" = ? WHERE account_id = ? AND ended_at IS NULL`, db.now(), reason, account);
+  changes.add(db, { kind: "user-ended", account });
+}
+/** A restore ends every session. Servers hear of it by the new epoch. Inside the caller's transaction. */
+export const endEverySession = (db: Db): void => void db.run(`UPDATE sessions SET ended_at = ?, "end" = 'restore' WHERE ended_at IS NULL`, db.now());
+
+/** This app may be told of this account from now on. Inside the caller's transaction. */
+export const usedApp = (db: Db, app: string, account: string): void =>
+  void db.run("INSERT OR IGNORE INTO app_users (app, account_id) VALUES (?, ?)", app, account);
+
+/** An account an import replaces: its earlier sessions go without a trace. Inside the caller's transaction. */
+export const removeSessions = (db: Db, account: string): void => void db.run("DELETE FROM sessions WHERE account_id = ?", account);
+
+export function sessions(db: Db, keys: Keys, limits: Limits) {
+  // Every token carries a mark of our own, so one the database has never seen (after a restore) is still known as ours.
+  const signed = (kind: string, body: string) => `${body}.${keys.mac(`${kind} token`, body).toString("base64url")}`;
+  const marked = (kind: string, token: string) => {
+    const expect = Buffer.from(signed(kind, token.slice(0, token.lastIndexOf("."))));
+    const given = Buffer.from(token);
+    return given.length === expect.length && timingSafeEqual(given, expect);
+  };
+  /** The next tokens follow from the family and the turn, so the same ones can be given again. */
+  const tokens = (id: string, turn: number, family: string): Tokens => ({
+    refresh: signed("refresh", `${id}.${turn}.${family}`),
+    access: signed("access", `${id}.${turn}.${keys.digest("access of", `${id} ${turn} ${family}`)}`),
+    until: 0,
+  });
+
+  /** Rows that are live: not ended, used in 30 days, signed in within 180, the account neither blocked nor closed. */
+  const live = (where: string, ...values: (string | number)[]) =>
+    db.all<Row>(`SELECT s.* FROM sessions s JOIN accounts a ON a.id = s.account_id
+                 WHERE ${where} AND s.ended_at IS NULL AND s.used_at > ? AND s.signed_in_at > ?
+                   AND a.blocked_at IS NULL AND a.closed_at IS NULL AND a.deleted_at IS NULL ORDER BY s.used_at DESC`,
+      ...values, db.now() - limits.sessionIdle, db.now() - limits.sessionLife);
+  /** A request made with it counts as use; written at most once a minute. */
+  function used(r: Row | undefined): Session | null {
+    if (!r) return null;
+    if (db.now() - r.used_at >= 60_000) {
+      db.run("UPDATE sessions SET used_at = ? WHERE id = ?", db.now(), r.id);
+      r.used_at = db.now();
+    }
+    return session(r);
+  }
+
+  /** Ends the live-or-not rows that match and have not ended; returns them. */
+  const finish = (where: string, value: string, reason: string) =>
+    db.all<{ id: string; account_id: string }>(
+      `UPDATE sessions SET ended_at = ?, "end" = ? WHERE ${where} AND ended_at IS NULL RETURNING id, account_id`, db.now(), reason, value);
+  const told = (ended: { id: string; account_id: string }[]) => {
+    for (const s of ended) changes.add(db, { kind: "session-ended", account: s.account_id, session: s.id });
+  };
+  const end = (id: string, reason: string): void => told(finish("id = ?", id, reason));
+  /** A row that ended before the last restore or by anything but it. */
+  const endedBefore = (id: string) => !!db.get("SELECT 1 FROM sessions WHERE id = ? AND ended_at IS NOT NULL AND \"end\" <> 'restore'", id);
+
+  return {
+    /** Only sign-in.ts calls this (R-IN-1), inside its transaction. */
+    start(s: Start): Started {
+      const id = db.newId("ses"), now = db.now();
+      // The host's own pages hold a cookie; an installed app, and a web app's server on another machine, hold tokens.
+      const family = s.kind === "host" && !s.earlier ? null : randomToken();
+      const made = family ? { ...tokens(id, 0, family), until: now + limits.accessLife } : null;
+      const cookie = family ? null : signed("cookie", `${id}.${randomToken()}`);
+      db.run(`INSERT INTO sessions (id, account_id, app, kind, device_id, browser_id, label, way, version, signed_in_at, used_at,
+                family_digest, refresh_digest, access_digest, access_until, cookie_digest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, s.account, s.app, s.kind, s.device ?? null, s.browser ?? null, s.label, s.way, s.version, now, now,
+        family && keys.digest("family", family), made && keys.digest("refresh", made.refresh), made && keys.digest("access", made.access),
+        made?.until ?? null, cookie && keys.digest("cookie", cookie));
+      if (s.earlier) db.run("UPDATE sessions SET signed_in_at = ?, used_at = ? WHERE id = ?", s.earlier.signedIn, s.earlier.used, id);
+      if (!s.earlier) db.run("UPDATE sessions SET proved_at = ? WHERE id = ?", now, id);
+      usedApp(db, s.app, s.account);
+      return made ? { id, ...made } : { id, cookie: cookie! };
+    },
+
+    /** R-SEC-5: whether the pair still holds. Starts nothing. */
+    live: (account: string, id: string): Session | null => {
+      const r = live("s.id = ? AND s.account_id = ?", id, account)[0];
+      return r ? session(r) : null;
+    },
+    endedBefore,
+    /** Whether this account is signed in on this device, in any app. */
+    onDevice: (account: string, device: string) => live("s.account_id = ? AND s.device_id = ?", account, device).length > 0,
+    /** A new fresh proof in this session (R-ACC-1). Inside the caller's transaction. */
+    proved: (id: string, account: string): void => void db.run("UPDATE sessions SET proved_at = ? WHERE id = ? AND account_id = ?", db.now(), id, account),
+    /** A session that replaces another keeps the day of the real sign-in (R-SES-2). */
+    carry: (id: string, signedInAt: number): void => void db.run("UPDATE sessions SET signed_in_at = ? WHERE id = ?", signedInAt, id),
+    /** A live session by its id alone, for a sign-out and a server's own end. */
+    find: (id: string): Session | null => {
+      const r = live("s.id = ?", id)[0];
+      return r ? session(r) : null;
+    },
+    /** A request that names sessions counts as their use. */
+    touch: (ids: string[], app: string): void => {
+      for (const id of ids) db.run("UPDATE sessions SET used_at = ? WHERE id = ? AND app = ? AND ended_at IS NULL", db.now(), id, app);
+    },
+    byAccess: (token: string) => used(live("s.access_digest = ? AND s.access_until > ?", keys.digest("access", token), db.now())[0]),
+    byCookie: (cookie: string) => used(live("s.cookie_digest = ?", keys.digest("cookie", cookie))[0]),
+    ours: (token: string) => ["refresh", "access", "cookie"].some((kind) => marked(kind, token)),
+    list: (account: string) => live("s.account_id = ?", account).map(session),
+
+    /** R-SES-4. null: sign in again. A token used twice ends the session. */
+    refresh(token: string, device: string): Tokens | null {
+      if (!marked("refresh", token)) return null;
+      const [id = "", number, family = ""] = token.split(".");
+      const turn = Number(number);
+      return db.tx(() => {
+        const r = live("s.id = ?", id)[0];
+        if (!r?.family_digest || r.family_digest !== keys.digest("family", family)) return null;
+        if (turn === r.generation) {
+          accounts.used(db, r.account_id);
+          const next = { ...tokens(id, turn + 1, family), until: db.now() + limits.accessLife };
+          db.run(`UPDATE sessions SET generation = ?, refresh_digest = ?, access_digest = ?, access_until = ?, refreshed_at = ?, used_at = ?
+                  WHERE id = ? AND generation = ?`,
+            turn + 1, keys.digest("refresh", next.refresh), keys.digest("access", next.access), next.until, db.now(), db.now(), id, turn);
+          return next;
+        }
+        // The answer got lost on the way: the same device asks again and gets the same one.
+        if (turn === r.generation - 1 && device === r.device_id && db.now() - r.refreshed_at! <= limits.refreshAgain)
+          return { ...tokens(id, r.generation, family), until: r.access_until! };
+        if (turn < r.generation) end(id, "reused");
+        return null;
+      });
+    },
+
+    /** Each of these inside the caller's transaction; repeating one changes nothing. */
+    end,
+    endBrowser: (browser: string, reason: string): void => told(finish("browser_id = ?", browser, reason)),
+    endAccount: (account: string, reason: string): void => endAccountSessions(db, account, reason),
+    prune(): void {
+      const before = db.now() - 30 * 24 * 60 * 60_000;
+      db.run("DELETE FROM sessions WHERE ended_at <= ? OR used_at <= ?", before, before - limits.sessionIdle);
+    },
+  };
+}

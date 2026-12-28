@@ -1,0 +1,96 @@
+// The calls of another server of the company: sign-out, who a token is, what happened to its users (R-APP-3, R-APP-4).
+import * as accounts from "./accounts";
+import * as changes from "./changes";
+import type { Caller, Core } from "./core";
+import { refusal, type Answer } from "./say";
+
+/** "Sign out" here or everywhere. Sending it again changes nothing, and a repeat ends nothing newer (R-SES-7). */
+export function signOut(core: Core, caller: Caller, body: { refresh?: string; session?: string; everywhere?: boolean }, withKey: boolean): Answer {
+  const id = body.refresh !== undefined && core.sessions.ours(body.refresh) ? body.refresh.split(".")[0]! : withKey ? body.session : undefined;
+  if (!id) return refusal("signed_out");
+  return core.db.tx(() => {
+    const found = core.sessions.find(id);
+    if (!found || (body.refresh === undefined && found.app !== caller.app.name)) return { done: {} };
+    if (body.everywhere) core.sessions.endAccount(found.account, "signed-out");
+    else core.sessions.end(found.id, "signed-out");
+    return { done: {} };
+  });
+}
+
+export function who(core: Core, body: { token: string }): Answer {
+  const s = core.sessions.byAccess(body.token);
+  if (!s) return { done: { signedOut: true } };
+  const a = accounts.get(core.db, s.account)!;
+  return {
+    done: {
+      user: a.id, session: s.id, ...(a.name ? { name: a.name } : {}),
+      ...(a.email ? (a.confirmedAt !== null ? { email: a.email } : { email_unconfirmed: a.email }) : {}),
+    },
+  };
+}
+
+const userOf = (a: accounts.Account) => ({
+  user: a.id, name: a.name ?? "", email: a.email ?? "", confirmed: a.confirmedAt !== null,
+  ...(a.changedHandsAt !== null ? { changed_hands: a.changedHandsAt } : {}), closed: a.closedAt !== null, blocked: a.blockedAt !== null,
+});
+
+/** Everything after a number, for the users this app may be told of (R-APP-5). */
+export function changesFor(core: Core, caller: Caller, body: { after?: string; used?: string[] }): Answer {
+  const all = caller.app.kind === "web" && !!caller.app.allUsers;
+  return core.db.tx(() => {
+    core.sessions.touch(body.used ?? [], caller.app.name);
+    return { done: told(core, caller.app.name, all, body.after ?? null) };
+  });
+}
+
+/** What the host hears as a function (R-APP-3): every user of the login, and where each came from (R-SRC-1). */
+export type HostUser = ReturnType<typeof userOf> & { source?: ReturnType<typeof accounts.sourceOf> };
+export type HostChanges = {
+  number: string; rebuild?: boolean; more?: boolean;
+  /** On a rebuild only. */
+  users?: HostUser[];
+  changes: {
+    kind: string; user: string; at: number; session?: string; name?: string; email?: string; confirmed?: boolean;
+    source?: ReturnType<typeof accounts.sourceOf>;
+  }[];
+};
+export function changesForHost(core: Core, app: string, after: string | null): HostChanges {
+  return core.db.tx(() => {
+    const list = told(core, app, true, after) as HostChanges;
+    const source = <T extends { user: string }>(line: T) => ({ ...line, source: accounts.sourceOf(core.db, line.user) });
+    if (list.users) list.users = list.users.map(source);
+    list.changes = list.changes.map((c) => (c.kind === "new" ? source(c) : c));
+    return list;
+  });
+}
+
+/** Inside the caller's transaction. */
+function told(core: Core, app: string, all: boolean, after: string | null) {
+  const { db } = core;
+  const list = changes.since(db, app, after);
+  const mine = new Set(db.all<{ account_id: string }>("SELECT account_id FROM app_users WHERE app = ?", app).map((r) => r.account_id));
+  const may = (id: string) => all || mine.has(id);
+  if (list.rebuild) {
+    const scope = all ? accounts.all(db) : accounts.all(db).filter((a) => mine.has(a.id));
+    return {
+      number: list.number, rebuild: true, users: scope.filter((a) => a.deletedAt === null).map(userOf),
+      changes: scope.filter((a) => a.deletedAt !== null).map((a) => ({ kind: "deleted", user: a.id, at: a.deletedAt! })),
+    };
+  }
+  const lines = list.changes.filter((c) => may(c.account)).map((c) => {
+    const a = c.kind === "renamed" || c.kind === "address" || c.kind === "new" ? accounts.get(db, c.account) : undefined;
+    return {
+      kind: c.kind.replace("-", "_"), user: c.account, at: c.at, ...(c.session ? { session: c.session } : {}),
+      ...(a && a.deletedAt === null ? { name: a.name ?? "", email: a.email ?? "", confirmed: a.confirmedAt !== null } : {}),
+    };
+  });
+  return { number: list.number, changes: lines, ...(list.changes.length === 1000 ? { more: true } : {}) };
+}
+
+/** A web app's server ends sessions of its own app (R-APP-4). */
+export function end(core: Core, caller: Caller, body: { sessions: string[] }): Answer {
+  return core.db.tx(() => {
+    for (const id of body.sessions) if (core.sessions.find(id)?.app === caller.app.name) core.sessions.end(id, "ended-by-app");
+    return { done: {} };
+  });
+}

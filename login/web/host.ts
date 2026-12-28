@@ -1,0 +1,54 @@
+// The web kit inside the host: its pages call the login in the same process, and a cookie holds the session.
+import type { Server } from "bun";
+import * as accounts from "../accounts";
+import { labelOf, networkOf, type api } from "../api";
+import type { Caller, Core } from "../core";
+import * as signIn from "../sign-in";
+import type { Session } from "../sessions";
+import type { Log } from "../log";
+import type { App } from "../settings";
+import type { Port } from "./kit";
+
+type HostApp = Extract<App, { kind: "host" }>;
+
+export function hostPort(core: Core, calls: ReturnType<typeof api>, log: Log, app: HostApp, look: { oneLine?: boolean; home?: string }): Port {
+  return {
+    seen: (name, status, ms) => log.record({ app: app.name, name, result: String(status), ms }),
+    look: { company: core.settings.company, oneLine: look.oneLine },
+    origin: app.address.replace(/\/$/, ""),
+    home: look.home ?? "/",
+    network: (req: Request, server?: Server<unknown>) => networkOf(core, req, server) ?? "unknown",
+
+    async call(path, body, person, held) {
+      const device = core.limits.device(person.device);
+      const session = held ? core.sessions.live(held.user, held.session) : null;
+      if (calls.needsSession(path) && !session) return { answer: { no: "signed_out", say: "Please sign in again." } };
+      const caller: Caller = { app, version: 1, device: device.id, network: person.network, label: labelOf(app, person.agent), session };
+      return { answer: await calls.inside(path, body, caller), device: device.token };
+    },
+
+    async held(cookie) {
+      const found: Session | null = core.sessions.byCookie(cookie);
+      if (!found) {
+        const why = signIn.signedOut(core, cookie);
+        return { gone: "no" in why && why.no === "restored" ? why.say.replace("{time}", new Date(why.at!).toISOString().slice(11, 16)) : undefined };
+      }
+      const a = accounts.get(core.db, found.account)!;
+      return {
+        user: a.id, session: found.id, ...(a.name ? { name: a.name } : {}),
+        ...(a.email ? (a.confirmedAt !== null ? { email: a.email } : { emailUnconfirmed: a.email }) : {}), ref: found,
+      };
+    },
+    keep: (session) => session.cookie as string,
+    openLink(token) {
+      const named = core.settings.apps.find((a) => a.name === core.mails.peek(token)?.app);
+      const back = named && !("address" in named) ? named.returns?.[0] : undefined;
+      return back ? { name: named!.name, address: `${back}#${token}` } : undefined;
+    },
+
+    async signOut(held, _cookie, everywhere, person) {
+      // The login is in this process: it always knows who is here.
+      if (held) await this.call("/api/sign-out", { session: held.session, everywhere }, person, held);
+    },
+  };
+}

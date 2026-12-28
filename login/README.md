@@ -1,0 +1,162 @@
+# The login
+
+Sign-up, sign-in, sessions and account recovery, built into your own Bun server. TypeScript, `bun:sqlite`, no framework,
+no login server to run beside your app. Copy this folder; do not edit it. What your project decides is in two files of
+yours beside it: settings and hooks. The rules it follows are in `RULES.md`, the calls in `api.json`.
+
+## What is built
+
+Built: email and password, mailed code or link, forgotten password, sessions and refresh, sign-out here and everywhere,
+the account screen (name, confirmation, password, devices, activity), web forms, a kit for a second server, a kit for an
+app on the user's computer (Linux, Electron, Tauri), import from an older login, backup and restore, the request log.
+
+Not built yet, although `api.json` and `RULES.md` describe it: single sign-on between web apps and passes (rules E),
+passkeys, authenticator app, second step, changing the address, secure and close, providers (Google, Apple, Facebook),
+operator pages and statistics, iPhone and Mac kit, release checks.
+
+## Build it in
+
+```ts
+import { createLogin } from "./login";
+
+const login = await createLogin(settings, hooks);
+
+Bun.serve({
+  async fetch(req, server) {
+    const answer = await login.handle(req, server); // first, before anything of yours reads or logs a request
+    if (answer) return answer;
+    const it = login.who(req);                      // { user, session, email, … } or { signedOut: true }
+    if (it.signedOut) return askToSignIn();
+    if (!mayUse(it.user)) return notForYou();       // your own list: the login keeps none
+    // …
+  },
+});
+```
+
+Two files of yours, each with its value as the default export: `login.settings.ts` (`settings.ts` in this folder says every
+field) and `login.hooks.ts`. The commands look for these two names where you run them.
+
+```ts
+export default {
+  company: "Company", contact: "help@company.com",
+  domain: "company.com", loginHost: "login.company.com",
+  proxy: "x-forwarded-for",                          // or "none"
+  folder: "/var/lib/company/login",                  // a disk of this server
+  secretFile: "/etc/company/login.secret",
+  backupFolder: "/mnt/backups/login",                // on another machine; or give the hook `backups`
+  apps: [
+    { name: "notes", kind: "host", address: "https://app.company.com" },
+    { name: "photos", kind: "web", address: "https://photos.company.com", key: process.env.PHOTOS_KEY },
+    { name: "files", kind: "linux", returns: ["http://127.0.0.1:4703/mail-link"] },
+  ],
+};
+```
+
+Hooks: `sendMail(letter)` sends one mail (`to`, `subject`, `text`). `maySignUp(email)` may refuse an address.
+
+Then:
+
+1. `bun login/command.ts secret`. Keep a second copy of the secret file apart from the backups.
+2. Point your domain and `loginHost` at the server, with HTTPS.
+3. Start it. A missing or wrong setting stops the start and is named.
+4. `bun login/check-app.ts https://app.company.com` (needs chromium). It makes one account.
+
+`login.stop()` closes it. `login.live({ user, session })` asks without a request, `login.changes(after)` lists what happened to
+users, `login.rename(user, name)` sets the name.
+
+`login.changes(after)` gives `{ number, changes }`, or with `rebuild` also every user in `users`: the first time, after a
+restore or a long gap. Keep `number` and send it next time. A user and a `new` line carry name, address, confirmed and `source`
+(where the sign-up came from).
+
+**A host with pages and a cookie of its own** gives the host app a `key`, calls `login.handle` with requests it makes itself
+(headers `x-app`, `x-app-key`, `x-client-address` with the user's network address, `x-version: 1`, `content-type: application/json`)
+and keeps the tokens of the answer.
+
+## Forms
+
+The host serves them on its own address. `createLogin(settings, hooks, { home, oneLine })` sets where a signed-in user comes to
+(`/` unless you say otherwise; the account screen's way back leads there) and keeps the list beside the form to one line. Addresses any website may link to:
+`/sign-in` and `/sign-up`; `?next=/path` names a page of the same app to go to afterwards. They also use `/account`, `/forgot`,
+`/mail-link` and a few more (`web/kit.ts` lists them): your own app must leave these paths to the login.
+All of the look is `web/assets/login.css`, plain on purpose: colours and sizes are the values at its top, or replace the file.
+The logic is not tied to it.
+
+**Tags.** UTM tags on the sign-up address are saved with the account. To keep the tags of a landing page until a later sign-up,
+call `rememberSource(req)` (from `./login`) on it and set the cookie it returns. Nothing is stored for a visitor otherwise.
+
+## A second server
+
+```ts
+import { createWebKit } from "./login/web";
+
+const kit = await createWebKit({
+  address: "https://login.company.com", app: "photos", key: process.env.PHOTOS_KEY!, origin: "https://photos.company.com",
+  company: "Company", file: "/var/lib/photos/web.db", proxy: "x-forwarded-for",
+});
+// kit.handle(req, server) first, then kit.who(req): { user, … }, { signedOut: true } or { noAnswer: true, say }
+```
+
+It asks for the changes of its users every 15 seconds, so an ended session or a blocked user is seen within 30. Without an answer
+it trusts what it has for 60 minutes. `onChange` hears each change: stop what an earlier owner left running when an account
+`changed_hands`. A server in another language makes the calls of `api.json` itself.
+
+## An app on the user's computer
+
+`createWebKit` without a `key`, `origin` an address on 127.0.0.1 and `file: ":memory:"`: the same forms in a window of the app.
+Give the app its return address (`returns`) so the button on the login's page opens it from a mailed link. See `example/linux.ts`.
+
+## The example
+
+`bun example/start.ts`, then open `http://app.company.localhost:4701`; the mails are at `/mailbox`. The second web app is at
+`http://photos.company.localhost:4702`, the Linux app at `http://127.0.0.1:4703`. The example is plain HTTP, which Chrome and
+Firefox accept from a developer's own machine; Safari does not keep the cookies there and needs HTTPS in front.
+
+## Users of an older login
+
+`bun login/command.ts import users.jsonl`: one JSON object on each line, all taken or none.
+
+| Field | Meaning |
+|---|---|
+| `id` | kept as it is; no spaces or commas |
+| `email?`, `confirmed?` | the address, and whether it was proved |
+| `name?` | up to 64 characters |
+| `password?` | an Argon2id string `$argon2id$v=19$m=65536,t=3,p=1$…`; of another kind, leave it out: the user comes in by mailed code |
+| `blocked?` | true or left out |
+| `source?` | `made` (milliseconds), `app`, `way`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `referrer` |
+| `sessions?` | those still running: `id`, `app`, `signed_in`, `used?`, `way?`, `label?` |
+
+A deleted account is `{"id": "…", "deleted": true}`. Each session goes on; the command writes its new id and first refresh token
+to `users.jsonl.answer`. Delete both files afterwards.
+
+## Backup and restore
+
+A backup is made every five minutes to the other machine. `bun login/command.ts restore --lists <files|none> --blocked <ids|none>`
+shows what would change; add `--yes` to do it, with the server stopped. The **lists** are what your apps know of their users
+that the backup does not, so keep for each user: id, name, address, confirmed, when the account changed hands, closed, and of a
+deleted one the id. Your host makes its list with `restoreList(app, number, users, deleted)` from `./login/web`, where `number` is
+that of the last `changes` answer it took in; a server with the web kit with `bun login/command.ts list web.db photos`.
+
+After a restore, an app where somebody first signed in after the backup suspends their data until they sign in there again,
+and may miss a later deletion of that account.
+
+## What must never happen
+
+- Your code logs, keeps or reports a password, a code or a token.
+- Anything of yours reads a request before `handle`.
+- The database folder or the secret file is readable by another user of the machine.
+- Somebody else can publish pages on your domain: give those another domain.
+
+## For your privacy policy
+
+"We keep your email address, your name if you give one, your password as a one-way hash, the devices you are signed in on,
+a history of your account's changes for a year, and where your sign-up came from. Requests are logged without addresses
+or names for 30 days; after that only daily counts stay. Backups hold a deleted account for up to 7 days more, after a
+restore perhaps until an operator has decided."
+
+If you remember a visitor's click before sign-up (`rememberSource`), in the EU this usually needs their consent: the
+authorities there count even a link with tags ([EDPB guidelines 2/2023](https://www.edpb.europa.eu/documents/guideline/guidelines-22023-on-technical-scope-of-art-53-of-eprivacy-directive_en)).
+Check this for the countries you serve.
+
+## Check
+
+`bun test ./login/test` runs the contract's cases and the attacks against a real database.

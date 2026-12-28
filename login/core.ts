@@ -1,0 +1,27 @@
+// What the parts of one running login share, and what is known of one request.
+import type { Db } from "./db";
+import type { Keys } from "./db/keys";
+import type { LimitBook } from "./limits";
+import type { MailActions } from "./mail-actions";
+import type { Outbox } from "./mail";
+import type { Session, Sessions } from "./sessions";
+import type { App, Checked, Hooks } from "./settings";
+
+export type Core = {
+  db: Db; keys: Keys; settings: Checked; hooks: Hooks;
+  sessions: Sessions; limits: LimitBook; mails: MailActions; outbox: Outbox;
+};
+
+export type Caller = {
+  app: App;
+  /** The contract version the app was made for; 0 if it sends none. */
+  version: number;
+  device: string;
+  network: string;
+  /** What the device list calls this app and computer. */
+  label: string;
+  /** The session of the access token, if the request has a live one. */
+  session: Session | null;
+  /** The host's own pages: a session they start is held by a cookie instead of tokens. */
+  cookie?: boolean;
+};

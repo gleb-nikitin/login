@@ -1,0 +1,6948 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "Sign-in API",
+  "version": "1",
+  "description": "Every call is a POST with a JSON body and no cookie (only /api/web/browser/* and /api/web/trip/open read the login's own). Answers have one shape: {done}, {ask} or {no, say}. A form shows what the answer asks for and knows no rules of its own; cases.json says what it shows for each answer. The test cases are the other half of this contract.\n\nHeaders on every call: X-App, the app's name in the host's settings; X-Version, the contract version the client was made for (this file: 1); X-Device, the device token. The answer to any call that came without a known one carries a new token in the response header X-Device, the first call included: keep it and send it from then on. A web app's server that signs a user in or up, or asks for a mail, adds its key as X-App-Key and the user's network address as X-Client-Address. Never log a password, a code or a token."
+ },
+ "x-headers": {
+  "app": "X-App",
+  "version": "X-Version",
+  "device": "X-Device",
+  "key": "X-App-Key",
+  "address": "X-Client-Address"
+ },
+ "paths": {
+  "/api/ways": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "Which ways to show on a form, whether new accounts are open, and the hints.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-IN-4",
+     "R-IN-7"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "side": {
+          "type": "string",
+          "enum": [
+           "sign-in",
+           "sign-up"
+          ]
+         }
+        },
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "ways": {
+               "type": "array",
+               "items": {
+                "$ref": "#/components/schemas/Way"
+               }
+              },
+              "signUp": {
+               "type": "boolean"
+              },
+              "hints": {
+               "$ref": "#/components/schemas/Hints"
+              },
+              "brand": {
+               "type": "string",
+               "description": "The company's name."
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "ways",
+              "signUp",
+              "hints"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "update_app"
+    ]
+   }
+  },
+  "/api/sign-up": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "Makes an account with an email and a password, or with a mailed code if the password is left out.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-IN-4",
+     "R-IN-7",
+     "R-NEW-1",
+     "R-SRC-1"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "email": {
+          "type": "string",
+          "description": "The address as typed; compared trimmed and lower-case."
+         },
+         "password": {
+          "type": "string",
+          "description": "1 to 256 characters."
+         },
+         "name": {
+          "type": "string"
+         },
+         "accept": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "enum": [
+            "short_password",
+            "common_password",
+            "doubtful_email"
+           ]
+          },
+          "description": "Warnings the user chose to continue past."
+         },
+         "source": {
+          "$ref": "#/components/schemas/Source"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "email"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "session": {
+               "$ref": "#/components/schemas/Session"
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "session"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "code",
+                 "create",
+                 "whose",
+                 "earlier_way",
+                 "new_password",
+                 "second_step",
+                 "keep",
+                 "email"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "signIn"
+              ]
+             }
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "accept"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "warnings"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "accept",
+            "code"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "closed_signup",
+     "invalid",
+     "limit",
+     "refused",
+     "taken",
+     "update_app"
+    ]
+   }
+  },
+  "/api/sign-in/password": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "Signs in with a password, or proves the password inside a sign-in under way.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-IN-1",
+     "R-IN-2",
+     "R-IN-3",
+     "R-ACC-1",
+     "R-LIM-3",
+     "R-LIM-5"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "email": {
+          "type": "string",
+          "description": "The address as typed; compared trimmed and lower-case."
+         },
+         "password": {
+          "type": "string",
+          "description": "1 to 256 characters."
+         },
+         "signIn": {
+          "type": "string",
+          "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+         },
+         "source": {
+          "$ref": "#/components/schemas/Source"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "password"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "oneOf": [
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "session": {
+                 "$ref": "#/components/schemas/Session"
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "session"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            },
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "proved": {
+                 "type": "string",
+                 "description": "The id of the session the proof now stands in, the one it was made with."
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "proved"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            }
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "code",
+                 "create",
+                 "whose",
+                 "earlier_way",
+                 "new_password",
+                 "second_step",
+                 "keep",
+                 "email"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "signIn"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "create",
+            "whose",
+            "second_step",
+            "code",
+            "keep",
+            "new_password",
+            "email"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "blocked",
+     "closed_signup",
+     "invalid",
+     "limit",
+     "refused",
+     "unsettled",
+     "update_app",
+     "wrong"
+    ],
+    "security": [
+     {},
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/sign-in/code": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "Sends a mail with a code and a link, for signing in, signing up or a forgotten password; with signIn, sends it again.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-IN-3",
+     "R-MAIL-1",
+     "R-MAIL-4",
+     "R-LIM-4",
+     "R-LIM-6"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "email": {
+          "type": "string",
+          "description": "The address as typed; compared trimmed and lower-case."
+         },
+         "purpose": {
+          "type": "string",
+          "enum": [
+           "sign-in",
+           "sign-up",
+           "reset"
+          ]
+         },
+         "signIn": {
+          "type": "string",
+          "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+         },
+         "source": {
+          "$ref": "#/components/schemas/Source"
+         }
+        },
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {},
+             "additionalProperties": false
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "code",
+                 "create",
+                 "whose",
+                 "earlier_way",
+                 "new_password",
+                 "second_step",
+                 "keep",
+                 "email"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "signIn"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "code"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "closed_signup",
+     "invalid",
+     "limit",
+     "refused",
+     "update_app"
+    ],
+    "security": [
+     {},
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/code": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "Takes the code the user typed.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-MAIL-2",
+     "R-MAIL-5",
+     "R-LIM-1",
+     "R-LIM-2"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "signIn": {
+          "type": "string",
+          "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+         },
+         "code": {
+          "type": "string",
+          "description": "Any length; spaces are dropped. The login never says how long a code is."
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "signIn",
+         "code"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "oneOf": [
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "session": {
+                 "$ref": "#/components/schemas/Session"
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "session"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            },
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "proved": {
+                 "type": "string",
+                 "description": "The id of the session the proof now stands in, the one it was made with."
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "proved"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            }
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "code",
+                 "create",
+                 "whose",
+                 "earlier_way",
+                 "new_password",
+                 "second_step",
+                 "keep",
+                 "email"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "signIn"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "create",
+            "whose",
+            "second_step",
+            "code",
+            "keep",
+            "new_password",
+            "email"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "blocked",
+     "closed_signup",
+     "codes_stopped",
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
+     "unsettled",
+     "update_app",
+     "wrong"
+    ],
+    "security": [
+     {},
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/link": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "Takes a mailed link: with the sign-in or session that asked for it, it goes on; from anywhere else it answers the code to type there. A link that confirms an address or proves a new one was asked for by a session: hand it in with that session's access token and it answers done.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-MAIL-2",
+     "R-MAIL-3"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "token": {
+          "type": "string",
+          "description": "What stands after the # of the link."
+         },
+         "signIn": {
+          "type": "string",
+          "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "token"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "oneOf": [
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "session": {
+                 "$ref": "#/components/schemas/Session"
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "session"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            },
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "proved": {
+                 "type": "string",
+                 "description": "The id of the session the proof now stands in, the one it was made with."
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "proved"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            },
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {},
+               "additionalProperties": false
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            }
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "code",
+                 "create",
+                 "whose",
+                 "earlier_way",
+                 "new_password",
+                 "second_step",
+                 "keep",
+                 "email"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "signIn"
+              ]
+             }
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "show_code"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "code"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "create",
+            "whose",
+            "second_step",
+            "code",
+            "keep",
+            "new_password",
+            "email",
+            "show_code"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "blocked",
+     "closed_signup",
+     "codes_stopped",
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
+     "taken",
+     "unsettled",
+     "update_app",
+     "wrong"
+    ],
+    "security": [
+     {},
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/sign-in/create": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "Creates the account after its code showed there is none yet.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-IN-3"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "signIn": {
+          "type": "string",
+          "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "signIn"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "session": {
+               "$ref": "#/components/schemas/Session"
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "session"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "code",
+                 "create",
+                 "whose",
+                 "earlier_way",
+                 "new_password",
+                 "second_step",
+                 "keep",
+                 "email"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "signIn"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "email"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "closed_signup",
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
+     "update_app"
+    ]
+   }
+  },
+  "/api/sign-in/whose": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "On an account nobody confirmed: \"It was me\" or \"It was someone else\".",
+    "x-phase": 1,
+    "x-rules": [
+     "R-NEW-3"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "signIn": {
+          "type": "string",
+          "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+         },
+         "mine": {
+          "type": "boolean"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "signIn",
+         "mine"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "session": {
+               "$ref": "#/components/schemas/Session"
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "session"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "code",
+                 "create",
+                 "whose",
+                 "earlier_way",
+                 "new_password",
+                 "second_step",
+                 "keep",
+                 "email"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "signIn"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "earlier_way",
+            "new_password",
+            "keep"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
+     "update_app"
+    ]
+   }
+  },
+  "/api/sign-in/second-step": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "Takes the code of an authenticator app as the second step.",
+    "x-phase": 4,
+    "x-rules": [
+     "R-IN-2",
+     "R-BACK-3",
+     "R-LIM-7"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "signIn": {
+          "type": "string",
+          "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+         },
+         "code": {
+          "type": "string",
+          "description": "Any length; spaces are dropped. The login never says how long a code is."
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "signIn",
+         "code"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "oneOf": [
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "session": {
+                 "$ref": "#/components/schemas/Session"
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "session"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            },
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "proved": {
+                 "type": "string",
+                 "description": "The id of the session the proof now stands in, the one it was made with."
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "proved"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            }
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "code",
+                 "create",
+                 "whose",
+                 "earlier_way",
+                 "new_password",
+                 "second_step",
+                 "keep",
+                 "email"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "signIn"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "keep",
+            "new_password"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
+     "update_app",
+     "wrong"
+    ],
+    "security": [
+     {},
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/sign-in/keep": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "Answers \"Keep my account?\" for a closed account.",
+    "x-phase": 4,
+    "x-rules": [
+     "R-ACC-6"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "signIn": {
+          "type": "string",
+          "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+         },
+         "keep": {
+          "type": "boolean"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "signIn",
+         "keep"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "oneOf": [
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "session": {
+                 "$ref": "#/components/schemas/Session"
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "session"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            },
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {},
+               "additionalProperties": false
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            }
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "code",
+                 "create",
+                 "whose",
+                 "earlier_way",
+                 "new_password",
+                 "second_step",
+                 "keep",
+                 "email"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "signIn"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "new_password"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
+     "update_app"
+    ]
+   }
+  },
+  "/api/sign-in/new-password": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "Sets the password at the end of a reset or a clean start; skip leaves a clean start without one.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-SES-3",
+     "R-NEW-3",
+     "R-IN-4"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "signIn": {
+          "type": "string",
+          "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+         },
+         "password": {
+          "type": "string",
+          "description": "1 to 256 characters."
+         },
+         "accept": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "enum": [
+            "short_password",
+            "common_password",
+            "doubtful_email"
+           ]
+          },
+          "description": "Warnings the user chose to continue past."
+         },
+         "skip": {
+          "type": "boolean"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "signIn"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "session": {
+               "$ref": "#/components/schemas/Session"
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "session"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "code",
+                 "create",
+                 "whose",
+                 "earlier_way",
+                 "new_password",
+                 "second_step",
+                 "keep",
+                 "email"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "signIn"
+              ]
+             }
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "accept"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "warnings"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "accept",
+            "second_step"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
+     "update_app"
+    ]
+   }
+  },
+  "/api/passkey/options": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "Begins a passkey sign-in.",
+    "x-phase": 4,
+    "x-rules": [
+     "R-IN-2"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "signIn": {
+          "type": "string",
+          "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+         }
+        },
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "signIn": {
+               "type": "string",
+               "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+              },
+              "options": {
+               "type": "object",
+               "description": "As WebAuthn's PublicKeyCredentialRequestOptions, binary parts in base64url."
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "signIn",
+              "options"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "update_app"
+    ],
+    "security": [
+     {},
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/passkey/verify": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "Takes what the passkey signed.",
+    "x-phase": 4,
+    "x-rules": [
+     "R-IN-2"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "signIn": {
+          "type": "string",
+          "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+         },
+         "credential": {
+          "type": "object",
+          "description": "The browser's or system's answer, binary parts in base64url."
+         },
+         "source": {
+          "$ref": "#/components/schemas/Source"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "signIn",
+         "credential"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "oneOf": [
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "session": {
+                 "$ref": "#/components/schemas/Session"
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "session"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            },
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "proved": {
+                 "type": "string",
+                 "description": "The id of the session the proof now stands in, the one it was made with."
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "proved"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            }
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "code",
+                 "create",
+                 "whose",
+                 "earlier_way",
+                 "new_password",
+                 "second_step",
+                 "keep",
+                 "email"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "signIn"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "create",
+            "whose",
+            "second_step",
+            "code",
+            "keep",
+            "new_password",
+            "email"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "blocked",
+     "closed_signup",
+     "invalid",
+     "limit",
+     "refused",
+     "unsettled",
+     "update_app",
+     "wrong"
+    ],
+    "security": [
+     {},
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/provider/start": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "Begins a provider sign-in: a nonce for the system's own sheet, or an address for the system browser.",
+    "x-phase": 5,
+    "x-rules": [
+     "R-IN-6"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "provider": {
+          "type": "string",
+          "enum": [
+           "google",
+           "apple",
+           "facebook"
+          ]
+         },
+         "signIn": {
+          "type": "string",
+          "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+         },
+         "challenge": {
+          "type": "string",
+          "description": "PKCE S256 of a secret the app keeps."
+         },
+         "return": {
+          "type": "string",
+          "description": "A registered return address of this app."
+         },
+         "source": {
+          "$ref": "#/components/schemas/Source"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "provider"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "signIn": {
+               "type": "string",
+               "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+              },
+              "nonce": {
+               "type": "string"
+              },
+              "url": {
+               "type": "string"
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "signIn"
+             ],
+             "oneOf": [
+              {
+               "required": [
+                "nonce"
+               ]
+              },
+              {
+               "required": [
+                "url"
+               ]
+              }
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "update_app"
+    ]
+   }
+  },
+  "/api/provider/token": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "Takes the signed token of the system's own Google or Apple sheet.",
+    "x-phase": 5,
+    "x-rules": [
+     "R-IN-5",
+     "R-IN-6"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "signIn": {
+          "type": "string",
+          "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+         },
+         "token": {
+          "type": "string"
+         },
+         "code": {
+          "type": "string",
+          "description": "Apple's one-time code."
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "signIn",
+         "token"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "oneOf": [
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "session": {
+                 "$ref": "#/components/schemas/Session"
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "session"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            },
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "proved": {
+                 "type": "string",
+                 "description": "The id of the session the proof now stands in, the one it was made with."
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "proved"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            },
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "connected": {
+                 "type": "string",
+                 "description": "The provider now tied to the account of this session."
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "connected"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            }
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "code",
+                 "create",
+                 "whose",
+                 "earlier_way",
+                 "new_password",
+                 "second_step",
+                 "keep",
+                 "email"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "signIn"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "create",
+            "whose",
+            "second_step",
+            "code",
+            "keep",
+            "new_password",
+            "email"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "blocked",
+     "closed_signup",
+     "invalid",
+     "limit",
+     "refused",
+     "taken",
+     "unsettled",
+     "update_app",
+     "wrong"
+    ],
+    "security": [
+     {},
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/provider/answer": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "The login's own page hands in what the provider sent the browser back with.",
+    "x-phase": 5,
+    "x-rules": [
+     "R-IN-6",
+     "R-SEC-3"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "params": {
+          "type": "object",
+          "additionalProperties": {
+           "type": "string"
+          }
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "params"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "url": {
+               "type": "string",
+               "description": "Where the browser goes next."
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "url"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
+     "update_app"
+    ]
+   }
+  },
+  "/api/provider/return": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "The app trades the code it got back for the sign-in's outcome.",
+    "x-phase": 5,
+    "x-rules": [
+     "R-IN-6"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "signIn": {
+          "type": "string",
+          "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+         },
+         "code": {
+          "type": "string"
+         },
+         "verifier": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "signIn",
+         "code",
+         "verifier"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "oneOf": [
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "session": {
+                 "$ref": "#/components/schemas/Session"
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "session"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            },
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "proved": {
+                 "type": "string",
+                 "description": "The id of the session the proof now stands in, the one it was made with."
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "proved"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            },
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "connected": {
+                 "type": "string",
+                 "description": "The provider now tied to the account of this session."
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "connected"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            }
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "code",
+                 "create",
+                 "whose",
+                 "earlier_way",
+                 "new_password",
+                 "second_step",
+                 "keep",
+                 "email"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "signIn"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "create",
+            "whose",
+            "second_step",
+            "code",
+            "keep",
+            "new_password",
+            "email"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "blocked",
+     "closed_signup",
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
+     "taken",
+     "unsettled",
+     "update_app",
+     "wrong"
+    ],
+    "security": [
+     {},
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/sign-in/email": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "Before a provider makes a new account: an email as a second way in, which may be skipped.",
+    "x-phase": 5,
+    "x-rules": [
+     "R-NEW-4"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "signIn": {
+          "type": "string",
+          "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+         },
+         "email": {
+          "type": "string",
+          "description": "The address as typed; compared trimmed and lower-case."
+         },
+         "accept": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "enum": [
+            "short_password",
+            "common_password",
+            "doubtful_email"
+           ]
+          },
+          "description": "Warnings the user chose to continue past."
+         },
+         "skip": {
+          "type": "boolean"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "signIn"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "session": {
+               "$ref": "#/components/schemas/Session"
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "session"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "code",
+                 "create",
+                 "whose",
+                 "earlier_way",
+                 "new_password",
+                 "second_step",
+                 "keep",
+                 "email"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "signIn"
+              ]
+             }
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "accept"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "warnings"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "accept",
+            "code"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "closed_signup",
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
+     "update_app"
+    ]
+   }
+  },
+  "/api/authenticator/sign-in": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "The way back with an authenticator app alone: the address and one code.",
+    "x-phase": 4,
+    "x-rules": [
+     "R-BACK-3",
+     "R-LIM-7",
+     "R-IN-3"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "email": {
+          "type": "string",
+          "description": "The address as typed; compared trimmed and lower-case."
+         },
+         "code": {
+          "type": "string",
+          "description": "Any length; spaces are dropped. The login never says how long a code is."
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "email",
+         "code"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "session": {
+               "$ref": "#/components/schemas/Session"
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "session"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "code",
+                 "create",
+                 "whose",
+                 "earlier_way",
+                 "new_password",
+                 "second_step",
+                 "keep",
+                 "email"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "signIn"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "keep",
+            "new_password"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "update_app",
+     "wrong"
+    ]
+   }
+  },
+  "/api/refresh": {
+   "post": {
+    "tags": [
+     "Stay in"
+    ],
+    "summary": "Trades the refresh token for new tokens; the same one again within a minute gets the same answer.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-SES-2",
+     "R-SES-4"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "refresh": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "refresh"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "session": {
+               "$ref": "#/components/schemas/Session"
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "session"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "update_app"
+    ]
+   }
+  },
+  "/api/sign-out": {
+   "post": {
+    "tags": [
+     "Stay in"
+    ],
+    "summary": "Ends this session, or everything of the account; repeating it changes nothing.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-SES-3",
+     "R-SES-7"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "refresh": {
+          "type": "string",
+          "description": "An installed app's."
+         },
+         "session": {
+          "type": "string",
+          "description": "A web app's server, with its key."
+         },
+         "everywhere": {
+          "type": "boolean"
+         }
+        },
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {},
+             "additionalProperties": false
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "signed_out",
+     "update_app"
+    ]
+   }
+  },
+  "/api/who": {
+   "post": {
+    "tags": [
+     "Stay in"
+    ],
+    "summary": "Who an access token belongs to, asked by another server of the company with its key.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-APP-2",
+     "R-SES-5"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "token": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "token"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "oneOf": [
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "user": {
+                 "type": "string"
+                },
+                "session": {
+                 "type": "string"
+                },
+                "name": {
+                 "type": "string"
+                },
+                "email": {
+                 "type": "string"
+                },
+                "email_unconfirmed": {
+                 "type": "string"
+                },
+                "operator": {
+                 "type": "boolean"
+                },
+                "strong": {
+                 "type": "boolean"
+                },
+                "way": {
+                 "type": "string"
+                },
+                "until": {
+                 "type": "integer"
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "user",
+                "session"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            },
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "signedOut": {
+                 "type": "boolean"
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "signedOut"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "update_app"
+    ],
+    "security": [
+     {
+      "appKey": []
+     }
+    ]
+   }
+  },
+  "/api/account": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Everything the account screen shows.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-APP-2",
+     "R-BACK-2",
+     "R-ACC-5"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "account": {
+               "$ref": "#/components/schemas/Account"
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "account"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "switched",
+     "update_app"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/account/name": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Sets the user's name, one for all apps.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-ACC-7"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "name": {
+          "type": "string",
+          "description": "Up to 64 characters; may be empty."
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "name"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {},
+             "additionalProperties": false
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "switched",
+     "update_app"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/account/prove": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Begins a fresh proof: the sign-in calls then finish it inside this session.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-ACC-1"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "signIn": {
+               "type": "string",
+               "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+              },
+              "ways": {
+               "type": "array",
+               "items": {
+                "$ref": "#/components/schemas/Way"
+               }
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "signIn",
+              "ways"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "switched",
+     "update_app"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/account/confirm": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Sends the mail that confirms the address.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-NEW-1",
+     "R-MAIL-1"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {},
+             "additionalProperties": false
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            }
+           ],
+           "x-ask": [
+            "code"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "switched",
+     "update_app"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/account/confirm/code": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Takes the confirmation code typed inside the account.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-NEW-2",
+     "R-NEW-3"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "code": {
+          "type": "string",
+          "description": "Any length; spaces are dropped. The login never says how long a code is."
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "code"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {},
+             "additionalProperties": false
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "codes_stopped",
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
+     "restored",
+     "signed_out",
+     "switched",
+     "update_app",
+     "wrong"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/account/password": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Sets or changes the password. Every session of the account ends, this one too, and the answer gives this device a new one.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-SES-3",
+     "R-ACC-1"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "password": {
+          "type": "string",
+          "description": "1 to 256 characters."
+         },
+         "accept": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "enum": [
+            "short_password",
+            "common_password",
+            "doubtful_email"
+           ]
+          },
+          "description": "Warnings the user chose to continue past."
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "password"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "session": {
+               "$ref": "#/components/schemas/Session"
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "session"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "accept"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "warnings"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "accept",
+            "fresh_proof"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "switched",
+     "update_app"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/account/email": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Asks for a new address, which replaces the old one once proved.",
+    "x-phase": 4,
+    "x-rules": [
+     "R-ACC-2"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "email": {
+          "type": "string",
+          "description": "The address as typed; compared trimmed and lower-case."
+         },
+         "accept": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "enum": [
+            "short_password",
+            "common_password",
+            "doubtful_email"
+           ]
+          },
+          "description": "Warnings the user chose to continue past."
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "email"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {},
+             "additionalProperties": false
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "accept"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "warnings"
+              ]
+             }
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "code"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "undo"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "accept",
+            "code",
+            "fresh_proof"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "switched",
+     "taken",
+     "update_app"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/account/email/code": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Takes the code mailed to the new address.",
+    "x-phase": 4,
+    "x-rules": [
+     "R-ACC-2"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "code": {
+          "type": "string",
+          "description": "Any length; spaces are dropped. The login never says how long a code is."
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "code"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {},
+             "additionalProperties": false
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "codes_stopped",
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
+     "restored",
+     "signed_out",
+     "switched",
+     "taken",
+     "update_app",
+     "wrong"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/undo": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Puts the old address back, from the page its notice links to.",
+    "x-phase": 4,
+    "x-rules": [
+     "R-ACC-2",
+     "R-LIM-9"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "token": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "token"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {},
+             "additionalProperties": false
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
+     "taken",
+     "update_app"
+    ]
+   }
+  },
+  "/api/account/passkey/options": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Begins adding a passkey.",
+    "x-phase": 4,
+    "x-rules": [
+     "R-ACC-1",
+     "R-SEC-6"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "options": {
+               "type": "object"
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "options"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            }
+           ],
+           "x-ask": [
+            "fresh_proof"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "switched",
+     "update_app"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/account/passkey/add": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Stores the passkey just made.",
+    "x-phase": 4,
+    "x-rules": [
+     "R-ACC-1"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "credential": {
+          "type": "object"
+         },
+         "label": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "credential"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {},
+             "additionalProperties": false
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            }
+           ],
+           "x-ask": [
+            "fresh_proof"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "switched",
+     "update_app"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/account/passkey/remove": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Removes a passkey.",
+    "x-phase": 4,
+    "x-rules": [
+     "R-ACC-3",
+     "R-SEC-6"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "id"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {},
+             "additionalProperties": false
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            }
+           ],
+           "x-ask": [
+            "fresh_proof"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "last_way",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "strong_needed",
+     "switched",
+     "update_app"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/account/authenticator/start": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Shows the secret to put into an authenticator app.",
+    "x-phase": 4,
+    "x-rules": [
+     "R-BACK-3"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "secret": {
+               "type": "string",
+               "description": "The key as text."
+              },
+              "uri": {
+               "type": "string",
+               "description": "For the QR picture and for opening the app."
+              },
+              "qr": {
+               "type": "string",
+               "description": "The QR picture, as SVG."
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "secret",
+              "uri",
+              "qr"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            }
+           ],
+           "x-ask": [
+            "fresh_proof"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "last_way",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "strong_needed",
+     "switched",
+     "update_app"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/account/authenticator/confirm": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Turns the app on with its first right code.",
+    "x-phase": 4,
+    "x-rules": [
+     "R-BACK-3"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "code": {
+          "type": "string",
+          "description": "Any length; spaces are dropped. The login never says how long a code is."
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "code"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {},
+             "additionalProperties": false
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            }
+           ],
+           "x-ask": [
+            "fresh_proof"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "switched",
+     "update_app",
+     "wrong"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/account/authenticator/second-step": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Turns the second step on or off.",
+    "x-phase": 4,
+    "x-rules": [
+     "R-IN-2"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "on": {
+          "type": "boolean"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "on"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "say": {
+               "type": "string"
+              }
+             },
+             "additionalProperties": false
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            }
+           ],
+           "x-ask": [
+            "fresh_proof"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "switched",
+     "update_app"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/account/authenticator/remove": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Removes the app; the second step goes with it.",
+    "x-phase": 4,
+    "x-rules": [
+     "R-BACK-3",
+     "R-SEC-6"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {},
+             "additionalProperties": false
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            }
+           ],
+           "x-ask": [
+            "fresh_proof"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "last_way",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "strong_needed",
+     "switched",
+     "update_app"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/account/provider/connect": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Begins tying a provider account to this account. /api/provider/token or /api/provider/return then finishes it, with the same access token.",
+    "x-phase": 5,
+    "x-rules": [
+     "R-IN-5",
+     "R-IN-6"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "provider": {
+          "type": "string",
+          "enum": [
+           "google",
+           "apple",
+           "facebook"
+          ]
+         },
+         "challenge": {
+          "type": "string",
+          "description": "PKCE S256, for the system browser."
+         },
+         "return": {
+          "type": "string",
+          "description": "A registered return address of this app."
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "provider"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "signIn": {
+               "type": "string",
+               "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+              },
+              "nonce": {
+               "type": "string"
+              },
+              "url": {
+               "type": "string"
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "signIn"
+             ],
+             "oneOf": [
+              {
+               "required": [
+                "nonce"
+               ]
+              },
+              {
+               "required": [
+                "url"
+               ]
+              }
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            }
+           ],
+           "x-ask": [
+            "fresh_proof"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "switched",
+     "update_app"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/account/provider/remove": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Unties a provider account.",
+    "x-phase": 5,
+    "x-rules": [
+     "R-ACC-3",
+     "R-IN-5"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "provider": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "provider"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "say": {
+               "type": "string"
+              }
+             },
+             "additionalProperties": false
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            }
+           ],
+           "x-ask": [
+            "fresh_proof"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "last_way",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "switched",
+     "update_app"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/account/devices/end": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Signs out one line of the device list.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-SES-3"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "session": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "session"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {},
+             "additionalProperties": false
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "switched",
+     "update_app"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/account/secure": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "\"Secure my account\": ends every other session and switches the password off (without a confirmed address it stays until a new one is set), then lists the ways in.",
+    "x-phase": 4,
+    "x-rules": [
+     "R-ACC-1",
+     "R-ACC-4"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "account": {
+               "$ref": "#/components/schemas/Account"
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "account"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            }
+           ],
+           "x-ask": [
+            "fresh_proof"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "switched",
+     "update_app"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/account/close": {
+   "post": {
+    "tags": [
+     "Account"
+    ],
+    "summary": "Closes the account; it is deleted after seven days unless taken back.",
+    "x-phase": 4,
+    "x-rules": [
+     "R-ACC-6"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "deleteAt": {
+               "type": "integer"
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "deleteAt"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            }
+           ],
+           "x-ask": [
+            "fresh_proof"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "switched",
+     "update_app"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/web/browser/ask": {
+   "post": {
+    "tags": [
+     "Web"
+    ],
+    "summary": "A web app's page asks in the background who is signed in in this browser. Sent with the login's cookie from the app's exact origin.",
+    "x-phase": 3,
+    "x-rules": [
+     "R-WEB-1",
+     "R-WEB-2",
+     "R-SEC-3"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "app": {
+          "type": "string"
+         },
+         "pass": {
+          "type": "string",
+          "description": "A pass that arrived here: if this browser has another account open, the answer asks first."
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "app"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "oneOf": [
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "pass": {
+                 "type": "string",
+                 "description": "Hand it to the app's own server."
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "pass"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            },
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "signedOut": {
+                 "type": "boolean"
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "signedOut"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            }
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "switch"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "from",
+               "to",
+               "switch"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "switch"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
+     "update_app"
+    ]
+   }
+  },
+  "/api/web/browser/set": {
+   "post": {
+    "tags": [
+     "Web"
+    ],
+    "summary": "The page tells the login which account is now signed in in this browser.",
+    "x-phase": 3,
+    "x-rules": [
+     "R-WEB-1",
+     "R-SEC-3"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "app": {
+          "type": "string"
+         },
+         "pass": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "app",
+         "pass"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {},
+             "additionalProperties": false
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "update_app"
+    ]
+   }
+  },
+  "/api/web/trip": {
+   "post": {
+    "tags": [
+     "Web"
+    ],
+    "summary": "A web app's server asks for a redirect address at the login, for another listed domain.",
+    "x-phase": 3,
+    "x-rules": [
+     "R-WEB-1"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "state": {
+          "type": "string"
+         },
+         "path": {
+          "type": "string"
+         },
+         "purpose": {
+          "type": "string",
+          "enum": [
+           "ask",
+           "set"
+          ]
+         },
+         "session": {
+          "type": "string"
+         },
+         "pass": {
+          "type": "string",
+          "description": "A pass that arrived on this domain, to be taken through the login's page."
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "state",
+         "purpose"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "url": {
+               "type": "string"
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "url"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "update_app"
+    ],
+    "security": [
+     {
+      "appKey": []
+     }
+    ]
+   }
+  },
+  "/api/web/trip/open": {
+   "post": {
+    "tags": [
+     "Web"
+    ],
+    "summary": "The login's page, opened by that address, sends this by script.",
+    "x-phase": 3,
+    "x-rules": [
+     "R-WEB-1",
+     "R-WEB-2",
+     "R-SEC-3"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "trip": {
+          "type": "string"
+         },
+         "go": {
+          "type": "boolean",
+          "description": "The answer to ask: switch: true switches, false stays."
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "trip"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "url": {
+               "type": "string",
+               "description": "Back to the app."
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "url"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "switch"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "from",
+               "to"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "switch"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
+     "update_app"
+    ]
+   }
+  },
+  "/api/web/trip/trade": {
+   "post": {
+    "tags": [
+     "Web"
+    ],
+    "summary": "The app's server trades the code it got back.",
+    "x-phase": 3,
+    "x-rules": [
+     "R-WEB-1"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "code": {
+          "type": "string"
+         },
+         "state": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "code",
+         "state"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "oneOf": [
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "session": {
+                 "$ref": "#/components/schemas/Session"
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "session"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            },
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "signedOut": {
+                 "type": "boolean"
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "signedOut"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
+     "update_app"
+    ],
+    "security": [
+     {
+      "appKey": []
+     }
+    ]
+   }
+  },
+  "/api/web/pass": {
+   "post": {
+    "tags": [
+     "Web"
+    ],
+    "summary": "A signed-in app asks for a pass that opens a web app.",
+    "x-phase": 3,
+    "x-rules": [
+     "R-WEB-2"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "app": {
+          "type": "string",
+          "description": "The web app."
+         },
+         "path": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "app"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "url": {
+               "type": "string",
+               "description": "Open it in the browser."
+              },
+              "pass": {
+               "type": "string"
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "url",
+              "pass"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "restored",
+     "signed_out",
+     "switched",
+     "update_app"
+    ],
+    "security": [
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/web/pass/take": {
+   "post": {
+    "tags": [
+     "Web"
+    ],
+    "summary": "The web app's page takes the pass, through its server.",
+    "x-phase": 3,
+    "x-rules": [
+     "R-WEB-2"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "pass": {
+          "type": "string"
+         },
+         "session": {
+          "type": "string",
+          "description": "The session this browser has open at this web app, if any."
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "pass"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "code": {
+               "type": "string",
+               "description": "The server trades it."
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "code"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "switch"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "from",
+               "to",
+               "switch"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "switch"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "blocked",
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
+     "update_app"
+    ],
+    "security": [
+     {
+      "appKey": []
+     }
+    ]
+   }
+  },
+  "/api/web/pass/answer": {
+   "post": {
+    "tags": [
+     "Web"
+    ],
+    "summary": "\"Switch\" or \"Stay\".",
+    "x-phase": 3,
+    "x-rules": [
+     "R-WEB-2"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "switch": {
+          "type": "string"
+         },
+         "go": {
+          "type": "boolean"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "switch",
+         "go"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "oneOf": [
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "code": {
+                 "type": "string"
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "code"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            },
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {},
+               "additionalProperties": false
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
+     "update_app"
+    ],
+    "security": [
+     {
+      "appKey": []
+     }
+    ]
+   }
+  },
+  "/api/web/pass/trade": {
+   "post": {
+    "tags": [
+     "Web"
+    ],
+    "summary": "The web app's server trades a taken pass for a session of its own.",
+    "x-phase": 3,
+    "x-rules": [
+     "R-WEB-2"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "code": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "code"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "session": {
+               "$ref": "#/components/schemas/Session"
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "session"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "blocked",
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
+     "update_app"
+    ],
+    "security": [
+     {
+      "appKey": []
+     }
+    ]
+   }
+  },
+  "/api/server/changes": {
+   "post": {
+    "tags": [
+     "A server elsewhere"
+    ],
+    "summary": "Everything after a number that a server's users went through, and which sessions it used since last asking.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-APP-3",
+     "R-SES-5"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "after": {
+          "type": "string",
+          "description": "The number of the last answer, as it came; left out at first."
+         },
+         "used": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "description": "Session ids."
+         }
+        },
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ],
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "number": {
+               "type": "string",
+               "description": "Send it back next time, as it came."
+              },
+              "changes": {
+               "type": "array",
+               "items": {
+                "$ref": "#/components/schemas/Change"
+               }
+              },
+              "more": {
+               "type": "boolean",
+               "description": "Ask again at once."
+              },
+              "rebuild": {
+               "type": "boolean",
+               "description": "End all sessions and take `users` as the truth. A user not in it is suspended, never erased; `changes` then holds a `deleted` entry for every deleted account, to erase. Both cover those who ever signed in to this app, or everybody for an app the settings give all users."
+              },
+              "users": {
+               "type": "array",
+               "items": {
+                "$ref": "#/components/schemas/User"
+               }
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "number",
+              "changes"
+             ],
+             "if": {
+              "properties": {
+               "rebuild": {
+                "const": true
+               }
+              },
+              "required": [
+               "rebuild"
+              ]
+             },
+             "then": {
+              "required": [
+               "users"
+              ]
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "update_app"
+    ],
+    "security": [
+     {
+      "appKey": []
+     }
+    ]
+   }
+  },
+  "/api/server/end": {
+   "post": {
+    "tags": [
+     "A server elsewhere"
+    ],
+    "summary": "A web app's server ends sessions of its own app.",
+    "x-phase": 1,
+    "x-rules": [
+     "R-APP-4"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "sessions": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "sessions"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {},
+             "additionalProperties": false
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "update_app"
+    ],
+    "security": [
+     {
+      "appKey": []
+     }
+    ]
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "access": {
+    "type": "http",
+    "scheme": "bearer",
+    "description": "Session.access."
+   },
+   "appKey": {
+    "type": "apiKey",
+    "in": "header",
+    "name": "X-App-Key",
+    "description": "The key of another server of the company (R-APP-5)."
+   }
+  },
+  "schemas": {
+   "Source": {
+    "type": "object",
+    "properties": {
+     "utm_source": {
+      "type": "string"
+     },
+     "utm_medium": {
+      "type": "string"
+     },
+     "utm_campaign": {
+      "type": "string"
+     },
+     "utm_term": {
+      "type": "string"
+     },
+     "utm_content": {
+      "type": "string"
+     },
+     "referrer": {
+      "type": "string",
+      "description": "Host name of the page before, never its address."
+     }
+    },
+    "additionalProperties": false,
+    "description": "Where a sign-up came from (R-SRC-1). Kept only when an account is made."
+   },
+   "Session": {
+    "type": "object",
+    "properties": {
+     "user": {
+      "type": "string",
+      "description": "The user's stable id."
+     },
+     "session": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "email": {
+      "type": "string",
+      "description": "Only once confirmed."
+     },
+     "email_unconfirmed": {
+      "type": "string"
+     },
+     "way": {
+      "type": "string",
+      "enum": [
+       "password",
+       "mail",
+       "passkey",
+       "google",
+       "apple",
+       "facebook",
+       "authenticator",
+       "pass"
+      ]
+     },
+     "access": {
+      "type": "string",
+      "description": "Token for calls, short-lived."
+     },
+     "accessUntil": {
+      "type": "integer",
+      "description": "Milliseconds since 1970."
+     },
+     "refresh": {
+      "type": "string",
+      "description": "Works once; see /api/refresh."
+     },
+     "offer": {
+      "type": "string",
+      "description": "What to offer next, if anything.",
+      "enum": [
+       "confirm_email",
+       "new_password",
+       "second_step_off",
+       "add_email"
+      ]
+     },
+     "said": {
+      "type": "string",
+      "description": "A sentence to show once after signing in."
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "user",
+     "session",
+     "access",
+     "accessUntil",
+     "refresh"
+    ]
+   },
+   "Hints": {
+    "type": "object",
+    "properties": {
+     "email": {
+      "type": "object",
+      "properties": {
+       "slips": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "string"
+        },
+        "description": "Mistyped mail domain to the one meant."
+       },
+       "say_slip": {
+        "type": "string",
+        "description": "{domain} is replaced by the one meant."
+       },
+       "say_shape": {
+        "type": "string",
+        "description": "For an address without name@domain.tld."
+       }
+      },
+      "additionalProperties": false,
+      "required": [
+       "slips",
+       "say_slip",
+       "say_shape"
+      ]
+     },
+     "password": {
+      "type": "object",
+      "properties": {
+       "short_below": {
+        "type": "integer",
+        "description": "Fewer characters than this gets say_short."
+       },
+       "say_short": {
+        "type": "string"
+       },
+       "common": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        },
+        "description": "The 1,000 most used passwords, lower-case."
+       },
+       "say_common": {
+        "type": "string"
+       }
+      },
+      "additionalProperties": false,
+      "required": [
+       "short_below",
+       "say_short",
+       "common",
+       "say_common"
+      ]
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "email",
+     "password"
+    ],
+    "description": "What a form hints at while somebody types (R-IN-4). Nothing typed is sent for a hint."
+   },
+   "Way": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "enum": [
+       "password",
+       "mail",
+       "passkey",
+       "google",
+       "apple",
+       "facebook"
+      ]
+     },
+     "group": {
+      "type": "integer",
+      "description": "Ways of one group stand together."
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "group"
+    ]
+   },
+   "Device": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "type": "string"
+     },
+     "label": {
+      "type": "string"
+     },
+     "app": {
+      "type": "string"
+     },
+     "used": {
+      "type": "integer"
+     },
+     "current": {
+      "type": "boolean"
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "session",
+     "label",
+     "used",
+     "current"
+    ]
+   },
+   "Event": {
+    "type": "object",
+    "properties": {
+     "at": {
+      "type": "integer"
+     },
+     "text": {
+      "type": "string"
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "at",
+     "text"
+    ]
+   },
+   "Account": {
+    "type": "object",
+    "properties": {
+     "user": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "email": {
+      "type": "string"
+     },
+     "email_unconfirmed": {
+      "type": "string"
+     },
+     "password": {
+      "type": "boolean",
+      "description": "Whether the account has one."
+     },
+     "passkeys": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "label": {
+         "type": "string"
+        },
+        "added": {
+         "type": "integer"
+        }
+       },
+       "additionalProperties": false,
+       "required": [
+        "id",
+        "label",
+        "added"
+       ]
+      }
+     },
+     "authenticator": {
+      "type": "object",
+      "properties": {
+       "on": {
+        "type": "boolean"
+       },
+       "second_step": {
+        "type": "boolean"
+       }
+      },
+      "additionalProperties": false,
+      "required": [
+       "on",
+       "second_step"
+      ]
+     },
+     "providers": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "provider": {
+         "type": "string"
+        },
+        "email": {
+         "type": "string"
+        },
+        "added": {
+         "type": "integer"
+        }
+       },
+       "additionalProperties": false,
+       "required": [
+        "provider",
+        "added"
+       ]
+      }
+     },
+     "only_way": {
+      "type": "string",
+      "description": "Set when one loss would lock the user out (R-BACK-2)."
+     },
+     "devices": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Device"
+      }
+     },
+     "activity": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Event"
+      }
+     },
+     "hints": {
+      "$ref": "#/components/schemas/Hints"
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "user",
+     "password",
+     "passkeys",
+     "authenticator",
+     "providers",
+     "devices",
+     "activity",
+     "hints"
+    ]
+   },
+   "Change": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "session_ended",
+       "user_ended",
+       "changed_hands",
+       "new",
+       "blocked",
+       "unblocked",
+       "closed",
+       "reopened",
+       "deleted",
+       "renamed",
+       "address"
+      ]
+     },
+     "user": {
+      "type": "string"
+     },
+     "session": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "email": {
+      "type": "string"
+     },
+     "confirmed": {
+      "type": "boolean"
+     },
+     "at": {
+      "type": "integer"
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "kind",
+     "user",
+     "at"
+    ]
+   },
+   "User": {
+    "type": "object",
+    "properties": {
+     "user": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "email": {
+      "type": "string"
+     },
+     "confirmed": {
+      "type": "boolean"
+     },
+     "changed_hands": {
+      "type": "integer"
+     },
+     "closed": {
+      "type": "boolean"
+     },
+     "blocked": {
+      "type": "boolean"
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "user",
+     "name",
+     "email",
+     "confirmed",
+     "closed",
+     "blocked"
+    ]
+   },
+   "No": {
+    "type": "object",
+    "properties": {
+     "no": {
+      "type": "string",
+      "enum": [
+       "invalid",
+       "taken",
+       "wrong",
+       "limit",
+       "closed_signup",
+       "blocked",
+       "unsettled",
+       "signed_out",
+       "restored",
+       "update_app",
+       "link_over",
+       "codes_stopped",
+       "strong_needed",
+       "refused",
+       "last_way",
+       "unavailable",
+       "switched"
+      ]
+     },
+     "say": {
+      "type": "string",
+      "description": "A ready sentence for the user. {time} stands for `at` in the user's own zone."
+     },
+     "field": {
+      "type": "string",
+      "description": "The field the sentence belongs under.",
+      "enum": [
+       "email",
+       "password",
+       "code",
+       "name"
+      ]
+     },
+     "wait": {
+      "type": "integer",
+      "description": "Seconds to wait, for limit."
+     },
+     "at": {
+      "type": "integer"
+     },
+     "request": {
+      "type": "string",
+      "description": "Name of this request, for the operator."
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "no",
+     "say"
+    ],
+    "description": "What went wrong."
+   },
+   "Ask": {
+    "type": "object",
+    "properties": {
+     "ask": {
+      "type": "string",
+      "enum": [
+       "code",
+       "accept",
+       "create",
+       "whose",
+       "earlier_way",
+       "new_password",
+       "second_step",
+       "keep",
+       "email",
+       "show_code",
+       "fresh_proof",
+       "switch"
+      ]
+     },
+     "say": {
+      "type": "string"
+     },
+     "signIn": {
+      "type": "string",
+      "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+     },
+     "field": {
+      "type": "string",
+      "enum": [
+       "email",
+       "password",
+       "code"
+      ]
+     },
+     "warnings": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string",
+         "enum": [
+          "short_password",
+          "common_password",
+          "doubtful_email"
+         ]
+        },
+        "say": {
+         "type": "string"
+        },
+        "field": {
+         "type": "string",
+         "enum": [
+          "email",
+          "password"
+         ]
+        },
+        "use": {
+         "type": "string",
+         "description": "A corrected address to offer."
+        }
+       },
+       "additionalProperties": false,
+       "required": [
+        "id",
+        "say",
+        "field"
+       ]
+      },
+      "description": "With ask: accept."
+     },
+     "why": {
+      "type": "string",
+      "description": "With ask: code, when it follows a right password.",
+      "enum": [
+       "common_password",
+       "provider"
+      ]
+     },
+     "code": {
+      "type": "string",
+      "description": "With ask: show_code, the code to type where the sign-in began."
+     },
+     "from": {
+      "type": "string",
+      "description": "With ask: switch, the account open now."
+     },
+     "to": {
+      "type": "string",
+      "description": "With ask: switch, the account arriving."
+     },
+     "switch": {
+      "type": "string",
+      "description": "With ask: switch from a pass, what /api/web/pass/answer takes."
+     },
+     "undo": {
+      "type": "boolean",
+      "description": "With ask: code for a new address, whether the old one will be able to undo the change."
+     },
+     "email": {
+      "type": "string",
+      "description": "With ask: email, an address to fill in, if the provider sent one."
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "ask"
+    ],
+    "description": "The next step. A form shows what the answer asks for."
+   }
+  }
+ }
+}

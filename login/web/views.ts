@@ -1,0 +1,226 @@
+// The screens of the web kit, as HTML. They show what an answer asks for and know no rules.
+import type { Warning } from "../hints";
+import { alert, back, emailField, esc, field, hidden, page, status, title, type Look } from "./html";
+
+/** What a form carries along: the hidden fields every post needs. */
+export type Form = { token: string };
+const form = (f: Form, action: string, inner: string, attrs = "") =>
+  `<form method="post" action="${action}"${attrs}>${hidden("form", f.token)}${inner}</form>`;
+
+const svg = (d: string) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const icons: Record<string, string> = {
+  password: svg('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'),
+  link: svg('<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M4 8l8 6 8-6"/>'),
+};
+const names: Record<string, string> = { password: "Password", link: "Email link" };
+
+export type Entry = Form & {
+  /** The query both sides keep, so a link's tags and `next` survive the switch. */
+  query: string;
+  /** Where the sign-up came from, sent back with the form. */
+  source: Record<string, string>;
+  email?: string; password?: string; way?: string;
+  emailError?: string; passwordError?: string;
+  warnings?: Warning[];
+  notice?: string;
+  signUp: boolean;
+};
+
+const tabs = (up: boolean, query: string) => {
+  const item = (on: boolean, href: string, label: string) =>
+    `<a class="button${on ? " selected" : ""}" href="${href}${esc(query)}"${on ? ' aria-current="page"' : ""}>${label}</a>`;
+  return `<nav class="switch" aria-label="Sign in or sign up">${item(!up, "/sign-in", "Sign in")}${item(up, "/sign-up", "Sign up")}</nav>`;
+};
+
+/** A warning about an address: a likely typo comes with a one-press fix. */
+const emailNote = (w: Warning) =>
+  w.use ? `<button class="as-link" name="use" value="${esc(w.use)}" data-use="${esc(w.use)}" formnovalidate>${esc(w.say)}</button>` : esc(w.say);
+
+function entry(look: Look, up: boolean, o: Entry) {
+  const way = o.way === "link" ? "link" : "password", verb = up ? "Sign up with" : "Sign in with";
+  const found = o.warnings ?? [];
+  const onEmail = found.find((w) => w.field === "email"), onPassword = found.find((w) => w.field === "password");
+  const ids = found.map((w) => w.id).join(" ");
+  const ways = ["password", "link"].map((id) =>
+    `<label class="button${id === way ? " selected" : ""}"><input type="radio" name="way" value="${id}"${id === way ? " checked" : ""}>${icons[id]}<span><small>${verb}</small> ${names[id]}</span></label>`).join("");
+  const usual = up
+    ? `<span data-for="password">Create account</span><span data-for="link">Send sign-up link</span>`
+    : `<span data-for="password">Sign in</span><span data-for="link">Send sign-in link</span>`;
+  // "Choose another" comes first, so Enter picks it.
+  const buttons = onPassword
+    ? `<button class="button main" name="choose" value="1">Choose another</button><button class="button" name="accept" value="${esc(ids)}">Continue anyway</button>`
+    : onEmail
+      ? `<button class="button main kept" name="accept" value="${esc(ids)}" data-kept="${esc(o.email ?? "")}"><span class="anyway">Continue anyway</span><span class="usual">${usual}</span></button>`
+      : `<button class="button main">${usual}</button>`;
+  const source = Object.entries(o.source).map(([k, v]) => hidden(k, v)).join("");
+  const body = `<h1 class="unseen">${up ? "Sign up" : "Sign in"}</h1>
+${status(o.notice)}
+${form(o, up ? "/sign-up" : "/sign-in", `${source}${onEmail ? hidden("warned", o.email ?? "") : ""}
+<fieldset aria-label="Ways"><div class="ways">${ways}</div></fieldset>
+<div class="chosen">
+<div data-for="password link">${emailField(o.email ?? "", {
+    focus: !o.email || !!onEmail, invalid: !!o.emailError,
+    note: onEmail ? emailNote(onEmail) : esc(o.emailError ?? ""),
+  })}</div>
+<div data-for="password">${field({
+    name: "password", label: "Password", type: "password", value: o.password, maxlength: 512,
+    autocomplete: up ? "new-password" : "current-password", newPassword: up, focus: !!o.email && !onEmail,
+    invalid: !!o.passwordError, note: esc(onPassword?.say ?? o.passwordError ?? ""),
+  })}</div>
+<p class="quiet" data-for="link">We email you a link and a code.<br>No password needed.</p>
+${buttons}
+</div>`, ' class="picker"')}`;
+  const help = up ? "" : `<div class="help"><a class="button" href="/forgot">Forgot password?</a></div>`;
+  return page(look, up ? "Sign up" : "Sign in", body, { wide: true, before: tabs(up, o.query), after: help });
+}
+
+export const signIn = (look: Look, o: Entry) => entry(look, false, o);
+export const signUp = (look: Look, o: Entry) =>
+  o.signUp ? entry(look, true, o)
+    : page(look, "Sign up", `${title("New accounts are closed")}<a class="button main" href="/sign-in${esc(o.query)}">Sign in</a>`, { before: tabs(true, o.query) });
+
+export const forgot = (look: Look, o: Form & { email?: string; error?: string; warnings?: Warning[] }) => {
+  const warned = o.warnings?.[0];
+  return page(look, "Forgot password", `${back("/sign-in", "sign in")}${title("Forgot your password?")}
+<p>We’ll email you a link to choose a new one.</p><p class="quiet">You don’t need it to get in: <a href="/sign-in?way=link">an email link</a> works too.</p>
+${form(o, "/forgot", `${warned ? hidden("warned", o.email ?? "") : ""}${emailField(o.email ?? "", { focus: true, invalid: !!o.error, note: warned ? emailNote(warned) : esc(o.error ?? "") })}
+<button class="button main"${warned ? ` name="accept" value="${esc(warned.id)}"` : ""}>${warned ? "Continue anyway" : "Send the link"}</button>`)}
+<p class="foot"><a href="/sign-up">Sign up</a></p>`);
+};
+
+export type CheckMail = Form & {
+  email: string;
+  purpose: "sign-in" | "sign-up" | "reset" | "confirm" | "common" | "prove";
+  error?: string; said?: string;
+  /** Where "Continue" leads, on the screen after a sign-up. */
+  onward?: string;
+  /** Right after a sign-up, the new user's id: going back to the form means signing out of it. */
+  leave?: string;
+};
+
+export function checkMail(look: Look, o: CheckMail) {
+  const { purpose } = o, to = `<strong>${esc(o.email)}</strong>`;
+  const from = o.leave ? form(o, "/sign-out", `${hidden("as", o.leave)}${hidden("then", "sign-up")}<button class="button back"><span aria-hidden="true">‹</span> Back to sign up</button>`)
+    : purpose === "confirm" || purpose === "prove" ? back("/account", "account")
+    : purpose === "sign-up" ? back("/sign-up", "sign up") : purpose === "reset" ? back("/forgot", "forgot password") : back("/sign-in", "sign in");
+  const told = {
+    common: `Many people use this password, so on a new device we also ask for a code. We sent it to ${to}, with a link. They work for 10 minutes.`,
+    reset: `If there is an account for ${to}, we sent it a link and a code to choose a new password. They work for 30 minutes.`,
+    "sign-in": `If there is an account for ${to}, we sent it a link and a code. They work for 10 minutes.`,
+    "sign-up": `We sent a link and a code to ${to}.`,
+    confirm: `We sent a link and a code to ${to}.`,
+    prove: `We sent a link and a code to ${to}.`,
+  }[purpose];
+  const onward = o.onward ? `<a class="button" href="${esc(o.onward)}">Continue</a>` : "";
+  return page(look, "Check your mail", `${from}${title("Check your mail")}
+<p>${told}</p>
+${status(o.said)}
+<p class="quiet" data-waiting="${purpose === "confirm" ? "confirm" : "step"}" role="status">Waiting for your click, or type the code.</p>
+${form(o, purpose === "confirm" ? "/account/confirm/code" : "/code", `${field({ name: "code", label: "Code", autocomplete: "one-time-code", focus: true, code: true, invalid: !!o.error, note: esc(o.error ?? "") })}
+<button class="button main">${purpose === "confirm" ? "Confirm email" : purpose === "sign-up" ? "Create account" : purpose === "reset" || purpose === "prove" ? "Continue" : "Sign in"}</button>`)}
+${form(o, "/resend", `<button class="button">Send again</button>`)}
+${purpose === "common" ? `<a class="button" href="/sign-in?way=link">Use another way</a>` : ""}${onward}`);
+}
+
+export const noAccount = (look: Look, o: Form & { email: string; error?: string }) =>
+  page(look, "No account yet", `${back("/sign-in", "sign in")}${title("No account yet")}
+<p>There is no account with this address yet: <strong>${esc(o.email)}</strong></p>${alert(o.error)}
+${form(o, "/create", `<button class="button main">Create account</button>`)}
+<a class="button" href="/sign-in?way=link">Use another address</a>`);
+
+export const whose = (look: Look, o: Form & { email: string }) =>
+  page(look, "This address has an account", `${back("/sign-in", "sign in")}${title("This address already has an account")}
+<p>An account with this address already exists, and nobody has confirmed it. If you made it, everything stays.</p>
+<p><strong>${esc(o.email)}</strong></p>
+${form(o, "/whose", `<button class="button main" name="mine" value="yes">It was me</button>`)}
+<p class="quiet">If you didn’t make it, its password and other ways in are removed and the account is yours.</p>
+${form(o, "/whose", `<button class="button" name="mine" value="no">It was someone else</button>`)}`);
+
+export const earlierWay = (look: Look, o: Form & { email: string; error?: string }) =>
+  page(look, "It was me", `${back("/sign-in", "sign in")}${title("Type the password you set")}
+${form(o, "/earlier", `<input type="email" autocomplete="username" value="${esc(o.email)}" hidden readonly>
+${field({ name: "password", label: "Password", type: "password", autocomplete: "current-password", focus: true, maxlength: 512, invalid: !!o.error, note: esc(o.error ?? "") })}
+<button class="button main">It was me</button>`)}`);
+
+export const newPassword = (look: Look, o: Form & { email: string; reset: boolean; error?: string; warning?: Warning; password?: string }) =>
+  page(look, "Choose a new password", `${back("/sign-in", "sign in")}${title("Choose a new password")}
+<p>For <strong>${esc(o.email)}</strong>.${o.reset ? " You’ll be signed out everywhere else." : " The old ways to sign in are removed."}</p>
+${form(o, "/new-password", `<input type="email" autocomplete="username" value="${esc(o.email)}" hidden readonly>
+${field({ name: "password", label: "New password", type: "password", autocomplete: "new-password", newPassword: true, focus: true, maxlength: 512, value: o.password, invalid: !!o.error, note: esc(o.warning?.say ?? o.error ?? "") })}
+${o.warning
+    ? `<button class="button main" name="choose" value="1">Choose another</button><button class="button" name="accept" value="${esc(o.warning.id)}">Continue anyway</button>`
+    : `<button class="button main">${o.reset ? "Save and sign in" : "Save password"}</button>`}
+${o.reset ? "" : `<button class="button" name="skip" value="1" formnovalidate>Skip</button>`}`)}`);
+
+/** The mailed link, before its script has handed the token in. Nothing changes by opening it. */
+export const linkOpened = (look: Look, o: Form) =>
+  page(look, "Your link", `<div data-link="${esc(o.token)}">${title("One moment")}<p class="quiet" role="status">Checking your link…</p>
+<noscript><p class="notice" role="alert">This page needs scripts. Type the code from the mail where you started.</p></noscript></div>`);
+
+/** What a link shows where it can't finish: the code to type in, or the sentence. Only the panel's inside. */
+export const linkCode = (code: string, open?: { name: string; address: string }) =>
+  `${title("Type this code where you started")}<p class="bigcode">${esc(code.slice(0, code.length >> 1))} ${esc(code.slice(code.length >> 1))}</p>
+${open ? `<a class="button main" href="${esc(open.address)}">Open ${esc(open.name)}</a>` : ""}
+<p>This link was not asked for in this browser, so it does not sign in here. If you did not ask for it, close this page.</p>`;
+
+export const linkSaid = (say: string) => `${title(say)}<a class="button main" href="/sign-in">Sign in</a><a class="button" href="/sign-up">Sign up</a>`;
+
+export const linkDone = (look: Look, text: string) => page(look, text, `${title(text)}<a class="button main" href="/account">Open your account</a>`);
+
+// --- the account -------------------------------------------------------------
+
+export type AccountView = {
+  user: string; name?: string; email?: string; email_unconfirmed?: string; password: boolean; only_way?: string;
+  devices: { session: string; label: string; app: string; used: number; current: boolean }[];
+  activity: { at: number; text: string }[];
+};
+
+const when = (at: number) => `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+export type AccountPage = Form & {
+  a: AccountView; home: string; notice?: string; nameError?: string; passwordError?: string; warning?: Warning; password?: string;
+};
+
+export function account(look: Look, o: AccountPage) {
+  const { a } = o, as = hidden("as", a.user), email = a.email ?? a.email_unconfirmed ?? "";
+  const address = a.email
+    ? `<p><strong>${esc(a.email)}</strong></p>`
+    : a.email_unconfirmed
+      ? `<p><strong>${esc(a.email_unconfirmed)}</strong> <span class="quiet">not confirmed yet</span></p>
+<p>Confirm your email. Until you do, whoever owns that mailbox can take this account.</p>${form(o, "/account/confirm", `${as}<button class="button">Send the confirmation mail</button>`)}`
+      : `<p class="quiet">No email address.</p>`;
+  const devices = a.devices.map((d) => `<li class="item"><span><strong>${esc(d.label)}</strong><br><span class="quiet">${d.current ? "This browser" : `Last used ${when(d.used)}`}</span></span>${d.current ? ""
+    : form(o, "/account/devices/end", `${as}${hidden("session", d.session)}<button class="button" aria-label="Sign out ${esc(d.label)}">Sign out</button>`)}</li>`).join("");
+  return page(look, "Your account", `<div hidden data-account="${esc(a.user)}"></div>${o.home === "/account" ? "" : back(o.home, look.company)}${title("Your account")}${status(o.notice)}${status(a.only_way)}
+<section class="stack" aria-label="Name">${form(o, "/account/name", `${as}${field({ name: "name", label: "Name", value: a.name ?? "", autocomplete: "name", maxlength: 64, note: esc(o.nameError ?? ""), invalid: !!o.nameError })}<button class="button">Save name</button>`)}</section>
+<section class="stack" aria-label="Email"><h2 class="heading">Email</h2>${address}</section>
+<section class="stack" aria-label="Password"><h2 class="heading">Password</h2>
+${form(o, "/account/password", `${as}<input type="email" autocomplete="username" value="${esc(email)}" hidden readonly>
+${field({ name: "password", label: a.password ? "New password" : "Password", type: "password", autocomplete: "new-password", newPassword: true, maxlength: 512, value: o.password, invalid: !!o.passwordError, note: esc(o.warning?.say ?? o.passwordError ?? "") })}
+${o.warning
+    ? `<button class="button main" name="choose" value="1">Choose another</button><button class="button" name="accept" value="${esc(o.warning.id)}">Continue anyway</button>`
+    : `<button class="button">${a.password ? "Change password" : "Set password"}</button>`}`)}</section>
+<section class="stack" aria-label="Devices"><h2 class="heading">Where you’re signed in</h2><ul class="plain">${devices}</ul></section>
+<section class="stack" aria-label="Recent activity"><h2 class="heading">Recent activity</h2>
+<ul class="plain">${a.activity.slice(0, 20).map((e) => `<li>${esc(e.text)}<br><span class="quiet">${when(e.at)}</span></li>`).join("")}</ul></section>
+<div class="stack">
+${form(o, "/sign-out", `${as}<input type="hidden" name="then" value="sign-in"><button class="button">Use another account</button>`)}
+${form(o, "/sign-out", `${as}<button class="button">Sign out</button>`)}
+${form(o, "/sign-out", `${as}<input type="hidden" name="everywhere" value="1"><button class="button">Sign out on all devices</button>`)}
+</div>`);
+}
+
+/** A fresh proof, before a change to the account (R-ACC-1). */
+export const prove = (look: Look, o: Form & { email: string; password: boolean; error?: string }) =>
+  page(look, "Confirm it’s you", `${back("/account", "account")}${title("Confirm it’s you")}
+<p><strong>${esc(o.email)}</strong></p>
+${o.password ? form(o, "/prove", `<input type="email" autocomplete="username" value="${esc(o.email)}" hidden readonly>
+${field({ name: "password", label: "Password", type: "password", autocomplete: "current-password", focus: true, maxlength: 512, invalid: !!o.error, note: esc(o.error ?? "") })}
+<button class="button main">Confirm</button>`) : ""}
+${form(o, "/prove", `<button class="button" name="mail" value="1">Email me a code</button>`)}`);
+
+export const stillIn = (look: Look, why: string) =>
+  page(look, "Still signed in", `${back("/account", "account")}${title("That device is still signed in.")}<p>${esc(why)}</p>`);
+
+export const unavailable = (look: Look) =>
+  page(look, "Please wait", `${title("We can't check your sign-in right now. Nothing is lost.")}<a class="button main" href="">Try again</a>`);

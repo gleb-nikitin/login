@@ -1,0 +1,151 @@
+// createLogin: the login inside the host. It answers its own requests and tells the host who a request is from.
+import { join } from "node:path";
+import { mkdirSync } from "node:fs";
+import type { Server } from "bun";
+import * as accounts from "./accounts";
+import * as activity from "./activity";
+import { api } from "./api";
+import * as changes from "./changes";
+import { changesForHost } from "./server";
+import type { Core } from "./core";
+import { openDb } from "./db";
+import { backup, folderBackups, opens, overdue, refusal as startRefusal, state } from "./db/backup";
+import { openKeys } from "./db/keys";
+import { compose } from "./letters";
+import { limitBook } from "./limits";
+import { openLog } from "./log";
+import { mailActions } from "./mail-actions";
+import { outbox } from "./mail";
+import { sessions } from "./sessions";
+import * as signIn from "./sign-in";
+import { check, type Hooks, type Settings } from "./settings";
+import { mailLink } from "./pages/mail-link";
+import { hostPort } from "./web/host";
+import { webPages } from "./web/kit";
+
+export type { Settings, Hooks } from "./settings";
+export { rememberSource } from "./web/kit";
+export type { HostChanges, HostUser } from "./server";
+
+export type Login = Awaited<ReturnType<typeof createLogin>>;
+export type Who =
+  | { signedOut: true }
+  | { signedOut?: false; user: string; session: string; name?: string; email?: string; emailUnconfirmed?: string };
+
+const minute = 60_000, day = 24 * 60 * minute;
+
+export type Options = {
+  now?: () => number;
+  timer?: boolean;
+  /** The host's own forms: where a signed-in user comes to, and one line per way beside the form. */
+  home?: string;
+  oneLine?: boolean;
+};
+
+export async function createLogin(given: Settings, hooks: Hooks, options: Options = {}) {
+  const settings = check(given, hooks), now = options.now ?? Date.now;
+  mkdirSync(settings.folder, { recursive: true, mode: 0o700 });
+  const keys = openKeys(settings.secretFile);
+  const file = join(settings.folder, "login.db");
+  const store = hooks.backups ?? folderBackups(settings.backupFolder!);
+  const why = await startRefusal(store, state(file));
+  if (why) throw new Error(why);
+
+  const db = openDb(file, now);
+  if (!db.meta("first_start_at")) db.tx(() => db.setMeta("first_start_at", db.now()));
+  const log = openLog(join(settings.folder, "log.db"), { days: settings.logDays, rows: settings.logRows }, now);
+  const core = {
+    db, keys, settings, hooks,
+    sessions: sessions(db, keys, settings.limits), limits: limitBook(db, keys, settings.limits), mails: mailActions(db, keys, settings.limits),
+  } as Core;
+  core.outbox = outbox(db, keys, {
+    decide: (step) => compose(core, step),
+    send: (letter) => hooks.sendMail(letter),
+    failed: (error) => console.error(`A mail was not sent and will be tried again: ${error instanceof Error ? error.name : "Error"}`),
+  });
+  const calls = api(core, log);
+  const host = settings.apps.find((a) => a.kind === "host");
+  const forms = host ? webPages(hostPort(core, calls, log, host, options)) : undefined;
+  const loginPage = mailLink(core, calls, log);
+
+  /** Mail to every operator, or to the contact while there is none. */
+  const warn = (letter: string) => db.tx(() => {
+    if (db.now() - Number(db.meta("warned_at") ?? 0) < 60 * minute) return;
+    db.setMeta("warned_at", db.now());
+    core.outbox.queue({ letter, to: settings.contact, expiresAt: db.now() + day });
+  });
+
+  let working: Promise<void> | null = null;
+  /** Everything that happens without a request. Safe with two copies running: every step is a conditional update. */
+  async function work(): Promise<void> {
+    await core.outbox.sendDue();
+    log.flush();
+    const everyMs = settings.backupMinutes * minute;
+    const made = await backup(db, settings.folder, store, everyMs);
+    if ("failed" in made) console.error(`A backup failed: ${made.failed instanceof Error ? made.failed.message : made.failed}`);
+    if ("old" in made || overdue(db, everyMs)) warn("backup-overdue");
+    if (db.now() - Number(db.meta("tidied_at") ?? 0) >= day) {
+      db.tx(() => db.setMeta("tidied_at", db.now()));
+      db.tx(() => {
+        core.sessions.prune();
+        core.limits.prune();
+        core.mails.prune();
+        core.outbox.prune();
+        activity.prune(db);
+        changes.prune(db);
+        signIn.prune(db);
+      });
+      log.prune();
+      if (db.meta("backup_ok_at") && !(await opens(settings.folder, store))) warn("backup-broken");
+    }
+  }
+  const tick = () => (working ??= work().finally(() => (working = null)));
+  const timer = options.timer === false ? undefined : setInterval(() => tick().catch((error) => console.error(error)), 1000);
+
+  const who = (user: string, session: string): Who => {
+    const a = accounts.get(db, user)!;
+    return {
+      user, session, ...(a.name ? { name: a.name } : {}),
+      ...(a.email ? (a.confirmedAt !== null ? { email: a.email } : { emailUnconfirmed: a.email }) : {}),
+    };
+  };
+  const hostApp = host?.name;
+  const hostAt = host ? new URL(host.address).hostname : undefined;
+
+  return {
+    /** First, before anything that reads or logs a request. null: this request is not for the login. */
+    async handle(req: Request, server?: Server<unknown>): Promise<Response | null> {
+      const url = new URL(req.url);
+      const answered = await calls.answer(req, server, url.pathname);
+      if (answered) return answered;
+      // The login's own host name shows only what a mail or a provider needs; the forms are on the host's address.
+      if (url.hostname === settings.loginHost && settings.loginHost !== hostAt) return loginPage(req, server);
+      return forms && url.hostname === hostAt ? forms(req, server) : null;
+    },
+    /** Who this request is from, by its access token or the host's own cookie. No waiting. */
+    who(req: Request): Who {
+      const token = req.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
+      const cookie = req.headers.get("cookie")?.match(/(?:^|;\s*)__Host-login=([^;]+)/)?.[1];
+      const found = token ? core.sessions.byAccess(token) : cookie && hostApp ? core.sessions.byCookie(cookie) : null;
+      return found ? who(found.account, found.id) : { signedOut: true };
+    },
+    /** Whether a pair `who` gave still holds (R-SEC-5). Starts nothing. */
+    live(pair: { user: string; session: string; used?: boolean }): Who {
+      const found = core.sessions.live(pair.user, pair.session);
+      if (found && pair.used) core.sessions.touch([found.id], found.app);
+      return found ? who(found.account, found.id) : { signedOut: true };
+    },
+    /** What happened to the host's users since a number (R-APP-3). */
+    changes: (after: string | null) => changesForHost(core, hostApp ?? "host", after),
+    /** For a host with a place of its own for the name (R-ACC-7). */
+    rename: (user: string, name: string) => db.tx(() => accounts.rename(db, user, name, "user")),
+    /** Sends what waits and does the chores, once. The timer calls it by itself. */
+    tick,
+    async stop(): Promise<void> {
+      if (timer) clearInterval(timer);
+      await working;
+      log.close();
+      db.close();
+    },
+  };
+}

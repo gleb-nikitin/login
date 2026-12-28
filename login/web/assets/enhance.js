@@ -1,0 +1,139 @@
+// What the pages do with scripts: the eye on a password, hints while typing, the mailed link, the waiting screen.
+const eye = (off) =>
+  `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>${off ? '<path d="M4 4l16 16"/>' : ""}</svg>`;
+
+// Passwords are shown unless hidden. The HTML says type="password" and gets it back before submit, so password managers still save and fill.
+for (const input of document.querySelectorAll('input[type="password"]')) {
+  let shown = true;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "reveal-button";
+  const set = () => {
+    input.type = shown ? "text" : "password";
+    button.title = shown ? "Hide password" : "Show password";
+    button.setAttribute("aria-label", button.title);
+    button.innerHTML = eye(shown);
+  };
+  button.onclick = () => { shown = !shown; set(); };
+  input.autocapitalize = "none";
+  input.spellcheck = false;
+  input.setAttribute("autocorrect", "off");
+  const box = document.createElement("div");
+  box.className = "reveal";
+  input.before(box);
+  box.append(input, button);
+  set();
+  if (input.autofocus) input.focus(); // moving the field drops focus
+  input.form.addEventListener("submit", () => (input.type = "password"));
+  addEventListener("pageshow", set);
+}
+
+// The hints come from the login, so the page holds no rule of its own (R-IN-4).
+const hinted = document.querySelector("input[data-hint], input[data-email]")
+  ? fetch("/login-assets/hints.json").then((r) => r.json()).catch(() => null)
+  : Promise.resolve(null);
+
+hinted.then((hints) => {
+  if (!hints) return;
+  const common = new Set(hints.password.common);
+  for (const input of document.querySelectorAll("input[data-hint]")) {
+    const note = document.getElementById(`${input.id}-note`);
+    const judge = () => {
+      const v = input.value.normalize("NFC");
+      const text = !v ? "" : [...v].length <= 4 || common.has(v.toLowerCase()) ? hints.password.say_common : [...v].length < hints.password.short_below ? hints.password.say_short : "";
+      if (note.textContent !== text) note.textContent = text;
+      input.removeAttribute("aria-invalid");
+    };
+    input.addEventListener("input", judge);
+    if (input.value && !note.textContent) judge();
+  }
+  const doubt = (address) => {
+    const at = address.lastIndexOf("@"), domain = address.slice(at + 1).toLowerCase();
+    const meant = at > 0 && Object.hasOwn(hints.email.slips, domain) ? hints.email.slips[domain] : undefined;
+    if (meant) return { text: hints.email.say_slip.replace("{domain}", meant), use: address.slice(0, at + 1) + meant };
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(address)) return { text: hints.email.say_shape };
+  };
+  // An address is looked at as soon as its field is left. It only warns; nothing is held up.
+  for (const input of document.querySelectorAll("input[data-email]")) {
+    const note = document.getElementById(`${input.id}-note`);
+    let about = note.textContent ? input.value.trim() : null;
+    input.addEventListener("blur", () => {
+      const address = input.value.trim();
+      if (!address || address === about) return;
+      about = address;
+      const d = doubt(address);
+      note.textContent = d?.use ? "" : d?.text ?? "";
+      if (!d?.use) return;
+      const use = document.createElement("button");
+      use.type = "button";
+      use.className = "as-link";
+      use.dataset.use = d.use;
+      use.textContent = d.text;
+      note.append(use);
+    });
+    input.addEventListener("input", () => {
+      if (input.value.trim() === about) return;
+      about = null;
+      note.textContent = "";
+      input.removeAttribute("aria-invalid");
+    });
+  }
+});
+
+// "Continue anyway" was about the address as it stood.
+for (const button of document.querySelectorAll("button.kept")) {
+  const input = button.form.querySelector("input[data-email]");
+  input?.addEventListener("input", () => button.classList.toggle("stale", input.value.trim().toLowerCase() !== button.dataset.kept.trim().toLowerCase()));
+}
+addEventListener("click", (e) => {
+  const use = e.target.closest("[data-use]");
+  if (!use) return;
+  e.preventDefault();
+  const input = use.closest(".fieldbox").querySelector("input[data-email]");
+  input.value = use.dataset.use;
+  input.dispatchEvent(new Event("input"));
+  input.focus();
+});
+
+// The picked way is shown selected; the radio itself is then not needed on screen.
+document.documentElement.classList.add("js");
+for (const radio of document.querySelectorAll(".ways input"))
+  radio.addEventListener("change", () => { for (const r of radio.form.querySelectorAll(".ways input")) r.parentElement.classList.toggle("selected", r.checked); });
+
+// The waiting screen moves on by itself once the mailed link is used in this browser.
+const waiting = document.querySelector("[data-waiting]");
+if (waiting) {
+  const timer = setInterval(async () => {
+    const answer = await fetch(`/waiting?for=${waiting.dataset.waiting}`).then((r) => r.text()).catch(() => "");
+    if (answer !== "done") return;
+    clearInterval(timer);
+    location.assign("/continue");
+  }, 3000);
+}
+
+// A mailed link: the token stands behind the "#", leaves the address bar at once and goes in by a request of this page (R-MAIL-3).
+const link = document.querySelector("[data-link]");
+if (link) {
+  const token = location.hash.slice(1);
+  history.replaceState(null, "", location.pathname);
+  fetch(location.pathname, { method: "POST", body: new URLSearchParams({ form: link.dataset.link, token }) })
+    .then((r) => r.json())
+    .then((answer) => {
+      if (answer.next) return location.replace(answer.next);
+      link.innerHTML = answer.panel;
+    })
+    .catch(() => (link.textContent = "Something went wrong. Open the link from your mail again."));
+}
+
+// A tab that comes to the front asks in the background, and covers itself only if the account ended or changed (R-SES-9).
+const shown = document.querySelector("[data-account]");
+if (shown) {
+  document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState !== "visible") return;
+    const now = await fetch("/waiting?for=account").then((r) => r.text()).catch(() => "unsure");
+    if (now === "unsure" || now === shown.dataset.account) return;
+    const panel = document.querySelector(".card");
+    panel.innerHTML = '<p class="notice" role="alert">You switched accounts. Reload this page.</p><button class="button main">Reload</button>';
+    panel.querySelector("button").onclick = () => location.reload();
+  });
+}

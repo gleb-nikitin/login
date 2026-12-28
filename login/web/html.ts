@@ -1,0 +1,61 @@
+// The pieces every page is made of: the frame around it, a field with room under it, buttons back, escaping.
+
+export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+export type Look = {
+  /** The name people see in the tab's title. */
+  company: string;
+  /** The same list beside the form in one line per button, if the project sets it. */
+  oneLine?: boolean;
+};
+
+export const ASSETS = "/login-assets/";
+
+export function page(look: Look, title: string, body: string, opts: { wide?: boolean; before?: string; after?: string } = {}) {
+  return `<!doctype html>
+<html lang="en"${look.oneLine ? ' data-ways="one-line"' : ""}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)} · ${esc(look.company)}</title>
+<link rel="stylesheet" href="${ASSETS}login.css">
+<link rel="icon" href="data:,">
+<script type="module" src="${ASSETS}enhance.js"></script>
+</head>
+<body>
+<main class="wrap ${opts.wide ? "wide" : "narrow"}">
+${opts.before ?? ""}
+<div class="card">
+${body}
+</div>
+${opts.after ?? ""}
+</main>
+</body>
+</html>`;
+}
+
+/** Every page past the sign-in and sign-up forms has one, and it says where it goes. */
+export const back = (href: string, where: string) => `<a class="button back" href="${esc(href)}"><span aria-hidden="true">‹</span> Back to ${esc(where)}</a>`;
+
+export const status = (text?: string) => (text ? `<p class="notice" role="status">${esc(text)}</p>` : "");
+export const alert = (text?: string) => (text ? `<p class="notice" role="alert">${esc(text)}</p>` : "");
+export const hidden = (name: string, value: string) => `<input type="hidden" name="${esc(name)}" value="${esc(value)}">`;
+export const title = (text: string) => `<h1 class="heading">${esc(text)}</h1>`;
+
+type FieldOptions = {
+  name: string; label: string; type?: "password"; value?: string; autocomplete?: string; focus?: boolean; email?: boolean; code?: boolean;
+  newPassword?: boolean; required?: boolean; maxlength?: number;
+  /** What is wrong with it, or worth a second look. Already HTML. */
+  note?: string; invalid?: boolean;
+};
+
+/** Every field keeps one line of room under it, so a warning moves nothing. */
+export function field(o: FieldOptions) {
+  const extra = o.email ? ' inputmode="email" autocapitalize="none" spellcheck="false" data-email' : o.code ? ' inputmode="numeric"' : "";
+  return `<div class="fieldbox"><label for="${o.name}">${esc(o.label)}</label>
+<input class="input${o.code ? " code" : ""}" id="${o.name}" name="${o.name}" type="${o.type ?? "text"}" value="${esc(o.value ?? "")}" autocomplete="${o.autocomplete ?? "off"}"${o.required ? " required" : ""}${o.focus ? " autofocus" : ""}${o.maxlength ? ` maxlength="${o.maxlength}"` : ""}${o.invalid ? ' aria-invalid="true"' : ""}${o.newPassword ? " data-hint" : ""} aria-describedby="${o.name}-note"${extra}>
+<div class="message" id="${o.name}-note" aria-live="polite">${o.note ?? ""}</div></div>`;
+}
+
+export const emailField = (value: string, o: Partial<FieldOptions> = {}) =>
+  field({ name: "email", label: "Email", value, autocomplete: "username", email: true, ...o });

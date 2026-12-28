@@ -1,0 +1,56 @@
+// The text of every mail. A waiting row says which; what it says is decided when it is sent (R-IN-3).
+import * as accounts from "./accounts";
+import type { Core } from "./core";
+import type { Letter, Step } from "./mail";
+
+/** In the mail the digits stand in two groups; copied, they are one number (R-MAIL-5). */
+const grouped = (code: string) => `${code.slice(0, 4)}\u2009${code.slice(4)}`;
+const forHowLong: Record<string, string> = { reset: "30 minutes", confirm: "24 hours" };
+
+/** https on a real domain. A name under .localhost is served as the host is: plain HTTP on its port. */
+function loginOrigin({ settings }: Core): string {
+  const host = settings.apps.find((a) => a.kind === "host");
+  if (!settings.loginHost.endsWith(".localhost") || !host) return `https://${settings.loginHost}`;
+  const { protocol, port } = new URL(host.address);
+  return `${protocol}//${settings.loginHost}${port ? `:${port}` : ""}`;
+}
+
+/** Where a link of this app leads. The token stands behind a `#`, so no server gets it with the address (R-MAIL-3). */
+function linkFor(core: Core, appName: string, token: string): string {
+  const app = core.settings.apps.find((a) => a.name === appName);
+  const own = app && "address" in app ? `${app.address.replace(/\/$/, "")}/mail-link` : undefined;
+  // A mail can only carry a web address: an app's own scheme is opened by the button on the login's page.
+  const claimed = app?.returns?.find((r) => r.startsWith("https://"));
+  return `${claimed ?? own ?? `${loginOrigin(core)}/mail-link`}#${token}`;
+}
+
+export function compose(core: Core, step: Step): Letter | null {
+  const { company, contact } = core.settings, data = step.data as { token?: string; code?: string; purpose?: string; app?: string; why?: string; label?: string };
+  const account = accounts.byEmail(core.db, step.to);
+  const letter = (subject: string, ...lines: string[]): Letter => ({ to: step.to, subject, text: `${lines.join("\n\n")}\n\n${company}\n` });
+  if (step.letter === "new-device")
+    return letter(`A new sign-in to your ${company} account`, `Signed in on ${data.label}.`,
+      `Not you? Open your account, choose “Secure my account”, or write to ${contact}.`);
+  if (step.letter === "password-changed")
+    return letter("Password changed", `The password of your ${company} account was changed.`,
+      `Not you? Open your account, choose “Secure my account”, or write to ${contact}.`);
+  if (step.letter === "backup-overdue" || step.letter === "backup-broken")
+    return letter("Backups need you", step.letter === "backup-broken" ? "The newest backup cannot be opened." : "No backup has arrived. Check the backup place and the server's output.");
+  if (step.letter !== "code") return null;
+
+  // With sign-up closed, an address without an account gets nothing.
+  if (!account && !core.settings.signUp) return null;
+  const use = [
+    `Code: ${grouped(data.code!)}`,
+    `Or open the link: ${linkFor(core, data.app!, data.token!)}`,
+    `Both work once, for ${forHowLong[data.purpose!] ?? "10 minutes"}. If you did not ask, ignore this mail.`,
+  ];
+  if (data.why === "common")
+    return letter("Your sign-in code", "Someone used your password on a new device. Not you? Change it.", ...use);
+  if (data.purpose === "confirm")
+    return letter("Confirm your email", ...use, "You did not sign up? Sign in with this address and the account is yours.");
+  if (!account && data.purpose !== "create")
+    return letter("Your sign-in code", "There is no account with this address yet.", ...use);
+  if (data.purpose === "reset") return letter("Choose a new password", ...use);
+  return letter(data.purpose === "create" ? "Finish creating your account" : "Your sign-in code", ...use);
+}

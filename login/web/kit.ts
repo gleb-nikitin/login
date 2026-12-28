@@ -1,0 +1,500 @@
+// The web kit's pages: what each address shows and which call a form makes. It holds no rule; the login decides.
+import type { Server } from "bun";
+import { timingSafeEqual, randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { hints, warnings, type Warning } from "../hints";
+import type { Answer } from "../say";
+import { ASSETS, type Look } from "./html";
+import * as view from "./views";
+
+/** Who is at the browser, as far as a call needs it. */
+export type Person = { network: string; agent: string; device?: string };
+/** A signed-in browser. `ref` is what the port needs for a call inside the account. */
+export type Held = { user: string; session: string; name?: string; email?: string; emailUnconfirmed?: string; ref: unknown };
+export type Signed = Record<string, unknown> & { user: string; session: string };
+
+/** Where the calls go and where a browser's sign-in is kept: in the host's process, or over the network. */
+export type Port = {
+  look: Look;
+  /** This app's own address, such as https://app.company.com. */
+  origin: string;
+  /** The page a signed-in user comes to. */
+  home: string;
+  network(req: Request, server?: Server<unknown>): string;
+  call(path: string, body: object, person: Person, held: Held | null): Promise<{ answer: Answer; device?: string }>;
+  /** The sign-in behind the cookie. `gone` is a sentence to show once. `unsure`: the login can't be asked just now. */
+  held(cookie: string): Promise<Held | { gone?: string; unsure?: boolean }>;
+  /** Keeps a new session and returns what the browser's cookie holds. */
+  keep(session: Signed, person: Person): string | Promise<string>;
+  /**
+   * Returns a sentence for the user while the login has not yet confirmed it (R-SES-7). `held` is null while the
+   * login can't be asked who is here: the sign-out is noted and sent later.
+   */
+  signOut(held: Held | null, cookie: string, everywhere: boolean, person: Person): Promise<string | void>;
+  /** One row in the log for a page or a form of the login, by a fixed name (R-LOG-1). Only the host can write it. */
+  seen?(name: string, status: number, ms: number): void;
+  /** A link of the login's own, opened here, that belongs to another app. */
+  openLink?: (token: string) => { name: string; address: string } | undefined;
+};
+
+const COOKIE = { session: "__Host-login", device: "__Host-login-device", form: "__Host-login-form", step: "__Host-login-step", note: "__Host-login-note", source: "__Host-login-source" };
+const minute = 60, year = 365 * 24 * 60 * minute;
+
+/** What a sign-in under way needs from one page to the next. Kept by the browser that began it. */
+type Step = {
+  signIn?: string; email?: string; next?: string;
+  /** The account was made just now, by this sign-up. */
+  fresh?: boolean;
+  purpose?: "sign-in" | "sign-up" | "reset" | "confirm" | "common" | "prove";
+};
+
+/** A path of this same app and nothing else (R-WEB-4). */
+export const safeNext = (next: string | null | undefined): string | undefined =>
+  next && /^\/(?![/\\])[^\\\s]*$/.test(next) ? next : undefined;
+
+const headersOf = (referrer: "no-referrer" | "same-origin") => ({
+  "content-type": "text/html; charset=utf-8",
+  "cache-control": "no-store",
+  "referrer-policy": referrer,
+  "x-frame-options": "DENY",
+  "x-content-type-options": "nosniff",
+  "content-security-policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+});
+
+export function parseCookies(req: Request): Record<string, string> {
+  const found: Record<string, string> = {};
+  for (const part of (req.headers.get("cookie") ?? "").split(";")) {
+    const at = part.indexOf("=");
+    // Only the exact name counts (R-SEC-3); the first of two is the browser's most specific.
+    if (at > 0) found[part.slice(0, at).trim()] ??= part.slice(at + 1).trim();
+  }
+  return found;
+}
+export const sessionCookie = (req: Request) => parseCookies(req)[COOKIE.session];
+
+const SOURCE = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "referrer"] as const;
+/** The tags of this address and where the visitor came from, or nothing. */
+function tagsOf(req: Request, params: URLSearchParams, own: string): Record<string, string> {
+  const source = Object.fromEntries(SOURCE.flatMap((k) => (params.get(k) ? [[k, params.get(k)!.slice(0, 200)]] : [])));
+  const from = req.headers.get("referer");
+  if (req.method === "GET" && !source.referrer && from && URL.parse(from) && new URL(from).origin !== own) source.referrer = new URL(from).origin;
+  return source;
+}
+/**
+ * For a project's landing pages (R-SRC-1): the `set-cookie` that keeps the first visit's tags until the sign-up, or null if there is
+ * nothing to keep. Nothing is stored for a visitor unless the project calls this.
+ */
+export function rememberSource(req: Request): string | null {
+  const url = new URL(req.url);
+  if (parseCookies(req)[COOKIE.source]) return null;
+  const source = tagsOf(req, url.searchParams, url.origin);
+  return Object.keys(source).length ? setCookie(COOKIE.source, pack(source), 90 * 24 * 60 * minute) : null;
+}
+const setCookie = (name: string, value: string, maxAge: number) =>
+  `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+const pack = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+const unpack = <T>(value: string | undefined): T | null => {
+  try {
+    return value ? (JSON.parse(Buffer.from(value, "base64url").toString()) as T) : null;
+  } catch {
+    return null;
+  }
+};
+const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+const PAGES = new Set([
+  "/sign-in", "/sign-up", "/create-account", "/forgot", "/check-mail", "/code", "/resend", "/waiting", "/continue", "/create", "/whose",
+  "/earlier", "/new-password", "/mail-link", "/account", "/account/name", "/account/confirm", "/account/confirm/code", "/account/password",
+  "/account/devices/end", "/prove", "/sign-out",
+]);
+
+/** The script and the style the pages use, all from this server. */
+export async function asset(path: string): Promise<Response | null> {
+  if (!path.startsWith(ASSETS)) return null;
+  const name = path.slice(ASSETS.length);
+  if (name === "hints.json") return Response.json(hints(), { headers: { "cache-control": "max-age=3600" } });
+  const file = Bun.file(join(import.meta.dir, "assets", name));
+  if (!/^[\w-]+\.(css|js)$/.test(name) || !(await file.exists())) return new Response("Not found", { status: 404 });
+  return new Response(file, { headers: { "cache-control": "max-age=3600", "x-content-type-options": "nosniff" } });
+}
+
+export function webPages(port: Port) {
+  const own = new URL(port.origin).origin;
+
+  async function logged(req: Request, server?: Server<unknown>): Promise<Response | null> {
+    const started = performance.now(), path = new URL(req.url).pathname;
+    const response = await serve(req, server);
+    // The names are those of PAGES, never the address as it came; the waiting screen's polls are not pages.
+    if (response && PAGES.has(path) && path !== "/waiting")
+      port.seen?.(`${req.method === "POST" ? "form" : "page"} ${path}`, response.status, performance.now() - started);
+    return response;
+  }
+
+  async function serve(req: Request, server?: Server<unknown>): Promise<Response | null> {
+    const url = new URL(req.url), path = url.pathname;
+    if (path.startsWith(ASSETS)) return asset(path);
+    if (!PAGES.has(path)) return null;
+    const get = req.method === "GET" || req.method === "HEAD";
+    if (!get && req.method !== "POST") return new Response("Not allowed", { status: 405 });
+    const jar = parseCookies(req);
+    const out: string[] = [];
+    const put = (name: string, value: string, maxAge: number) => out.push(setCookie(name, value, maxAge));
+    const drop = (name: string) => put(name, "", 0);
+    const formToken = jar[COOKIE.form] || randomBytes(18).toString("base64url");
+    if (!jar[COOKIE.form]) put(COOKIE.form, formToken, 24 * 60 * minute);
+
+    const respond = (body: string | null, status: number, headers: Record<string, string>) => {
+      const all = new Headers(headers);
+      for (const cookie of out) all.append("set-cookie", cookie);
+      return new Response(body, { status, headers: all });
+    };
+    const html = (text: string, status = 200) => respond(text, status, headersOf(path === "/mail-link" ? "no-referrer" : "same-origin"));
+    const go = (location: string) => respond(null, 303, { location, "cache-control": "no-store" });
+    const plain = (text: string, status = 200) => respond(text, status, { "content-type": "text/plain", "cache-control": "no-store" });
+
+    // A form is taken only from this app's own page, with the token that page was given (R-SEC-3).
+    const data = get ? new URLSearchParams() : new URLSearchParams(await req.text());
+    const val = (name: string) => data.get(name) ?? "";
+    if (!get && (req.headers.get("origin") !== own || !jar[COOKIE.form] || !same(val("form"), jar[COOKIE.form]!))) {
+      return plain("This request was refused. Reload the page and try again.", 403);
+    }
+
+    const person: Person = { network: port.network(req, server), agent: req.headers.get("user-agent") ?? "", device: jar[COOKIE.device] };
+    const cookie = jar[COOKIE.session];
+    let held: Held | null = null, gone: string | undefined, unsure = false;
+    if (cookie) {
+      const found = await port.held(cookie);
+      if ("user" in found) held = found;
+      else {
+        unsure = !!found.unsure;
+        gone = found.gone;
+        if (!unsure) drop(COOKIE.session);
+      }
+    }
+    const step = unpack<Step>(jar[COOKIE.step]) ?? {};
+    const keepStep = (s: Step) => put(COOKIE.step, pack(s), 30 * minute);
+    const note = unpack<{ say: string }>(jar[COOKIE.note])?.say;
+    const say = (text: string) => put(COOKIE.note, pack({ say: text }), 5 * minute);
+    if (note && get && path !== "/waiting") drop(COOKIE.note);
+
+    const call = async (at: string, body: object) => {
+      const { answer, device } = await port.call(at, body, person, held);
+      if (device) {
+        put(COOKIE.device, device, year);
+        person.device = device;
+      }
+      return answer;
+    };
+
+    // --- what an answer leads to ---
+    const home = () => step.next ?? port.home;
+    /** The session an answer carries goes into the cookie; whoever was signed in here before is replaced (R-SES-8). */
+    const signedIn = async (session: Signed) => {
+      if (cookie && held && held.session !== session.session) await port.signOut(held, cookie, false, person);
+      put(COOKIE.session, await port.keep(session, person), 180 * 24 * 60 * minute);
+      drop(COOKIE.step);
+    };
+    /** Where an answer that is not a refusal goes. null: the page that made the call shows it itself. */
+    async function lead(answer: Answer, at: Step): Promise<string | null> {
+      if ("done" in answer) {
+        const done = answer.done as { session?: Signed & { offer?: string; said?: string; email_unconfirmed?: string }; proved?: string };
+        if (done.session) {
+          await signedIn(done.session);
+          if (done.session.offer === "confirm_email") {
+            keepStep({ purpose: "confirm", email: done.session.email_unconfirmed ?? at.email, next: at.next, fresh: true });
+            return "/check-mail";
+          }
+          if (done.session.said) {
+            say(done.session.said);
+            return "/account";
+          }
+          return at.next ?? port.home;
+        }
+        drop(COOKIE.step);
+        if (done.proved) say("Confirmed. Make your change now.");
+        return done.proved ? "/account" : null;
+      }
+      if (!("ask" in answer)) return null;
+      const next: Step = { ...at, signIn: answer.signIn ?? at.signIn };
+      if (answer.ask === "code") {
+        if (answer.why === "common_password") next.purpose = "common";
+        keepStep(next);
+        return "/check-mail";
+      }
+      const pages: Record<string, string> = { create: "/create", whose: "/whose", earlier_way: "/earlier", new_password: "/new-password", fresh_proof: "/prove" };
+      const to = pages[answer.ask];
+      if (!to) return null;
+      if (answer.ask !== "fresh_proof") keepStep(next);
+      return to;
+    }
+    const refusalOf = (answer: Answer) => ("no" in answer ? answer : null);
+    const warningsOf = (answer: Answer) => ("ask" in answer && answer.ask === "accept" ? (answer.warnings as Warning[]) : undefined);
+
+    // --- the two forms ---
+    // What the first visit brought wins, if the project kept it; else what this address carries.
+    const sourceFrom = (params: URLSearchParams) => unpack<Record<string, string>>(jar[COOKIE.source]) ?? tagsOf(req, params, own);
+    const query = () => {
+      const keep = new URLSearchParams(url.search);
+      keep.delete("way");
+      const text = keep.toString();
+      return text ? `?${text}` : "";
+    };
+    const entryBase = async (params: URLSearchParams) => {
+      const ways = await call("/api/ways", {});
+      return {
+        token: formToken, query: query(), source: sourceFrom(params),
+        signUp: "done" in ways ? ways.done.signUp !== false : true,
+      };
+    };
+
+    if (path === "/sign-in" || path === "/sign-up" || path === "/create-account") {
+      const up = path !== "/sign-in", show = up ? view.signUp : view.signIn;
+      const next = safeNext(url.searchParams.get("next"));
+      if (get) {
+        if (held) return go(next ?? port.home);
+        if (unsure) return html(view.unavailable(port.look), 503);
+        // Where to go after, kept for the mailed link and the code.
+        if (next) keepStep({ next });
+        else if (step.signIn || step.next) drop(COOKIE.step);
+        return html(show(port.look, { ...(await entryBase(url.searchParams)), email: url.searchParams.get("email") ?? "", way: url.searchParams.get("way") ?? "", notice: gone ?? note }));
+      }
+      const way = val("way") === "link" ? "link" : "password";
+      const email = (val("use") || val("email")).trim(), password = val("password");
+      const source = sourceFrom(data), base = await entryBase(data);
+      const again = async (more: Partial<view.Entry>, status = 422) => html(show(port.look, { ...base, way, email, password, ...more }), status);
+      if (val("use")) return again({}, 200);
+      if (val("choose")) return again({ password: "" }, 200);
+      if (!email) return again({ emailError: "Enter your email address." });
+      const after = safeNext(url.searchParams.get("next")) ?? step.next;
+      const at: Step = { email, next: after, purpose: up ? "sign-up" : "sign-in" };
+      let answer: Answer;
+      if (up) {
+        // "Continue anyway" was about the address it was said of.
+        const accept = val("accept").split(" ").filter((id) => id && (id !== "doubtful_email" || val("warned") === email));
+        answer = await call("/api/sign-up", { email, ...(way === "password" && password ? { password } : {}), accept, source });
+      } else if (way === "link" || !password) {
+        answer = await call("/api/sign-in/code", { email, purpose: "sign-in", source });
+      } else {
+        answer = await call("/api/sign-in/password", { email, password, source });
+      }
+      const to = await lead(answer, at);
+      if (to) return go(to);
+      const warnings = warningsOf(answer);
+      if (warnings) return again({ warnings }, 200);
+      const no = refusalOf(answer);
+      return again({
+        ...(no?.field === "password" ? { passwordError: no.say, password: no.no === "wrong" ? "" : password } : { emailError: no?.say }),
+      }, no?.no === "limit" ? 429 : 422);
+    }
+
+    if (path === "/forgot") {
+      if (get) return html(view.forgot(port.look, { token: formToken, email: url.searchParams.get("email") ?? "" }));
+      const email = (val("use") || val("email")).trim();
+      if (val("use") || !email) return html(view.forgot(port.look, { token: formToken, email, error: email ? undefined : "Enter your email address." }), email ? 200 : 422);
+      // This call has no warnings of its own.
+      const doubts = warnings(email, undefined).filter((w) => !(val("accept").includes(w.id) && val("warned") === email));
+      if (doubts.length) return html(view.forgot(port.look, { token: formToken, email, warnings: doubts }));
+      const answer = await call("/api/sign-in/code", { email, purpose: "reset" });
+      const to = await lead(answer, { email, purpose: "reset" });
+      return to ? go(to) : html(view.forgot(port.look, { token: formToken, email, error: refusalOf(answer)?.say }), 422);
+    }
+
+    // --- the steps of a sign-in ---
+    const checkMail = (more: { error?: string; said?: string } = {}, status = 200) =>
+      html(view.checkMail(port.look, {
+        token: formToken, email: step.email ?? "", purpose: step.purpose ?? "sign-in",
+        onward: step.purpose === "confirm" ? "/continue" : undefined,
+        leave: step.purpose === "confirm" && step.fresh ? held?.user : undefined, ...more,
+      }), status);
+    const signInAgain = () => {
+      drop(COOKIE.step);
+      return go("/sign-in");
+    };
+
+    if (path === "/check-mail") {
+      if (step.purpose === "confirm") return held ? (held.email ? go("/continue") : checkMail({ said: note })) : signInAgain();
+      return step.signIn ? checkMail({ said: note }) : go(held ? port.home : "/sign-in");
+    }
+    if (path === "/waiting" && url.searchParams.get("for") === "account") return plain(held?.user ?? (unsure ? "unsure" : "ended"));
+    if (path === "/waiting") {
+      const done = url.searchParams.get("for") === "confirm" ? !!held?.email : !!held && !jar[COOKIE.step];
+      return plain(done ? "done" : "wait");
+    }
+    if (path === "/continue") {
+      drop(COOKIE.step);
+      return go(held ? home() : "/sign-in");
+    }
+    if (path === "/code" || path === "/resend") {
+      if (get) return go("/check-mail");
+      if (path === "/resend" && step.purpose === "confirm") {
+        const answer = await call("/api/account/confirm", {});
+        if (refusalOf(answer)) return checkMail({ error: refusalOf(answer)!.say }, 429);
+        say("Sent again. Only the newest mail works.");
+        return go("/check-mail");
+      }
+      if (!step.signIn) return signInAgain();
+      const answer = path === "/code"
+        ? await call("/api/code", { signIn: step.signIn, code: val("code") })
+        : await call("/api/sign-in/code", { signIn: step.signIn });
+      const to = await lead(answer, step);
+      if (to && path === "/resend") say("Sent again. Only the newest mail works.");
+      if (to) return go(to);
+      const no = refusalOf(answer);
+      return checkMail({ error: no?.say }, no?.no === "limit" ? 429 : 422);
+    }
+
+    if (path === "/create") {
+      if (!step.signIn) return signInAgain();
+      const o = { token: formToken, email: step.email ?? "" };
+      if (get) return html(view.noAccount(port.look, o));
+      const answer = await call("/api/sign-in/create", { signIn: step.signIn });
+      const to = await lead(answer, step);
+      return to ? go(to) : html(view.noAccount(port.look, { ...o, error: refusalOf(answer)?.say }), 422);
+    }
+    if (path === "/whose") {
+      if (!step.signIn) return signInAgain();
+      if (get) return html(view.whose(port.look, { token: formToken, email: step.email ?? "" }));
+      const answer = await call("/api/sign-in/whose", { signIn: step.signIn, mine: val("mine") === "yes" });
+      const to = await lead(answer, step);
+      if (to) return go(to);
+      if (refusalOf(answer)) say(refusalOf(answer)!.say);
+      return signInAgain();
+    }
+    if (path === "/earlier") {
+      if (!step.signIn) return signInAgain();
+      const o = { token: formToken, email: step.email ?? "" };
+      if (get) return html(view.earlierWay(port.look, o));
+      const answer = await call("/api/sign-in/password", { signIn: step.signIn, password: val("password") });
+      const to = await lead(answer, step);
+      return to ? go(to) : html(view.earlierWay(port.look, { ...o, error: refusalOf(answer)?.say }), 422);
+    }
+    if (path === "/new-password") {
+      if (!step.signIn) return signInAgain();
+      const o = { token: formToken, email: step.email ?? "", reset: step.purpose === "reset" };
+      if (get || val("choose")) return html(view.newPassword(port.look, o));
+      const password = val("password"), accept = val("accept").split(" ").filter(Boolean);
+      if (!val("skip") && !password) return html(view.newPassword(port.look, { ...o, error: "Enter a password." }), 422);
+      const answer = await call("/api/sign-in/new-password", val("skip") ? { signIn: step.signIn, skip: true } : { signIn: step.signIn, password, accept });
+      const warning = warningsOf(answer)?.[0];
+      if (warning) return html(view.newPassword(port.look, { ...o, password, warning }));
+      const to = await lead(answer, step);
+      return to ? go(to) : html(view.newPassword(port.look, { ...o, error: refusalOf(answer)?.say }), 422);
+    }
+
+    if (path === "/mail-link") {
+      if (get) return html(view.linkOpened(port.look, { token: formToken }));
+      const token = val("token");
+      const answer = await call("/api/link", { token, ...(step.signIn ? { signIn: step.signIn } : {}) });
+      const reply = (body: { next: string } | { panel: string }) => respond(JSON.stringify(body), 200, { ...headersOf("no-referrer"), "content-type": "application/json" });
+      if ("ask" in answer && answer.ask === "show_code") return reply({ panel: view.linkCode(answer.code!, port.openLink?.(token)) });
+      if ("no" in answer) return reply(held ? { next: port.home } : { panel: view.linkSaid(answer.say) });
+      const to = await lead(answer, step);
+      if (to) return reply({ next: to });
+      say("Email confirmed.");
+      drop(COOKIE.step);
+      return reply({ next: "/account" });
+    }
+
+    // --- the account ---
+    if (path === "/sign-out") {
+      if (get) return go("/account");
+      if (held && val("as") !== held.user) return switched();
+      // While nobody can tell who is here, the cookie's sign-in is still the one to end.
+      const pending = cookie && (held || unsure) ? await port.signOut(held, cookie, !!val("everywhere"), person) : undefined;
+      drop(COOKIE.session);
+      drop(COOKIE.step);
+      const then = val("then");
+      if (pending) say(pending);
+      else if (then === "sign-up") say("Signed out. Your new account is kept.");
+      else if (then !== "sign-in") say(val("everywhere") ? "Signed out on all devices." : "You’re signed out.");
+      return go(then === "sign-up" ? "/sign-up" : "/sign-in");
+    }
+    function switched() {
+      say("You switched accounts. Reload this page.");
+      return go("/account");
+    }
+    if (unsure) return html(view.unavailable(port.look), 503);
+    if (!held) {
+      if (gone) say(gone);
+      return go(path === "/account" ? "/sign-in?next=%2Faccount" : "/sign-in");
+    }
+    if (!get && path !== "/prove" && path !== "/account/confirm/code" && val("as") !== held.user) return switched();
+
+    const account = async (more: Partial<view.AccountPage> = {}, status = 200) => {
+      const answer = await call("/api/account", {});
+      if (!("done" in answer)) return signInAgain();
+      return html(view.account(port.look, { token: formToken, a: answer.done.account as view.AccountView, home: port.home, notice: note, ...more }), status);
+    };
+
+    if (path === "/account") return account();
+    if (path === "/prove") {
+      const email = held.email ?? held.emailUnconfirmed ?? "";
+      const o = { token: formToken, email };
+      const begin = async () => {
+        const answer = await call("/api/account/prove", {});
+        if (!("done" in answer)) return null;
+        const ways = answer.done.ways as { id: string }[];
+        return { signIn: answer.done.signIn as string, password: ways.some((w) => w.id === "password") };
+      };
+      if (get) {
+        const begun = await begin();
+        if (!begun) return signInAgain();
+        keepStep({ signIn: begun.signIn, purpose: "prove", email });
+        return html(view.prove(port.look, { ...o, password: begun.password }));
+      }
+      if (!step.signIn || step.purpose !== "prove") return go("/prove");
+      const answer = val("mail")
+        ? await call("/api/sign-in/code", { signIn: step.signIn })
+        : await call("/api/sign-in/password", { signIn: step.signIn, password: val("password") });
+      const to = await lead(answer, step);
+      return to ? go(to) : html(view.prove(port.look, { ...o, password: true, error: refusalOf(answer)?.say }), 422);
+    }
+    if (get) return go("/account");
+    if (path === "/account/name") {
+      const answer = await call("/api/account/name", { name: val("name") });
+      if (refusalOf(answer)) return account({ nameError: refusalOf(answer)!.say }, 422);
+      say("Name saved.");
+      return go("/account");
+    }
+    if (path === "/account/confirm") {
+      const answer = await call("/api/account/confirm", {});
+      if (refusalOf(answer)) {
+        say(refusalOf(answer)!.say);
+        return go("/account");
+      }
+      keepStep({ purpose: "confirm", email: held.emailUnconfirmed });
+      return go("/check-mail");
+    }
+    if (path === "/account/confirm/code") {
+      const answer = await call("/api/account/confirm/code", { code: val("code") });
+      if (refusalOf(answer)) return checkMail({ error: refusalOf(answer)!.say }, 422);
+      drop(COOKIE.step);
+      say("Email confirmed.");
+      return go("/account");
+    }
+    if (path === "/account/devices/end") {
+      const answer = await call("/api/account/devices/end", { session: val("session") });
+      // The account screen may not open just now, so a failure is said on a page of its own.
+      if (!("done" in answer)) return html(view.stillIn(port.look, refusalOf(answer)?.say ?? "Try again."), 503);
+      say("Signed out on that device.");
+      return go("/account");
+    }
+    // /account/password
+    if (val("choose")) return account();
+    const password = val("password");
+    if (!password) return account({ passwordError: "Enter a password." }, 422);
+    const answer = await call("/api/account/password", { password, accept: val("accept").split(" ").filter(Boolean) });
+    const warning = warningsOf(answer)?.[0];
+    if (warning) return account({ warning, password });
+    if ("ask" in answer && answer.ask === "fresh_proof") return go("/prove");
+    if ("done" in answer && answer.done.session) {
+      // Every session of the account ended, this one too; the answer carries this browser's new one.
+      put(COOKIE.session, await port.keep(answer.done.session as Signed, person), 180 * 24 * 60 * minute);
+      say("Password saved.");
+      return go("/account");
+    }
+    return account({ passwordError: refusalOf(answer)?.say }, 422);
+  }
+
+  return logged;
+}

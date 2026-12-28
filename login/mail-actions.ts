@@ -1,0 +1,87 @@
+// A mailed code and link as one action: made, typed or opened once, replaced, over (R-MAIL-1, R-LIM-1).
+import { normalEmail } from "./accounts";
+import type { Db } from "./db";
+import { randomToken, type Keys } from "./db/keys";
+import type { Limits } from "./settings";
+
+export type Purpose = keyof Limits["mailLife"];
+export type Action = {
+  id: string; purpose: Purpose; email: string; app: string;
+  account: string | null; signIn: string | null; session: string | null; device: string | null;
+};
+export type New = { purpose: Purpose; email: string; app: string; device?: string; account?: string; signIn?: string; session?: string };
+export type MailActions = ReturnType<typeof mailActions>;
+
+type Row = {
+  id: string; purpose: Purpose; email_norm: string; app: string; account_id: string | null; sign_in_id: string | null;
+  session_id: string | null; device_id: string | null; code_digest: string; tries: number;
+};
+const action = (r: Row): Action => ({
+  id: r.id, purpose: r.purpose, email: r.email_norm, app: r.app,
+  account: r.account_id, signIn: r.sign_in_id, session: r.session_id, device: r.device_id,
+});
+const open = "spent_at IS NULL AND void_at IS NULL AND expires_at > ? AND tries < ?";
+
+/** The account's address changed, or it starts clean: nothing mailed before works. */
+export const voidFor = (db: Db, account: string): void =>
+  void db.run("UPDATE mail_actions SET void_at = ? WHERE account_id = ? AND spent_at IS NULL AND void_at IS NULL", db.now(), account);
+/** A restore. Inside the caller's transaction. */
+export const voidAll = (db: Db): void => void db.run("UPDATE mail_actions SET void_at = ? WHERE spent_at IS NULL AND void_at IS NULL", db.now());
+
+export function mailActions(db: Db, keys: Keys, limits: Limits) {
+  /** Always 8 digits (R-MAIL-5), worked out from the link so that whoever hands the link in can be shown it. */
+  const codeOf = (token: string) => String(keys.mac("mail code", token).readUIntBE(0, 6) % 1e8).padStart(8, "0");
+  const byLink = (token: string) =>
+    db.get<Row>(`SELECT * FROM mail_actions WHERE link_digest = ? AND ${open}`, keys.digest("link", token), db.now(), limits.codeTries);
+  /** Only an open action can be spent, once. */
+  const spend = (r: Row) => db.run("UPDATE mail_actions SET spent_at = ? WHERE id = ? AND spent_at IS NULL AND void_at IS NULL", db.now(), r.id) === 1;
+
+  return {
+    /**
+     * Inside the caller's transaction. A newer one from the same app and device cancels the older.
+     * The token and code go into the waiting mail and nowhere else; here only their digests stay (R-SEC-4).
+     */
+    create(want: New) {
+      const id = db.newId("mal"), token = randomToken(), code = codeOf(token), email = normalEmail(want.email);
+      if (want.device)
+        db.run("UPDATE mail_actions SET void_at = ? WHERE email_norm = ? AND app = ? AND device_id = ? AND spent_at IS NULL AND void_at IS NULL",
+          db.now(), email, want.app, want.device);
+      db.run(`INSERT INTO mail_actions (id, purpose, email_norm, account_id, sign_in_id, session_id, app, device_id,
+                link_digest, code_digest, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, want.purpose, email, want.account ?? null, want.signIn ?? null, want.session ?? null, want.app, want.device ?? null,
+        keys.digest("link", token), keys.digest("code", `${id} ${code}`), db.now(), db.now() + limits.mailLife[want.purpose]);
+      return { id, token, code };
+    },
+
+    /**
+     * A typed code counts only for the sign-in or session that asked for it. Inside the caller's transaction.
+     * `none` says nothing was left to compare with: the user needs a new mail.
+     */
+    useCode(asked: { signIn: string } | { session: string }, typed: string): { ok: true; action: Action } | { ok: false; none: boolean } {
+      const [column, value] = "signIn" in asked ? ["sign_in_id", asked.signIn] : ["session_id", asked.session];
+      const rows = db.all<Row>(`SELECT * FROM mail_actions WHERE ${column} = ? AND ${open} ORDER BY id DESC`, value, db.now(), limits.codeTries);
+      const code = typed.replace(/\s/g, "");
+      const hit = rows.find((r) => r.code_digest === keys.digest("code", `${r.id} ${code}`));
+      if (hit && spend(hit)) return { ok: true, action: action(hit) };
+      const newest = rows[0];
+      if (newest) db.run("UPDATE mail_actions SET tries = tries + 1 WHERE id = ?", newest.id);
+      return { ok: false, none: !newest };
+    },
+
+    /** What an opened link is about. Looking spends nothing. */
+    peek(token: string): (Action & { code: string }) | null {
+      const r = byLink(token);
+      return r ? { ...action(r), code: codeOf(token) } : null;
+    },
+    /** Spends by the link. The caller has checked that the app or session that asked hands it in (R-MAIL-2). */
+    useLink(token: string): Action | null {
+      const r = byLink(token);
+      return r && spend(r) ? action(r) : null;
+    },
+
+    voidFor: (account: string): void => voidFor(db, account),
+    prune(): void {
+      db.run("DELETE FROM mail_actions WHERE expires_at <= ?", db.now() - 30 * 24 * 60 * 60_000);
+    },
+  };
+}
