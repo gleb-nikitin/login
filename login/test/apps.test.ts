@@ -3,7 +3,9 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { minute } from "./support";
-import { browser, GALLERY, HOST, LOGIN, openLink, PASSWORD, PHOTOS, SHOP, world } from "./web-support";
+import { closesAfterEach, browser, GALLERY, HOST, LOGIN, openLink, PASSWORD, PHOTOS, SHOP, world } from "./web-support";
+
+closesAfterEach();
 
 type World = Awaited<ReturnType<typeof world>>;
 type Browser = ReturnType<typeof browser>;

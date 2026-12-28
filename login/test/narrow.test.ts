@@ -1,10 +1,10 @@
 // The forms on the narrowest phone, in a real browser: every way and every message stays on its line. Skipped without a browser.
 import { afterAll, describe, expect, test } from "bun:test";
-import { open } from "../check-app";
+import { browsers, open } from "../check-app";
 import { sentences } from "../say";
 import { host } from "./support";
 
-const chromium = process.env.CHROMIUM ?? ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable"].map((n) => Bun.which(n)).find(Boolean);
+const chromium = process.env.CHROMIUM ?? browsers.map((n) => Bun.which(n)).find(Boolean);
 
 describe.skipIf(!chromium)("a screen 320 wide", () => {
   const closing: (() => unknown)[] = [];

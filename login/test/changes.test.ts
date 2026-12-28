@@ -9,7 +9,9 @@ import { restore } from "../db/restore";
 import { passkeyDevice } from "./passkey-device";
 import * as view from "../web/views";
 import { day, host, minute } from "./support";
-import { browser, HOST, LOGIN, openLink, PASSWORD, PHOTOS, world } from "./web-support";
+import { closesAfterEach, browser, HOST, LOGIN, openLink, PASSWORD, PHOTOS, world } from "./web-support";
+
+closesAfterEach();
 
 const closing: (() => Promise<void>)[] = [];
 afterEach(async () => {

@@ -6,7 +6,9 @@ import { challengeOf } from "../providers";
 import type { Hooks } from "../settings";
 import { standIn } from "./provider-stand";
 import { day, host, minute } from "./support";
-import { browser, HOST, LOGIN, PASSWORD, world } from "./web-support";
+import { closesAfterEach, browser, HOST, LOGIN, PASSWORD, world } from "./web-support";
+
+closesAfterEach();
 
 const stand = standIn(), BACK = "https://company.com/back", verifier = "v".repeat(43);
 type Host = Awaited<ReturnType<typeof host>>;

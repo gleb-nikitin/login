@@ -42,12 +42,17 @@ export async function host(options: {
   }
   const mails: Letter[] = [];
   const key = "k".repeat(40);
+  const remove = () => rmSync(dir, { recursive: true, force: true });
   const login = await createLogin({
     company: "Company", contact: "help@company.com", domain: "company.com", loginHost: "login.company.com", proxy: "x-forwarded-for",
     folder: join(dir, "data"), secretFile: join(dir, "secret"), backupFolder: join(dir, "away"), backupMinutes: 1e9,
     apps: [{ name: "phone", kind: "ios" }, { name: "notes", kind: "host", address: "https://app.company.com", key }, { name: "web", kind: "web", address: "https://web.company.com", key: "w".repeat(40) }],
     ...options.settings,
-  }, { sendMail: options.send ?? (async (letter) => void mails.push(letter)), ...options.hooks }, { now: () => at.now, timer: false });
+  }, { sendMail: options.send ?? (async (letter) => void mails.push(letter)), ...options.hooks }, { now: () => at.now, timer: false }).catch((refused) => {
+    // A test of a refused start has no login to remove the folder by.
+    if (!options.dir) remove();
+    throw refused;
+  });
 
   const devices = new Map<string, string>();
   async function call(path: string, body: object, more: { device?: string; network?: string; app?: string; key?: string; client?: string; token?: string } = {}) {
@@ -63,5 +68,5 @@ export async function host(options: {
     return (await response.json()) as Record<string, any>;
   }
   const code = (to: string) => mails.findLast((m) => m.to === to)!.text.match(/Code: (\d+)\s(\d+)/)!.slice(1).join("");
-  return { dir, at, login, mails, call, code, devices, key, remove: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, at, login, mails, call, code, devices, key, remove };
 }

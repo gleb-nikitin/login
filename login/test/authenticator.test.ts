@@ -4,7 +4,9 @@ import { join } from "node:path";
 import * as authenticator from "../authenticator";
 import { openDb } from "../db";
 import { day, host, minute } from "./support";
-import { browser, HOST, PASSWORD, world } from "./web-support";
+import { closesAfterEach, browser, HOST, PASSWORD, world } from "./web-support";
+
+closesAfterEach();
 
 const closing: (() => Promise<void>)[] = [];
 afterEach(async () => {

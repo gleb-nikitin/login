@@ -9,8 +9,10 @@ import { scripted } from "../words";
 import { host, minute, world } from "./support";
 import * as changes from "../changes";
 import { openDb } from "../db";
-import { browser, PASSWORD } from "./web-support";
+import { closesAfterEach, browser, PASSWORD } from "./web-support";
 import { passkeyDevice } from "./passkey-device";
+
+closesAfterEach();
 
 const closing: (() => Promise<void>)[] = [];
 afterEach(async () => {

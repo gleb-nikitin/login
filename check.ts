@@ -1,7 +1,8 @@
 // The check every change passes: `bun run check`. Also writes a release's list of files: `bun check.ts release 1.0.1`.
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { browsers } from "./login/check-app";
 import { filesIn, sha, type Release } from "./login/update";
 
 const root = import.meta.dir;
@@ -73,12 +74,60 @@ export function inlined(document: any): unknown {
   return walk({ ...rest, components }, []);
 }
 
+/** A port nobody listens on. */
+function freePort(): number {
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
+  const { port } = server;
+  server.stop(true);
+  return port!;
+}
+
+/** The example, started for one run of `check-app`: the pages and their scripts in a real browser. */
+async function tryExample(tmp: string): Promise<number> {
+  const data = join(tmp, "example"), ports = { HOST_PORT: String(freePort()), PHOTOS_PORT: String(freePort()), FILES_PORT: String(freePort()) };
+  const env = { ...process.env, ...ports, EXAMPLE_DATA: data, TMPDIR: tmp };
+  const server = Bun.spawn(["bun", "example/host.ts"], { cwd: root, env, stdout: "ignore", stderr: "inherit" });
+  try {
+    let up = false;
+    for (let i = 0; i < 300 && !up && server.exitCode === null; i++) {
+      await Bun.sleep(100);
+      up = await fetch(`http://127.0.0.1:${ports.HOST_PORT}/mailbox`).then((r) => r.ok, () => false);
+    }
+    if (!up) return (console.log("The example did not start."), 1);
+    return await Bun.spawn(["bun", "login/check-app.ts", `http://app.company.localhost:${ports.HOST_PORT}`], { cwd: root, env, stdout: "inherit", stderr: "inherit" }).exited;
+  } finally {
+    server.kill();
+    await server.exited;
+  }
+}
+
+/** The tests in a temp folder of their own: whatever they leave in it is a fault. Then the pages in a browser. */
+async function run(): Promise<boolean> {
+  const tmp = mkdtempSync(join(tmpdir(), "check-run-"));
+  try {
+    // Every password is hashed at full cost: about a second on a busy machine, against Bun's 5 seconds a test.
+    const tests = await Bun.spawn(["bun", "test", "--timeout", "30000", "./login/test", "./check.test.ts"],
+      { cwd: root, env: { ...process.env, TMPDIR: tmp }, stdout: "inherit", stderr: "inherit" }).exited;
+    const left = readdirSync(tmp).filter((name) => name.startsWith("login-"));
+    if (left.length) console.log(`The tests left ${left.length} folders behind, such as ${left[0]}: close what a test opens.`);
+    let pages = 0;
+    if (browser()) pages = await tryExample(tmp);
+    else console.log("No chromium: the pages were not tried in a browser.");
+    return tests === 0 && !left.length && pages === 0;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+const browser = () => process.env.CHROMIUM ?? browsers.map((name) => Bun.which(name)).find(Boolean);
+
 /** Text that must never be in a public repository. */
 const secrets = [/-----BEGIN [A-Z ]*PRIVATE KEY-----\s*[A-Za-z0-9+/=]{40}/, /\bgh[pousr]_[A-Za-z0-9]{36}/, /\bgithub_pat_[A-Za-z0-9_]{40}/,
   /\bAKIA[0-9A-Z]{16}\b/, /\bAIza[0-9A-Za-z_-]{35}\b/, /\bsk-[A-Za-z0-9_-]{32,}/, /\bxox[baprs]-[0-9A-Za-z-]{20,}/];
 
 async function faults(): Promise<string[]> {
   const found: string[] = [];
+  // On GitHub a skipped browser test would pass unseen.
+  if (process.env.CI && !browser()) found.push("No chromium found: the tests of the pages in a browser would be skipped.");
   const listed = git("ls-files", "--cached", "--others", "--exclude-standard");
   if (listed === null) return ["This is not a git repository."];
   const files = listed.split("\n").filter((path) => existsSync(join(root, path)) && statSync(join(root, path)).isFile());
@@ -134,8 +183,8 @@ if (import.meta.main) {
   } else {
     const found = await faults();
     for (const line of found) console.log(line);
-    const tests = command === "--no-tests" ? 0 : await Bun.spawn(["bun", "test", "./login/test", "./check.test.ts"], { cwd: root, stdout: "inherit", stderr: "inherit" }).exited;
-    if (found.length || tests !== 0) process.exit(1);
+    const passed = command === "--no-tests" || await run();
+    if (found.length || !passed) process.exit(1);
     console.log("check passed");
   }
 }

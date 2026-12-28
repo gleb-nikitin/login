@@ -1,11 +1,11 @@
 // Enter in any field of any form does that form's main thing, in a real browser: not a provider's button, not a typo's fix.
 import { afterAll, describe, expect, test } from "bun:test";
-import { open } from "../check-app";
+import { browsers, open } from "../check-app";
 import type { Warning } from "../hints";
 import * as view from "../web/views";
 import { host } from "./support";
 
-const chromium = process.env.CHROMIUM ?? ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable"].map((n) => Bun.which(n)).find(Boolean);
+const chromium = process.env.CHROMIUM ?? browsers.map((n) => Bun.which(n)).find(Boolean);
 
 const look = { company: "Company" }, f = { token: "t" }, as = { ...f, as: "usr_1" };
 const providers = ["google", "apple", "facebook"];

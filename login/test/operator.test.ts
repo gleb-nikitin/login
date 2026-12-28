@@ -11,7 +11,9 @@ import { mailActions } from "../mail-actions";
 import { setupLink } from "../operator";
 import { defaults, type Checked } from "../settings";
 import { day, host, hour, minute } from "./support";
-import { browser, HOST, LOGIN, PASSWORD, world } from "./web-support";
+import { closesAfterEach, browser, HOST, LOGIN, PASSWORD, world } from "./web-support";
+
+closesAfterEach();
 
 type World = Awaited<ReturnType<typeof world>>;
 type Browser = ReturnType<typeof browser>;

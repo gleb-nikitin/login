@@ -6,7 +6,9 @@ import { command } from "../command";
 import { rememberSource } from "../web";
 import { openStore } from "../web/store";
 import { day, hour, minute } from "./support";
-import { browser, closing, FILES, HOST, LOGIN, openLink, PASSWORD, PHOTOS, world } from "./web-support";
+import { closesAfterEach, browser, closing, FILES, HOST, LOGIN, openLink, PASSWORD, PHOTOS, world } from "./web-support";
+
+closesAfterEach();
 
 describe("in the host", () => {
   test("sign up is in at once; the mailed code confirms the address (R-NEW-1)", async () => {

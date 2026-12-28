@@ -6,7 +6,9 @@ import { stepOf, totp } from "../authenticator";
 import { openDb } from "../db";
 import { passkeyDevice } from "./passkey-device";
 import { host, minute } from "./support";
-import { PASSWORD } from "./web-support";
+import { closesAfterEach, PASSWORD } from "./web-support";
+
+closesAfterEach();
 
 const closing: (() => Promise<void>)[] = [];
 afterEach(async () => {

@@ -20,7 +20,8 @@ export const PASSWORD = "lighthouse keeper on duty";
 
 /** What to close after the test. */
 export const closing: (() => Promise<void>)[] = [];
-afterEach(async () => {
+/** Every test file that makes a world calls this once: a hook made here at import would reach the first file only. */
+export const closesAfterEach = () => afterEach(async () => {
   for (const close of closing.splice(0).reverse()) await close();
 });
 

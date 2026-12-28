@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const browsers = ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable"];
+export const browsers = ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable"];
 
 /** A headless browser with one page, driven over its own protocol. */
 export async function open(sandbox: boolean) {
