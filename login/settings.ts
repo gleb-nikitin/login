@@ -1,4 +1,5 @@
 // What a project tells the login: its settings and hooks, every limit with its default, and the check that refuses to start.
+import { existsSync } from "node:fs";
 import type { Letter } from "./mail";
 import type { Words } from "./words";
 
@@ -71,6 +72,8 @@ export type Settings = {
   apps: App[];
   /** Google, Apple and Facebook as further ways in. */
   providers?: ProviderSettings;
+  /** A CSS file of your own, beside the folder: served after ours on every page, so it changes what you want of the look. */
+  stylesheet?: string;
   /** false closes sign-up at every door (R-IN-7). */
   signUp?: boolean;
   /** The most mails the company's provider takes in a day (R-LIM-6). */
@@ -120,7 +123,7 @@ export type Hooks = {
   newAccount?(account: NewAccount): void | Promise<void>;
 };
 
-export type Checked = Required<Omit<Settings, "limits" | "backupFolder" | "mailsADay">> & { limits: Limits; backupFolder?: string; mailsADay?: number };
+export type Checked = Required<Omit<Settings, "limits" | "backupFolder" | "mailsADay" | "stylesheet">> & { limits: Limits; backupFolder?: string; mailsADay?: number; stylesheet?: string };
 
 class Wrong extends Error {
   constructor(name: string, must: string) {
@@ -211,6 +214,7 @@ export function check(settings: Settings, hooks: Hooks): Checked {
     ...settings, moreDomains: settings.moreDomains ?? [], backupMinutes: settings.backupMinutes ?? 5,
     logDays: settings.logDays ?? 30, logRows: settings.logRows ?? 1_000_000, signUp: settings.signUp ?? true, providers: settings.providers ?? {}, sourceLabels: settings.sourceLabels ?? [], limits,
   };
+  if (filled.stylesheet !== undefined && !existsSync(filled.stylesheet)) throw new Wrong("stylesheet", `names a file that isn't there: ${filled.stylesheet}`);
   whole("backupMinutes", filled.backupMinutes);
   whole("logDays", filled.logDays, 0);
   whole("logRows", filled.logRows);

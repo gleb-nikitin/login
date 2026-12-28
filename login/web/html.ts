@@ -13,6 +13,8 @@ export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 export type Look = {
   /** The name people see in the tab's title. */
   company: string;
+  /** A CSS file of the project's own, served after ours. */
+  stylesheet?: string;
   /** The same list beside the form in one line per button, if the project sets it. */
   oneLine?: boolean;
   /** What else can be done, under the answer of this one page. */

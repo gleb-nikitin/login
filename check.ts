@@ -45,6 +45,20 @@ export function broken(old: unknown, now: unknown, at = "", sent = false): strin
   return old === now ? [] : [at];
 }
 
+/** The contract with every `$ref` put in its place, so that what a caller sends is compared as sent. */
+export function inlined(document: any): unknown {
+  const at = (ref: string) => ref.replace(/^#\//, "").split("/").reduce((node, key) => node?.[key], document);
+  const walk = (node: any, seen: string[]): any => {
+    if (Array.isArray(node)) return node.map((item) => walk(item, seen));
+    if (!node || typeof node !== "object") return node;
+    const { $ref, ...rest } = node;
+    if (typeof $ref === "string" && !seen.includes($ref)) return walk({ ...at($ref), ...rest }, [...seen, $ref]);
+    return Object.fromEntries(Object.entries(node).map(([key, value]) => [key, walk(value, seen)]));
+  };
+  const { components: { schemas: _, ...components } = {} as any, ...rest } = document;
+  return walk({ ...rest, components }, []);
+}
+
 /** Text that must never be in a public repository. */
 const secrets = [/-----BEGIN [A-Z ]*PRIVATE KEY-----\s*[A-Za-z0-9+/=]{40}/, /\bgh[pousr]_[A-Za-z0-9]{36}/, /\bgithub_pat_[A-Za-z0-9_]{40}/,
   /\bAKIA[0-9A-Z]{16}\b/, /\bAIza[0-9A-Za-z_-]{35}\b/, /\bsk-[A-Za-z0-9_-]{32,}/, /\bxox[baprs]-[0-9A-Za-z-]{20,}/];
@@ -64,10 +78,12 @@ async function faults(): Promise<string[]> {
     if (/(^|\/)\.env($|\.)|\.(pem|key|secret)$/.test(path) || secrets.some((s) => s.test(text))) found.push(`${path}: looks like it holds a secret.`);
   }
 
-  const last = git("describe", "--tags", "--match", "v*", "--abbrev=0");
+  // On a release's own tag the comparison is with the release before it.
+  const tag = git("tag", "--points-at", "HEAD", "--list", "v*");
+  const last = git("describe", "--tags", "--match", "v*", "--abbrev=0", tag ? "HEAD^" : "HEAD");
   if (last) {
     const api = git("show", `${last}:login/api.json`);
-    if (api) for (const at of broken(JSON.parse(api), JSON.parse(read("login/api.json")))) found.push(`The contract of ${last} is only added to, but changed at ${at}`);
+    if (api) for (const at of broken(inlined(JSON.parse(api)), inlined(JSON.parse(read("login/api.json"))))) found.push(`The contract of ${last} is only added to, but changed at ${at}`);
     const migrations = git("show", `${last}:login/db/migrations.ts`);
     if (migrations) {
       const folder = mkdtempSync(join(tmpdir(), "check-"));
@@ -79,7 +95,6 @@ async function faults(): Promise<string[]> {
   }
 
   // A release's list must be true: on its tag, and as long as nothing has been released.
-  const tag = git("tag", "--points-at", "HEAD", "--list", "v*");
   if (tag || !git("tag", "--list", "v*")) {
     const written = existsSync(join(root, "login/release.json")) ? read("login/release.json") : "";
     const version: string = written ? JSON.parse(written).version : "";
@@ -99,7 +114,7 @@ if (import.meta.main) {
   } else {
     const found = await faults();
     for (const line of found) console.log(line);
-    const tests = command === "--no-tests" ? 0 : await Bun.spawn(["bun", "test", "./login/test"], { cwd: root, stdout: "inherit", stderr: "inherit" }).exited;
+    const tests = command === "--no-tests" ? 0 : await Bun.spawn(["bun", "test", "./login/test", "./check.test.ts"], { cwd: root, stdout: "inherit", stderr: "inherit" }).exited;
     if (found.length || tests !== 0) process.exit(1);
     console.log("check passed");
   }

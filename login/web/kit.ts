@@ -134,13 +134,15 @@ const PAGES = new Set([
 ]);
 
 /** The script and the style the pages use, all from this server. */
-export async function asset(path: string): Promise<Response | null> {
+export async function asset(path: string, stylesheet?: string): Promise<Response | null> {
   if (!path.startsWith(ASSETS)) return null;
   const name = path.slice(ASSETS.length);
   if (name === "hints.json") return Response.json(hints(), { headers: { "cache-control": "max-age=3600" } });
   const file = Bun.file(join(import.meta.dir, "assets", name));
   if (!/^[\w-]+\.(css|js|svg)$/.test(name) || !(await file.exists())) return new Response("Not found", { status: 404 });
-  return new Response(file, { headers: { "cache-control": "max-age=3600", "x-content-type-options": "nosniff" } });
+  // The project's own styles follow ours, so it changes what it wants without touching this folder.
+  const body = name === "login.css" && stylesheet ? `${await file.text()}\n${await Bun.file(stylesheet).text()}` : file;
+  return new Response(body, { headers: { "content-type": file.type, "cache-control": "max-age=3600", "x-content-type-options": "nosniff" } });
 }
 
 export function webPages(port: Port) {
@@ -157,7 +159,7 @@ export function webPages(port: Port) {
 
   async function serve(req: Request, server?: Server<unknown>): Promise<Response | null> {
     const url = new URL(req.url), path = url.pathname;
-    if (path.startsWith(ASSETS)) return asset(path);
+    if (path.startsWith(ASSETS)) return asset(path, port.look.stylesheet);
     if (!PAGES.has(path)) return null;
     const get = req.method === "GET" || req.method === "HEAD";
     if (!get && req.method !== "POST") return new Response("Not allowed", { status: 405 });

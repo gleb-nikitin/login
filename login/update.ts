@@ -71,12 +71,17 @@ export function inRange(at: string, range: unknown): boolean {
   });
 }
 
-/** The edits in a copy: what the next update would wipe out. A file that was never taken is none. */
+/** The edits in a copy: what the next update would wipe out. A file that was left out when it was pinned is none. */
 function edits(folder: string, mine: Release, pin: string): string[] {
   const found: string[] = [];
   const pinFile = `${folder}.pin`;
-  if (!existsSync(pinFile)) found.push(`There is no ${basename(pinFile)}. Review the copy, then: bun ${basename(folder)}/update.ts --pin`);
-  else if (readFileSync(pinFile, "utf8").trim() !== pin) found.push(`release.json is not the one ${basename(pinFile)} was made for.`);
+  const [digest, ...rest] = existsSync(pinFile) ? readFileSync(pinFile, "utf8").trim().split("\n") : [];
+  if (digest === undefined) found.push(`There is no ${basename(pinFile)}. Review the copy, then: bun ${basename(folder)}/update.ts --pin`);
+  else if (digest !== pin) found.push(`release.json is not the one ${basename(pinFile)} was made for.`);
+  else {
+    const left = new Set(rest.map((line) => line.replace(/^without /, "")));
+    for (const path of missing(folder, mine)) if (!left.has(path)) found.push(`Removed from the copy: ${path}`);
+  }
   for (const path of filesIn(folder)) {
     if (!(path in mine.files)) found.push(`Added to the copy: ${path}`);
     else if (sha(readFileSync(join(folder, path))) !== mine.files[path]) found.push(`Edited in the copy: ${path}`);
@@ -84,13 +89,31 @@ function edits(folder: string, mine: Release, pin: string): string[] {
   return found;
 }
 
-/** The versions of one library the project's lock file holds, or null without a lock file. */
+const missing = (folder: string, mine: Release) => Object.keys(mine.files).filter((path) => !existsSync(join(folder, path)));
+
+/**
+ * The versions of one library the project's lock file holds, or null without a lock file. A lock file that can't be read,
+ * or names the library in a way that is no version, is never taken as "safe".
+ */
 function locked(folder: string, library: string): string[] | null {
   for (let at = dirname(folder); ; at = dirname(at)) {
     const file = join(at, "bun.lock");
     if (existsSync(file)) {
-      const name = library.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-      return [...readFileSync(file, "utf8").matchAll(new RegExp(`\\["${name}@(\\d+\\.\\d+\\.\\d+[^"]*)"`, "g"))].map((m) => m[1]!);
+      const unreadable = () => new Stop(`${file} can't be read, so the version of ${library} in it is unknown.`);
+      let packages: unknown;
+      try {
+        packages = (Bun.JSONC.parse(readFileSync(file, "utf8")) as { packages?: unknown }).packages;
+      } catch {
+        throw unreadable();
+      }
+      if (!packages || typeof packages !== "object") throw unreadable();
+      return Object.values(packages).flatMap((entry) => {
+        if (!Array.isArray(entry) || typeof entry[0] !== "string") throw unreadable();
+        if (!entry[0].startsWith(`${library}@`)) return [];
+        const found = version(entry[0].slice(library.length + 1));
+        if (!found) throw unreadable();
+        return [found];
+      });
     }
     if (dirname(at) === at) return null;
   }
@@ -115,8 +138,6 @@ async function concerns(folder: string, mine: Release, releases: Found[], from: 
   // A fix is named by an advisory, and a release whose notes begin "Security fix" counts even before one is out.
   const fixes = new Map<string, { affected: boolean; why: string }>();
   const found: string[] = [];
-  for (const r of releases)
-    if (/^\W*security fix/i.test(r.notes)) fixes.set(r.version, { affected: order(mine.version, r.version) < 0, why: r.notes.trim().split("\n")[0]! });
   for (const advisory of await all(`${from.api}/security-advisories`)) {
     if (advisory.state && advisory.state !== "published") continue;
     for (const hole of advisory.vulnerabilities ?? []) {
@@ -128,6 +149,9 @@ async function concerns(folder: string, mine: Release, releases: Found[], from: 
       for (const v of out) fixes.set(v, { affected: affected || fixes.get(v)?.affected === true, why });
     }
   }
+  // The notes are an estimate: an advisory that names the release says whom it concerns.
+  for (const r of releases)
+    if (!fixes.has(r.version) && /^\W*security fix/i.test(r.notes)) fixes.set(r.version, { affected: order(mine.version, r.version) < 0, why: r.notes.trim().split("\n")[0]! });
   for (const [fixed, { affected, why }] of [...fixes].sort((a, b) => order(a[0], b[0]))) {
     const i = releases.findIndex((r) => r.version === fixed);
     const now = (await releaseAt(from, fixed)).it, before = i > 0 ? (await releaseAt(from, releases[i - 1]!.version)).it : null;
@@ -161,6 +185,9 @@ async function propose(folder: string, mine: Release, from: GitHub, say: (line: 
   const top = await git(folder, ["rev-parse", "--show-toplevel"]);
   const inside = relative(realpathSync(top), realpathSync(folder));
   const branch = `${basename(folder)}-${newest.version}`;
+  await git(top, ["var", "GIT_COMMITTER_IDENT"]).catch(() => {
+    throw new Stop("Git has no name to commit with here. Set one (git config user.name and git config user.email), then run this again.");
+  });
   if (await git(top, ["branch", "--list", branch])) return say(`The branch ${branch} is there already. Read it, run the tests, merge it.`);
 
   const next = await releaseAt(from, newest.version);
@@ -200,9 +227,9 @@ export async function update(args: string[], say: (line: string) => void, folder
     if (!existsSync(file)) throw new Stop("This folder has no release.json: take the copy from a release.");
     const text = readFileSync(file, "utf8"), mine = read(text);
     if (args[0] === "--pin") {
-      const wrong = edits(folder, mine, sha(text)).filter((line) => !/release\.json|There is no/.test(line));
+      const wrong = edits(folder, mine, sha(text)).filter((line) => !/release\.json|There is no|^Removed from/.test(line));
       if (wrong.length) throw new Stop(`Not pinned, the folder is not the release:\n${wrong.join("\n")}`);
-      writeFileSync(`${folder}.pin`, `${sha(text)}\n`);
+      writeFileSync(`${folder}.pin`, [sha(text), ...missing(folder, mine).map((path) => `without ${path}`), ""].join("\n"));
       say(`Pinned ${mine.version} in ${basename(folder)}.pin. Commit it with the folder.`);
       return 0;
     }
@@ -214,6 +241,8 @@ export async function update(args: string[], say: (line: string) => void, folder
     let bad = false;
     for (const line of edits(folder, mine, sha(text))) (say(line), (bad = true));
     const releases = await published(from);
+    // A version nobody published can't be checked: that is never "no fix".
+    if (!releases.some((r) => r.version === mine.version)) (say(`${mine.version} is not among GitHub's releases, so this copy can't be checked against them. Take a release.`), (bad = true));
     for (const line of await concerns(folder, mine, releases, from)) (say(line), (bad = true));
     const newer = releases.filter((r) => order(r.version, mine.version) > 0).map((r) => r.version);
     if (newer.length) say(`Newer than this copy (${mine.version}): ${newer.join(", ")}. Take the newest in with --propose.`);

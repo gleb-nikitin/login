@@ -478,13 +478,15 @@ export async function create(core: Core, caller: Caller, body: { signIn: string;
 export async function whose(core: Core, caller: Caller, body: { signIn: string; mine: boolean }): Promise<Answer> {
   return core.db.tx(() => {
     const u = find(core, caller, body.signIn);
-    if (!u || u.row.ask !== "whose") return refusal("link_over");
+    // Asked for the earlier password, they may still say they don't have it: that is the other answer.
+    if (!u || (u.row.ask !== "whose" && !(u.row.ask === "earlier_way" && !body.mine))) return refusal("link_over");
     const id = u.row.account_id!;
     if (body.mine) u.given.earlier = true;
     else {
       accounts.startClean(core.db, id, "user");
       accounts.confirm(core.db, id);
       u.given.clean = true;
+      u.given.earlier = false;
       // What was connected went with the clean start; the one used now is tied again.
       if (u.given.tie) u.given.tie.known = false;
     }

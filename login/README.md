@@ -33,11 +33,26 @@ Bun.serve({
     if (answer) return answer;
     const it = login.who(req);                      // { user, session, email, … } or { signedOut: true }
     if (it.signedOut) return askToSignIn();
+    if (!it.email) return confirmFirst();           // only if your rules go by the address: see below
     if (!mayUse(it.user)) return notForYou();       // your own list: the login keeps none
     // …
   },
 });
 ```
+
+`who` gives `{ signedOut: true }` or:
+
+| Field | Is |
+|---|---|
+| `user` | the account's id, for good: key your own data by it |
+| `session` | this sign-in |
+| `name?` | the user's name, if they gave one |
+| `email?` | the address, only once its owner has confirmed it |
+| `emailUnconfirmed?` | the address typed, not yet confirmed |
+| `operator?`, `strong?` | see "Operators and admins" |
+
+**A new sign-up is signed in at once, before confirming**, with `emailUnconfirmed` and no `email`. Decide by `email`, never
+by `emailUnconfirmed`, whatever hangs on whose mailbox it is: anybody can type any address.
 
 Two files of yours, each with its value as the default export: `login.settings.ts` (`settings.ts` in this folder says every
 field) and `login.hooks.ts`. The commands look for these two names where you run them.
@@ -111,6 +126,8 @@ Copy the folder from a release, read it, then pin it and commit both:
 bun login/update.ts --pin          # writes login.pin beside the folder
 ```
 
+The pin also notes files you deleted on purpose before it. A file removed or edited after it turns the check red.
+
 Run `bun login/update.ts` every day in your project's checks, and keep the folder out of your formatter. It asks GitHub
 (no account needed) and ends with an error when:
 
@@ -118,6 +135,8 @@ Run `bun login/update.ts` every day in your project's checks, and keep the folde
   still has a library version the fix replaces;
 - the folder differs from the pinned release, because the next update would wipe that edit out;
 - GitHub does not answer. That never counts as "no fix".
+
+It is also red when your version is not among GitHub's releases.
 
 `bun login/update.ts --propose` commits the newest release on a branch such as `login-1.0.1` and leaves your files and
 other branches alone. It runs nothing it downloads and never merges. Read the change, merge it, raise the libraries it
@@ -129,8 +148,9 @@ The host serves them on its own address. `createLogin(settings, hooks, { home, o
 (`/` unless you say otherwise; the account screen's way back leads there) and keeps the list beside the form to one line. Addresses any website may link to:
 `/sign-in` and `/sign-up`; `?next=/path` names a page of the same app to go to afterwards. They also use `/account`, `/forgot`,
 `/mail-link` and a few more (`web/kit.ts` lists them): your own app must leave these paths to the login.
-All of the look is `web/assets/login.css`, plain on purpose: colours and sizes are the values at its top, or replace the file.
-The logic is not tied to it.
+The look is `web/assets/login.css`, plain on purpose. To make it yours, never edit it: write a file of your own beside the folder
+and name it in the settings (`stylesheet: "login.theme.css"`; a second server takes the option `stylesheet`). It is served after
+ours, so set the values at the top of `login.css` again, or any rule.
 
 **Tags.** UTM tags on the sign-up address are saved with the account. To keep the tags of a landing page until a later sign-up,
 call `rememberSource(req)` (from `./login`) on it and set the cookie it returns. Nothing is stored for a visitor otherwise.
@@ -144,7 +164,8 @@ const kit = await createWebKit({
   address: "https://login.company.com", app: "photos", key: process.env.PHOTOS_KEY!, origin: "https://photos.company.com",
   company: "Company", file: "/var/lib/photos/web.db", proxy: "x-forwarded-for",
 });
-// kit.handle(req, server) first, then kit.who(req): { user, … }, { signedOut: true } or { noAnswer: true, say }
+// kit.handle(req, server) first, then kit.who(req): { user, session, name?, email?, emailUnconfirmed? } (as `who` above),
+// { signedOut: true }, or { noAnswer: true, say } while the login has not answered for too long
 ```
 
 It asks for the changes of its users every 15 seconds, so an ended session or a blocked user is seen within 30. Without an answer

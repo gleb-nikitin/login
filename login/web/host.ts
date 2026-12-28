@@ -22,7 +22,7 @@ export function hostPort(core: Core, calls: ReturnType<typeof api>, log: Log, ap
       page: ({ held, ...ask }) => operators.page({ ...ask, session: held.ref as Session, as: held.user }),
     },
     seen: (name, status, ms) => log.record({ app: app.name, name, result: String(status), ms }),
-    look: { company: core.settings.company, oneLine: look.oneLine, ...(look.alone ? { solo: true } : {}) },
+    look: { company: core.settings.company, stylesheet: core.settings.stylesheet, oneLine: look.oneLine, ...(look.alone ? { solo: true } : {}) },
     origin: look.alone ?? app.address.replace(/\/$/, ""),
     home: look.alone ? "/operator" : look.home ?? "/",
     network: (req: Request, server?: Server<unknown>) => networkOf(core, req, server) ?? "unknown",

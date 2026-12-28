@@ -196,7 +196,7 @@ ${form(o, "/create", `<button class="button main">Create account</button>`)}
 <a class="button" href="/sign-in?way=link">Use another address</a>`);
 
 export const whose = (look: Look, o: Form & { email: string }) =>
-  page(look, "This address has an account", `${back("/sign-in", "sign in")}${title("This address already has an account")}
+  page(look, "Is it yours?", `${back("/sign-in", "sign in")}${title("Is this account yours?")}
 <p>An account with this address already exists, and nobody has confirmed it. If you made it, everything stays.</p>
 <p><strong>${esc(o.email)}</strong></p>
 ${form(o, "/whose", `<button class="button main" name="mine" value="yes">It was me</button>`)}
@@ -208,7 +208,9 @@ export const earlierWay = (look: Look, o: Form & { email: string; error?: string
 ${form(o, "/earlier", `<input type="email" autocomplete="username" value="${esc(o.email)}" hidden readonly>
 ${field({ name: "password", label: "Password", type: "password", autocomplete: "current-password", focus: true, maxlength: 512, invalid: !!o.error, note: esc(o.error ?? "") })}
 <button class="button main">It was me</button>`)}
-${o.passkey ? passkeyButton(o, "step", "Use a passkey") + passkeySaid : ""}${providerForm(o, "/earlier", o.providers)}`);
+${o.passkey ? passkeyButton(o, "step", "Use a passkey") + passkeySaid : ""}${providerForm(o, "/earlier", o.providers)}
+<p class="quiet">No longer have it? It goes, with any other way in. Your account stays.</p>
+${form(o, "/whose", `<button class="button" name="mine" value="no">I don’t remember it</button>`)}`);
 
 export const newPassword = (look: Look, o: Form & { email: string; reset: boolean; error?: string; warning?: Warning; password?: string }) =>
   page(look, "Choose a new password", `${back("/sign-in", "sign in")}${title("Choose a new password")}

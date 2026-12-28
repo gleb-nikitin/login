@@ -29,6 +29,8 @@ export type WebKitOptions = {
   /** The page a signed-in user comes to. */
   home?: string;
   oneLine?: boolean;
+  /** A CSS file of your own, served after ours. */
+  stylesheet?: string;
   /** Your own words for a sentence of ours on these pages, as the hook `words` of the host. */
   words?: Words;
   /** Hears every change of this app's users (R-APP-3): stop their jobs when an account changes hands. */
@@ -147,7 +149,7 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
   }
 
   const port: Port = {
-    look: { company: options.company, oneLine: options.oneLine },
+    look: { company: options.company, stylesheet: options.stylesheet, oneLine: options.oneLine },
     origin: options.origin.replace(/\/$/, ""),
     home: options.home ?? "/",
     network(req: Request, server?: Server<unknown>) {

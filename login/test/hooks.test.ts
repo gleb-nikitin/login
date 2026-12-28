@@ -188,3 +188,38 @@ describe("what follows a new account", () => {
     expect(heard).toHaveLength(0);
   });
 });
+
+describe("a project's own stylesheet", () => {
+  test("follows ours, from a file beside the folder; a missing one stops the start", async () => {
+    const h = await open();
+    const sheet = join(h.dir, "theme.css");
+    await Bun.write(sheet, ".card{border-radius:0}\n");
+    const themed = await open({ settings: { stylesheet: sheet } });
+    const answer = (await themed.login.handle(new Request("https://app.company.com/login-assets/login.css")))!;
+    expect(answer.headers.get("content-type")).toContain("text/css");
+    expect(await answer.text()).toEndWith("\n.card{border-radius:0}\n");
+    await expect(host({ settings: { stylesheet: join(h.dir, "none.css") } })).rejects.toThrow("stylesheet");
+  });
+});
+
+describe("a password forgotten before the address was confirmed", () => {
+  test("is replaced without claiming somebody else made the account", async () => {
+    const h = await open();
+    const made = await h.call("/api/sign-up", { email: "rita@company.com", password: PASSWORD });
+    const b = browser({ "https://app.company.com": (r) => h.login.handle(r), "https://login.company.com": (r) => h.login.handle(r) });
+    const at = "https://app.company.com";
+    await b.post(`${at}/forgot`, { email: "rita@company.com" });
+    await h.login.tick();
+    expect((await b.post(`${at}/code`, { code: h.code("rita@company.com") }, `${at}/check-mail`)).to).toBe("/whose");
+    const asked = (await b.send(`${at}/whose`)).text;
+    expect(asked).toContain("Is this account yours?");
+    expect(asked.match(/already/g)).toHaveLength(1);
+    expect((await b.post(`${at}/whose`, { mine: "yes" })).to).toBe("/earlier");
+    expect((await b.send(`${at}/earlier`)).text).toContain("I don’t remember it");
+    expect((await b.post(`${at}/whose`, { mine: "no" }, `${at}/earlier`)).to).toBe("/new-password");
+    await b.post(`${at}/new-password`, { password: "a brand new passphrase here" });
+    expect((await h.call("/api/sign-in/password", { email: "rita@company.com", password: PASSWORD })).no).toBeDefined();
+    const back = await h.call("/api/sign-in/password", { email: "rita@company.com", password: "a brand new passphrase here" });
+    expect(back.done.session.user).toBe(made.done.session.user);
+  });
+});

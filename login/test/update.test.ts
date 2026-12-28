@@ -138,6 +138,50 @@ describe("the update check", () => {
     expect(await q.run()).toBe(1);
   });
 
+  test("is red for a file removed after the pin, not for one left out before it", async () => {
+    reset();
+    const without = await project(releases[0], "1.0.0", ["web/kit.ts"]);
+    expect(await without.run()).toBe(0);
+    rmSync(join(without.folder, "sign-in.ts"));
+    expect(await without.run()).toBe(1);
+    expect(without.said()).toContain("Removed from the copy: sign-in.ts");
+    expect(without.said()).not.toContain("web/kit.ts");
+    expect(await without.run("--pin")).toBe(0);
+    expect(await without.run()).toBe(0);
+  });
+
+  test("reads the lock's structure, and one it can't read is never safe", async () => {
+    reset();
+    const raised = fix("1.0.1", one, { [library]: "1.0.2" });
+    releases.push(raised);
+    advisories = [hole("< 1.0.1", "1.0.1")];
+    const p = await project(raised, "1.0.0");
+    const lock = (text: string) => writeFileSync(join(p.root, "bun.lock"), text);
+    // Another spelling of the same lock.
+    lock(`{ "packages": { "${library}": [ "${library}@1.0.0", "", {}, "sha", ], }, }`);
+    expect(await p.run()).toBe(1);
+    expect(p.said()).toContain("bun add uqr@1.0.2");
+    for (const text of ["not a lock", "{}", `{ "packages": { "${library}": ["${library}@github:someone/uqr"] } }`]) {
+      lock(text);
+      expect(await p.run()).toBe(1);
+      expect(p.said()).toContain("can't be read");
+    }
+  });
+
+  test("goes by the advisory once one names the fix, whatever the notes begin with", async () => {
+    reset(fix("1.1.0", { ...one, "sign-in.ts": "// better\n" }), fix("1.1.1", { ...one, "sign-in.ts": "// fixed\n" }, undefined, "Security fix: a test."));
+    advisories = [hole(">= 1.1.0, < 1.1.1", "1.1.1")];
+    expect(await (await project()).run()).toBe(0);
+    expect(await (await project(releases[1])).run()).toBe(1);
+  });
+
+  test("is red for a version GitHub never released", async () => {
+    reset();
+    const p = await project(fix("0.9.0", one));
+    expect(await p.run()).toBe(1);
+    expect(p.said()).toContain("0.9.0 is not among GitHub's releases");
+  });
+
   test("is red when GitHub does not answer", async () => {
     reset();
     const p = await project();
@@ -181,6 +225,24 @@ describe("--propose", () => {
     git(p.root, "merge", "-q", "login-1.0.2");
     expect(existsSync(join(p.folder, "db/index.ts"))).toBe(false);
     expect(await p.run()).toBe(0);
+  });
+
+  test("says what to do where git has no name to commit with", async () => {
+    reset();
+    const p = await project();
+    releases.push(fix("1.0.1", { ...one, "sign-in.ts": "// fixed\n" }));
+    git(p.root, "config", "--unset", "user.name");
+    git(p.root, "config", "--unset", "user.email");
+    git(p.root, "config", "user.useConfigOnly", "true");
+    const global = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+    try {
+      expect(await p.run("--propose")).toBe(1);
+    } finally {
+      if (global === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = global;
+    }
+    expect(p.said()).toContain("git config user.name");
   });
 
   test("refuses a release that differs from its own release.json, and a path that leaves the folder", async () => {
