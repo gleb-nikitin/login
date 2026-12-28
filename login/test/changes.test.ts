@@ -380,6 +380,10 @@ describe("review of phase 4", () => {
     expect(after.text).toContain('action="/account/password"');
     const changed = await b.post(`${HOST}/account/password`, { ...form(after.text), password: "a harbour full of small boats" }, `${HOST}/account`);
     expect(changed.to).toBe("/account");
+    // Back and reload: what was said once, and is no longer true, is not said again.
+    const again = await b.visit(new URL(secured.to!, HOST).href);
+    expect(again.url).toBe(`${HOST}/account`);
+    expect(again.text).not.toContain("Your old password still works");
     const other = browser(w.sites);
     expect((await other.post(`${HOST}/sign-in`, { way: "password", email: EMAIL, password: PASSWORD })).text).toContain("Wrong");
   });

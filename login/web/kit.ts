@@ -54,7 +54,7 @@ export type Port = {
   openLink?: (token: string) => { name: string; address: string } | undefined;
 };
 
-const COOKIE = { gone: "__Host-login-gone", trip: "__Host-login-trip", asked: "__Host-login-asked", session: "__Host-login", device: "__Host-login-device", form: "__Host-login-form", step: "__Host-login-step", note: "__Host-login-note", source: "__Host-login-source" };
+const COOKIE = { gone: "__Host-login-gone", trip: "__Host-login-trip", asked: "__Host-login-asked", session: "__Host-login", device: "__Host-login-device", form: "__Host-login-form", step: "__Host-login-step", note: "__Host-login-note", kept: "__Host-login-kept", source: "__Host-login-source" };
 const minute = 60, year = 365 * 24 * 60 * minute;
 
 /** What a sign-in under way needs from one page to the next. Kept by the browser that began it. */
@@ -768,11 +768,13 @@ export function webPages(port: Port) {
     if (path === "/account/secure") {
       if (get) {
         const mine = await call("/api/account", {});
-        // Where "Secure my account" lands an unconfirmed user, after the browser's sign-in was renewed.
-        if (url.searchParams.has("kept"))
-          return !held.email && "done" in mine && (mine.done.account as view.AccountView).password
-            ? html(view.oldPasswordWorks(look, { token: formToken, as: held.user, email: held.emailUnconfirmed ?? "" }))
-            : go("/account");
+        // Where "Secure my account" lands an unconfirmed user, after the browser's sign-in was renewed. Said once: Back and
+        // reload show the account as it is by then.
+        if (url.searchParams.has("kept")) {
+          if (jar[COOKIE.kept] !== held.user) return go("/account");
+          drop(COOKIE.kept);
+          return html(view.oldPasswordWorks(look, { token: formToken, as: held.user, email: held.emailUnconfirmed ?? "" }));
+        }
         const keepsPassword = !held.email && "done" in mine && (mine.done.account as view.AccountView).password;
         return html(view.secure(look, { token: formToken, as: held.user, keepsPassword }));
       }
@@ -780,7 +782,10 @@ export function webPages(port: Port) {
       if ("ask" in answer && answer.ask === "fresh_proof") return go("/prove");
       const after = "done" in answer ? (answer.done.account as view.AccountView) : undefined;
       // No older copy of the login's cookie opens anything now: the browser in use gets a new one.
-      if (after?.password && !after.email) return go(arrive("/account/secure?kept=1"));
+      if (after?.password && !after.email) {
+        put(COOKIE.kept, held.user, 10 * minute);
+        return go(arrive("/account/secure?kept=1"));
+      }
       say(after ? "Everything else is signed out. Set a new password, then check your ways in." : refusalOf(answer)?.say ?? "Try again.");
       return go(after ? arrive("/account") : "/account");
     }
@@ -876,6 +881,7 @@ export function webPages(port: Port) {
     if ("done" in answer && answer.done.session) {
       // Every session of the account ended, this one too; the answer carries this browser's new one.
       put(COOKIE.session, await port.keep(answer.done.session as Signed, person), 180 * 24 * 60 * minute);
+      if (jar[COOKIE.kept]) drop(COOKIE.kept);
       say("Password saved.");
       return go(arrive("/account"));
     }

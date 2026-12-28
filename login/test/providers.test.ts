@@ -428,6 +428,25 @@ describe("a sign-in whose address changes after the mailbox was proved", () => {
     expect((await w.call("/api/code", { signIn: first.signIn, code: w.code("eve@gmail.com") })).done.session).toMatchObject({ email: "eve@gmail.com" });
   }), 30_000);
 
+  // The same move, made where a finished sign-in of the same provider account is found (R-NEW-3).
+  test("nor does it count for an account that another sign-in of the same provider person made meanwhile", () => using(async (w) => {
+    const first = await again(w, "sheet", undefined, "eve@gmail.com");
+    await w.call("/api/sign-in/code", { signIn: first.signIn });
+    await w.login.tick();
+    const code = w.code("eve@gmail.com");
+    const second = await again(w, "sheet", undefined, "eve@gmail.com");
+    const made = await w.call("/api/sign-in/email", { signIn: second.signIn, email: VICTIM });
+    const done = (await w.call("/api/code", { signIn: first.signIn, code })).done.session;
+    expect(done).toMatchObject({ user: made.done.session.user, email_unconfirmed: VICTIM });
+    expect(done.email).toBeUndefined();
+    // The address's owner is asked whose the account is, and is not signed in to it.
+    w.elsewhere();
+    await w.login.tick();
+    const asked = await w.call("/api/sign-in/code", { email: VICTIM });
+    await w.login.tick();
+    expect(await w.call("/api/code", { signIn: asked.signIn, code: w.code(VICTIM) })).toMatchObject({ ask: "whose" });
+  }), 30_000);
+
   test("an authenticator code typed for one account does not count for the next one", () => using(async (w) => {
     const make = async (email: string) => {
       const made = await w.account(email);
