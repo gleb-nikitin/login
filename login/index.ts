@@ -81,8 +81,9 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
   const loginPage = loginPages(core, calls, log);
   // Where the login has a host name of its own, the operators sign in and work there.
   const atHost = !!host && new URL(host.address).hostname === settings.loginHost;
-  // An app of its own name, which the settings don't list, so its mails lead back to the login's own address (R-MAIL-2).
-  const operatorApp = host && { ...host, name: "login-operator", address: loginOrigin(core) };
+  // An app under a name no setting can have (a colon is refused there), so its mails lead back to the login's own address
+  // (R-MAIL-2) and no server of the company hears of who uses it (R-APP-5).
+  const operatorApp = host && { ...host, name: "login:operators", address: loginOrigin(core) };
   const operatorSite = operatorApp && !atHost ? webPages(hostPort(core, calls, log, operatorApp, { ...options, alone: loginOrigin(core) })) : undefined;
   /** A mailed link opened on the login's own host: of a sign-in begun there, it signs in there. */
   async function forOperators(req: Request, path: string): Promise<boolean> {
@@ -168,6 +169,9 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
       const answered = await calls.answer(req, server, url.pathname);
       if (answered) return answered;
       // The login's own host name shows only what a mail or a provider needs; the forms are on the host's address.
+      // There is no sign-up on the login's own host name: a page that offers one is the host's.
+      if (url.hostname === settings.loginHost && operatorSite && req.method === "GET" && (url.pathname === "/sign-up" || url.pathname === "/create"))
+        return Response.redirect(`${new URL(host!.address).origin}/sign-up`, 303);
       if (url.hostname === settings.loginHost && (await forOperators(req, url.pathname))) return operatorSite!(req, server);
       if (url.hostname === settings.loginHost && (!atHost || url.pathname === "/undo" || url.pathname === "/setup" || url.pathname.startsWith("/provider/return/")))
         return (await loginPage(req, server)) ?? (operatorSite && operatorPaths.test(url.pathname) ? operatorSite(req, server) : null);

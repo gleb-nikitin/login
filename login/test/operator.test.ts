@@ -10,7 +10,7 @@ import { openLog } from "../log";
 import { mailActions } from "../mail-actions";
 import { setupLink } from "../operator";
 import { defaults, type Checked } from "../settings";
-import { day, hour, minute } from "./support";
+import { day, host, hour, minute } from "./support";
 import { browser, HOST, LOGIN, PASSWORD, world } from "./web-support";
 
 type World = Awaited<ReturnType<typeof world>>;
@@ -372,5 +372,25 @@ describe("after the phase 5 review", () => {
     await b.send(`${LOGIN}/mail-link`);
     const answer = JSON.parse((await b.post(`${LOGIN}/mail-link`, { token: link.split("#")[1]! }, `${LOGIN}/mail-link`)).text);
     expect(answer.next).toBeString();
+  });
+
+  test("an app of the company may have any name: the operators' own sign-ins never count as its use (R-APP-5)", async () => {
+    let handle: (req: Request) => Promise<Response | null> = async () => null;
+    const h = await host({ settings: { apps: [
+      { name: "notes", kind: "host", address: HOST },
+      { name: "login-operator", kind: "web", address: "https://photos.company.com", key: "a-key-long-enough-for-the-settings-check-000" },
+    ] } });
+    try {
+      handle = (req) => h.login.handle(req);
+      const b = browser({ [HOST]: handle, [LOGIN]: handle });
+      await b.post(`${LOGIN}/sign-in`, { way: "link", email: BOSS });
+      await h.login.tick();
+      expect(h.mails.at(-1)!.text).toContain(`${LOGIN}/mail-link#`);
+      expect((await b.send(`${LOGIN}/create`)).to).toBe(`${HOST}/sign-up`);
+      expect((await b.send(`${LOGIN}/sign-up`)).to).toBe(`${HOST}/sign-up`);
+    } finally {
+      await h.login.stop();
+      h.remove();
+    }
   });
 });
