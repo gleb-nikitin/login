@@ -1,5 +1,10 @@
 // The pieces every page is made of: the frame around it, a field with room under it, buttons back, escaping.
 
+import { renderSVG } from "uqr";
+
+/** The QR picture, drawn here: the key goes to no other service. */
+export const qrOf = (uri: string): string => renderSVG(uri, { border: 2 });
+
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 export type Look = {

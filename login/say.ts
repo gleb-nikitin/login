@@ -30,6 +30,8 @@ export const sentences = {
   busy: "Busy. Try again in a moment.",
   mail_full: "No more mail today.",
   existed: "This account already existed. You can set a password.",
+  needs_email: "Add an email address first.",
+  mailbox_still_opens: "Your mailbox still opens this account. Protect it well.",
 } as const;
 
 /** What goes with a sentence, on a line of its own: under a field there is room for one short line. */

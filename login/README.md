@@ -8,13 +8,15 @@ yours beside it: settings and hooks. The rules it follows are in `RULES.md`, the
 
 Built: email and password, mailed code or link, forgotten password, sessions and refresh, sign-out here and everywhere,
 one sign-in for all your web apps (also on further domains), opening a web app signed in from an installed app,
-the account screen (name, confirmation, password, devices, activity), web forms, a kit for a second server, a kit for an
+the account screen (name, confirmation, password, devices, activity), the authenticator app (second step and way back), web forms, a kit for a second server, a kit for an
 app on the user's computer (Linux, Electron, Tauri), import from an older login, backup and restore, the request log.
 
-Not built yet, although `api.json` and `RULES.md` describe it: passkeys, authenticator app, second step, changing the address, secure and close, providers (Google, Apple, Facebook),
+Not built yet, although `api.json` and `RULES.md` describe it: passkeys, changing the address, secure and close, providers (Google, Apple, Facebook),
 operator pages and statistics, iPhone and Mac kit, release checks.
 
 ## Build it in
+
+`bun add uqr` (the QR picture of the authenticator set-up, drawn on your server). Then:
 
 ```ts
 import { createLogin } from "./login";

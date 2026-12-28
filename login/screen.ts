@@ -1,6 +1,7 @@
 // The account screen and the calls on it that change nothing about who gets in.
 import * as accounts from "./accounts";
 import * as activity from "./activity";
+import * as authenticator from "./authenticator";
 import type { Caller, Core } from "./core";
 import { hints } from "./hints";
 import * as passwords from "./passwords";
@@ -11,6 +12,8 @@ import type { Session } from "./sessions";
 const said: Record<string, string> = {
   "account-made": "Account created", "account-made-again": "Account restored", "address-confirmed": "Email confirmed",
   "signed-in": "Signed in", "password-changed": "Password changed", "name-changed": "Name changed", "changed-hands": "Removed the earlier ways to sign in",
+  "app-added": "Added an authenticator app", "app-removed": "Removed the authenticator app", "second-step-on": "Turned the second step on",
+  "second-step-off": "Turned the second step off", "wrong-app-code": "Someone tried a wrong authenticator code",
   "closed": "Closed the account", "reopened": "Took the account back", "blocked": "Blocked by an operator", "imported": "Account moved here",
 };
 
@@ -29,12 +32,13 @@ export function view(core: Core, caller: Caller): Answer {
   const s = caller.session!, a = accounts.get(core.db, s.account)!, confirmed = a.confirmedAt !== null;
   const kept = passwords.of(core.db, a.id), password = !!kept;
   // R-BACK-2: whoever can get in by one thing only is told before it is lost. A common password is no second way.
-  const oneWay = confirmed && (!kept || kept.common === 1) ? "If you lose this mailbox, you lose this account." : null;
+  const app = authenticator.of(core.db, a.id);
+  const oneWay = confirmed && (!kept || kept.common === 1) && !app ? "If you lose this mailbox, you lose this account." : null;
   return {
     done: {
       account: {
         user: a.id, ...(a.name ? { name: a.name } : {}), ...(a.email ? (confirmed ? { email: a.email } : { email_unconfirmed: a.email }) : {}),
-        password, passkeys: [], authenticator: { on: false, second_step: false }, providers: [],
+        password, passkeys: [], authenticator: { on: !!app, second_step: !!app?.secondStep }, providers: [],
         ...(oneWay ? { only_way: oneWay } : {}),
         devices: lines(core.sessions.list(a.id), s.id).map((d) => ({ session: d.id, label: d.label, app: d.app, used: d.usedAt, current: d.id === s.id })),
         activity: activity.list(core.db, a.id).map((line) => ({ at: line.at, text: said[line.kind] ?? line.kind })),

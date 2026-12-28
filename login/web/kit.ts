@@ -4,7 +4,7 @@ import { timingSafeEqual, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { hints, warnings, type Warning } from "../hints";
 import type { Answer } from "../say";
-import { ASSETS, type Look } from "./html";
+import { ASSETS, qrOf, type Look } from "./html";
 import * as view from "./views";
 
 /** Who is at the browser, as far as a call needs it. */
@@ -121,7 +121,7 @@ const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(
 const PAGES = new Set([
   "/sign-in", "/sign-up", "/create-account", "/forgot", "/check-mail", "/code", "/resend", "/waiting", "/continue", "/create", "/whose",
   "/earlier", "/new-password", "/mail-link", "/account", "/account/name", "/account/confirm", "/account/confirm/code", "/account/password",
-  "/account/devices/end", "/prove", "/sign-out", "/login-pass", "/login-join", "/login-trip", "/login-config",
+  "/account/devices/end", "/account/authenticator", "/second-step", "/authenticator", "/prove", "/sign-out", "/login-pass", "/login-join", "/login-trip", "/login-config",
 ]);
 
 /** The script and the style the pages use, all from this server. */
@@ -198,7 +198,8 @@ export function webPages(port: Port) {
     const keepStep = (s: Step) => put(COOKIE.step, pack(s), 30 * minute);
     const note = unpack<{ say: string }>(jar[COOKIE.note])?.say;
     const say = (text: string) => put(COOKIE.note, pack({ say: text }), 5 * minute);
-    if (note && get && path !== "/waiting") drop(COOKIE.note);
+    // The pages that only pass on to another leave what is to be said for that one.
+    if (note && get && !["/waiting", "/login-join", "/login-config"].includes(path)) drop(COOKIE.note);
 
     const call = async (at: string, body: object, as: Held | null = held) => {
       const { answer, device } = await port.call(at, body, person, as);
@@ -230,6 +231,13 @@ export function webPages(port: Port) {
         const done = answer.done as { session?: Signed & { offer?: string; said?: string; email_unconfirmed?: string }; proved?: string };
         if (done.session) {
           await signedIn(done.session);
+          // In by mail with the second step on, or back with the app alone: the account screen, and what to do there.
+          const hint = done.session.offer === "second_step_off" ? "You came in by email. Turn the second step off, or set the app up again."
+            : done.session.offer === "new_password" && done.session.way === "authenticator" ? "You came in with your authenticator app. Choose a new password." : "";
+          if (hint) {
+            say(hint);
+            return arrive("/account");
+          }
           if (done.session.offer === "confirm_email") {
             keepStep({ purpose: "confirm", email: done.session.email_unconfirmed ?? at.email, next: at.next });
             return arrive("/check-mail");
@@ -251,7 +259,7 @@ export function webPages(port: Port) {
         keepStep(next);
         return "/check-mail";
       }
-      const pages: Record<string, string> = { create: "/create", whose: "/whose", earlier_way: "/earlier", new_password: "/new-password", fresh_proof: "/prove" };
+      const pages: Record<string, string> = { create: "/create", whose: "/whose", earlier_way: "/earlier", new_password: "/new-password", second_step: "/second-step", fresh_proof: "/prove" };
       const to = pages[answer.ask];
       if (!to) return null;
       if (answer.ask !== "fresh_proof") keepStep(next);
@@ -503,6 +511,26 @@ export function webPages(port: Port) {
       return reply({ next: "/account" });
     }
 
+    if (path === "/second-step") {
+      if (!step.signIn) return signInAgain();
+      const o = { token: formToken, account: step.purpose === "prove" };
+      if (get) return html(view.secondStep(look, o));
+      const answer = val("mail") ? await call("/api/sign-in/code", { signIn: step.signIn }) : await call("/api/sign-in/second-step", { signIn: step.signIn, code: val("code") });
+      const to = await lead(answer, step);
+      return to ? go(to) : html(view.secondStep(look, { ...o, error: refusalOf(answer)?.say }), 422);
+    }
+    if (path === "/authenticator") {
+      if (held) return go("/account");
+      if (get) return html(view.byApp(look, { token: formToken }));
+      const email = val("email").trim(), o = { token: formToken, email };
+      if (!email) return html(view.byApp(look, { ...o, emailError: "Enter your email address." }), 422);
+      const answer = await call("/api/authenticator/sign-in", { email, code: val("code") });
+      const to = await lead(answer, { email, purpose: "sign-in" });
+      if (to) return go(to);
+      const no = refusalOf(answer);
+      return html(view.byApp(look, { ...o, ...(no?.field === "email" ? { emailError: no.say } : { error: no?.say }) }), no?.no === "limit" ? 429 : 422);
+    }
+
     // --- the account ---
     if (path === "/sign-out") {
       if (get) return go("/account");
@@ -588,6 +616,28 @@ export function webPages(port: Port) {
       // The account screen may not open just now, so a failure is said on a page of its own.
       if (!("done" in answer)) return html(view.stillIn(look, refusalOf(answer)?.say ?? "Try again."), 503);
       say("Signed out on that device.");
+      return go("/account");
+    }
+    if (path === "/account/authenticator") {
+      const what = val("do");
+      if (what === "start") {
+        const answer = await call("/api/account/authenticator/start", {});
+        if ("ask" in answer && answer.ask === "fresh_proof") return go("/prove");
+        if (!("done" in answer)) {
+          say(refusalOf(answer)?.say ?? "Try again.");
+          return go("/account");
+        }
+        return html(view.setupApp(look, { token: formToken, as: held.user, ...(answer.done as { secret: string; uri: string; qr: string }) }));
+      }
+      const answer = what === "confirm" ? await call("/api/account/authenticator/confirm", { code: val("code") })
+        : what === "second-step" ? await call("/api/account/authenticator/second-step", { on: !!val("on") })
+          : await call("/api/account/authenticator/remove", {});
+      if ("ask" in answer && answer.ask === "fresh_proof") return go("/prove");
+      // A wrong code shows the same key again, which the app has already read.
+      if (what === "confirm" && refusalOf(answer))
+        return html(view.setupApp(look, { token: formToken, as: held.user, secret: val("secret"), uri: val("uri"), qr: qrOf(val("uri")), error: refusalOf(answer)!.say }), 422);
+      if (!("done" in answer)) say(refusalOf(answer)?.say ?? "Try again.");
+      else say(what === "confirm" ? "The authenticator app is on." : what === "remove" ? "The app is removed." : (answer.done.say as string | undefined) ?? "The second step is off.");
       return go("/account");
     }
     // /account/password

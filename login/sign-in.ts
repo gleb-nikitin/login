@@ -1,6 +1,7 @@
 // The one door (R-IN-1): every way in goes through here, and only this file starts a session.
 import * as accounts from "./accounts";
 import * as activity from "./activity";
+import * as authenticator from "./authenticator";
 import type { Core, Caller } from "./core";
 import type { Db } from "./db";
 import { randomToken } from "./db/keys";
@@ -8,7 +9,7 @@ import { hints, warnings } from "./hints";
 import * as passwords from "./passwords";
 import { limited, no, refusal, sentences, type Answer } from "./say";
 import type { Purpose } from "./mail-actions";
-import type { Kind, Session, Tokens } from "./sessions";
+import type { Kind, Proof, Session, Tokens } from "./sessions";
 
 /** A sign-in not finished in this time is over. */
 const life = 30 * 60_000;
@@ -22,6 +23,8 @@ export const endAll = (db: Db): void => void db.run(`UPDATE sign_ins SET ended_a
 /** What a way has proved and what has been answered so far. */
 type Given = {
   password?: boolean; common?: boolean; mail?: boolean;
+  /** A code of the authenticator app. */
+  app?: boolean;
   /** "It was me": an earlier way in is asked for too (R-NEW-3). */
   earlier?: boolean;
   /** A clean start: a new password may be set. */
@@ -131,8 +134,12 @@ function proceed(core: Core, caller: Caller, u: Under): Answer {
     account = accounts.get(db, account.id)!;
   }
 
+  // 4. The second step, for whoever turned it on (R-IN-2). A mailed code always gets in without it.
+  const app = authenticator.of(db, account.id);
+  if (app?.secondStep && given.password && !given.mail && !given.app) return ask(core, caller, u, "second_step");
+
   // 5. A common password on an unknown device also needs a mailed code (R-IN-2).
-  if (given.password && given.common && !given.mail && account.confirmedAt !== null && !core.limits.isKnown(row.device_id, account.id)) {
+  if (given.password && given.common && !given.mail && !app?.secondStep && account.confirmedAt !== null && !core.limits.isKnown(row.device_id, account.id)) {
     const slow = mayMail(core, caller, account.email!);
     if (slow) return slow;
     sendCode(core, caller, u, account.email!, "sign-in", "common");
@@ -146,16 +153,20 @@ function proceed(core: Core, caller: Caller, u: Under): Answer {
   if ((row.intent === "reset" || given.clean) && !given.newPassword) return ask(core, caller, u, "new_password");
 
   // 9. Done.
+  const proof: Proof = {
+    ...(given.password ? { password: true } : {}), ...(given.mail ? { mail: true } : {}), ...(given.app && app ? { app: app.addedAt } : {}),
+  };
   if (row.intent === "prove") {
-    core.sessions.proved(row.session_id!, account.id);
+    core.sessions.proved(row.session_id!, account.id, proof);
     finish(core, u, "done");
     return { done: { proved: row.session_id! } };
   }
   const newDevice = !core.limits.isKnown(row.device_id, account.id), first = account.firstInAt === null;
   const made = core.sessions.start({
     account: account.id, app: caller.app.name, kind: kindOf(caller), device: row.device_id, label: caller.label, way: row.way,
-    version: caller.version,
+    version: caller.version, proof,
   });
+  if (app?.secondStep && given.mail && !given.app) given.offer ??= "second_step_off";
   core.limits.markKnown(row.device_id, account.id);
   accounts.signedIn(db, account.id);
   activity.write(db, { account: account.id, kind: "signed-in", by: "user", session: made.id });
@@ -449,6 +460,52 @@ function told(core: Core, account: accounts.Account, kind: "password-changed"): 
   if (account.email) core.outbox.queue({ letter: kind, to: account.email, expiresAt: core.db.now() + 24 * 60 * 60_000 });
 }
 
+// --- the authenticator app (R-BACK-3) ---------------------------------------
+
+/** Whether a wrong code is told is decided after the answer, the same for every address (R-IN-3, R-ACC-5). */
+function wrongCode(core: Core, caller: Caller, email: string, account: accounts.Account | undefined, why?: "guarded"): Answer {
+  core.outbox.queue({
+    letter: "app-code-wrong", to: email, expiresAt: core.db.now() + 24 * 60 * 60_000,
+    data: { known: !!account && core.limits.isKnown(caller.device, account.id), ...(why ? { why } : {}) },
+  });
+  return no("wrong", sentences.wrong_code, { field: "code" });
+}
+
+export async function secondStep(core: Core, caller: Caller, body: { signIn: string; code: string }): Promise<Answer> {
+  const u = find(core, caller, body.signIn);
+  // A mailed code asked for instead does not take this step away.
+  if (!u || !u.given.password || u.given.mail || (u.row.intent === "prove" && caller.session?.id !== u.row.session_id)) return refusal("link_over", "code");
+  const account = accounts.get(core.db, u.row.account_id!)!;
+  const email = account.email ?? account.id;
+  const taken = core.limits.take("second-step", email, from(core, caller, account.id));
+  if ("limit" in taken) return limited(taken, "code");
+  return core.db.tx(() => {
+    if (!authenticator.use(core.db, core.keys, account.id, body.code)) return wrongCode(core, caller, email, account);
+    taken.right();
+    u.given.app = true;
+    return proceed(core, caller, u);
+  });
+}
+
+/** The way back with the app alone: the address and one code. */
+export async function authenticatorSignIn(core: Core, caller: Caller, body: { email: string; code: string }): Promise<Answer> {
+  const email = body.email.trim();
+  if (!email) return refusal("invalid", "email");
+  if (tooLong(email)) return no("invalid", sentences.email_long, { field: "email" });
+  const account = accounts.byEmail(core.db, email);
+  const taken = core.limits.take("app-only", email, from(core, caller, account?.id));
+  if ("limit" in taken) return limited(taken, "code");
+  return core.db.tx(() => {
+    const right = authenticator.use(core.db, core.keys, account?.id ?? null, body.code);
+    // A guarded account never opens by this way; a right code gets the answer of a wrong one (R-BACK-3).
+    if (!right || account!.guardedAt !== null) return wrongCode(core, caller, email, account, right ? "guarded" : undefined);
+    taken.right();
+    const u = begin(core, caller, { intent: "sign-in", way: "authenticator", account: account!.id });
+    u.given = { app: true, offer: "new_password" };
+    return proceed(core, caller, u);
+  });
+}
+
 // --- stay in -----------------------------------------------------------------
 
 /** Why a token opens nothing: after a restore, one of ours that the database does not know says so (R-RST-2). */
@@ -468,8 +525,13 @@ export async function refresh(core: Core, caller: Caller, body: { refresh: strin
 
 // --- inside an account -------------------------------------------------------
 
-/** R-ACC-1: a complete sign-in from the last 10 minutes, made in this session. */
-const fresh = (core: Core, s: Session) => s.provedAt !== null && core.db.now() - s.provedAt <= 10 * 60_000;
+/**
+ * R-ACC-1: a complete sign-in from the last 10 minutes, made in this session. A guarded account asks for one with a
+ * passkey or the authenticator app it has (R-SEC-6).
+ */
+export const fresh = (core: Core, s: Session, account = accounts.get(core.db, s.account)!) =>
+  s.provedAt !== null && core.db.now() - s.provedAt <= 10 * 60_000
+  && (account.guardedAt === null || s.provedBy.app !== undefined || s.provedBy.passkey !== undefined);
 
 export async function prove(core: Core, caller: Caller): Promise<Answer> {
   const s = caller.session!;
@@ -529,7 +591,7 @@ export async function changePassword(core: Core, caller: Caller, body: { passwor
     // Every session ends, this one too, and this device gets a new one of the same sign-in.
     const made = core.sessions.start({
       account: account.id, app: caller.app.name, kind: kindOf(caller), device: caller.device, browser: now.browser ?? undefined,
-      label: now.label, way: now.way,
+      label: now.label, way: now.way, proof: now.provedBy,
       version: caller.version,
     });
     core.sessions.carry(made.id, now.signedInAt);

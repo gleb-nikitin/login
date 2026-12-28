@@ -93,6 +93,13 @@ const steps: string[] = [
   ) STRICT;
   CREATE INDEX sessions_browser ON sessions (browser_id);
   `,
+  `
+  -- The authenticator app (R-BACK-3).
+  CREATE TABLE authenticators (
+    account_id TEXT PRIMARY KEY REFERENCES accounts (id), secret_enc TEXT NOT NULL, next_enc TEXT, confirmed_at INTEGER,
+    second_step INTEGER NOT NULL DEFAULT 0, used_step INTEGER, added_at INTEGER NOT NULL
+  ) STRICT;
+  `,
 ];
 
 type Handle = {

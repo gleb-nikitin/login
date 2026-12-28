@@ -137,3 +137,10 @@ if (shown) {
     panel.querySelector("button").onclick = () => location.reload();
   });
 }
+
+// A button that copies what it names; without scripts it stays hidden.
+for (const button of document.querySelectorAll("button[data-copy]")) {
+  if (!navigator.clipboard) continue;
+  button.hidden = false;
+  button.onclick = () => navigator.clipboard.writeText(button.dataset.copy).then(() => (button.textContent = "Copied"), () => {});
+}

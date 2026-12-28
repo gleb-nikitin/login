@@ -1,5 +1,7 @@
 // The text of every mail. A waiting row says which; what it says is decided when it is sent (R-IN-3).
 import * as accounts from "./accounts";
+import * as activity from "./activity";
+import * as authenticator from "./authenticator";
 import type { Core } from "./core";
 import type { Letter, Step } from "./mail";
 
@@ -25,15 +27,29 @@ function linkFor(core: Core, appName: string, token: string): string {
 }
 
 export function compose(core: Core, step: Step): Letter | null {
-  const { company, contact } = core.settings, data = step.data as { token?: string; code?: string; purpose?: string; app?: string; why?: string; label?: string };
+  const { company, contact } = core.settings, data = step.data as { token?: string; code?: string; purpose?: string; app?: string; why?: string; label?: string; what?: string; known?: boolean };
   const account = accounts.byEmail(core.db, step.to);
-  const letter = (subject: string, ...lines: string[]): Letter => ({ to: step.to, subject, text: `${lines.join("\n\n")}\n\n${company}\n` });
+  const letter = (subject: string, ...lines: string[]): Letter => ({ to: step.to, subject, text: `${lines.filter(Boolean).join("\n\n")}\n\n${company}\n` });
   if (step.letter === "new-device")
     return letter(`A new sign-in to your ${company} account`, `Signed in on ${data.label}.`,
       `Not you? Open your account, choose “Secure my account”, or write to ${contact}.`);
   if (step.letter === "password-changed")
     return letter("Password changed", `The password of your ${company} account was changed.`,
       `Not you? Open your account, choose “Secure my account”, or write to ${contact}.`);
+  if (step.letter === "way-changed")
+    return letter("Your ways to sign in changed", `${data.what} on your ${company} account.`,
+      `Not you? Open your account, choose “Secure my account”, or write to ${contact}.`);
+  // R-LIM-7: a wrong authenticator code from a device that is not the user's, told once in 24 hours.
+  if (step.letter === "app-code-wrong") {
+    if (!account || data.known || !authenticator.of(core.db, account.id)) return null;
+    if (step.first) {
+      if (activity.since(core.db, account.id, "wrong-app-code", core.db.now() - 24 * 60 * 60_000)) return null;
+      activity.write(core.db, { account: account.id, kind: "wrong-app-code", by: "system" });
+    }
+    return letter("A wrong authenticator code", `Someone tried a wrong code of your authenticator app on a new device.`,
+      data.why === "guarded" ? "An admin account does not open with the app alone, also when the code is right." : "",
+      `Not you? Open your account, choose “Secure my account”, or write to ${contact}.`);
+  }
   if (step.letter === "backup-overdue" || step.letter === "backup-broken")
     return letter("Backups need you", step.letter === "backup-broken" ? "The newest backup cannot be opened." : "No backup has arrived. Check the backup place and the server's output.");
   if (step.letter !== "code") return null;

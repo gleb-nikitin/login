@@ -5,18 +5,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import file from "../cases.json";
 import * as accounts from "../accounts";
+import * as authenticator from "../authenticator";
 import { openDb } from "../db";
-import { makeSecretFile } from "../db/keys";
+import { makeSecretFile, openKeys } from "../db/keys";
 import { createLogin, type Login } from "../index";
 import type { Letter } from "../mail";
 import * as passwords from "../passwords";
 import { usedApp } from "../sessions";
 import type { App, Settings } from "../settings";
 
-/** The phases that are built. */
+/** The phases that are built, and the cases of the phase being built. */
 const built = [1, 3];
+const also = ["authenticator-back", "authenticator-back-limit", "second-step", "authenticator-setup"];
 
-type Given = { email: string; password?: string; confirmed?: boolean; signedIn?: boolean; deleted?: boolean; apps?: string[] };
+type Given = { email: string; password?: string; confirmed?: boolean; signedIn?: boolean; deleted?: boolean; apps?: string[]; authenticator?: boolean; secondStep?: boolean };
 type Step = {
   call?: string; body?: unknown; answer?: unknown; device?: string; network?: string; key?: string; auth?: string;
   version?: number | null; times?: number; origin?: string; save?: Record<string, string>; before?: Step; keep?: string; wait?: number;
@@ -49,6 +51,7 @@ async function world(given: Case["given"]) {
   // What exists before the case begins.
   mkdirSync(settings.folder, { recursive: true });
   const db = openDb(join(settings.folder, "login.db"), clock.now);
+  const keys = openKeys(secret), totps: Record<string, string> = {};
   for (const a of given.accounts ?? []) {
     const hashed = a.password === undefined ? undefined : await passwords.hash(a.password);
     db.tx(() => {
@@ -56,6 +59,12 @@ async function world(given: Case["given"]) {
       if (hashed) passwords.set(db, id, hashed, passwords.isCommon(a.password!));
       if (a.signedIn) accounts.signedIn(db, id);
       for (const app of a.apps ?? []) usedApp(db, app, id);
+      if (a.authenticator) {
+        totps[a.email] = authenticator.begin(db, keys, id);
+        // Turned on by the code of an earlier half minute, so that the case's own code is a new one.
+        if (!authenticator.finish(db, keys, id, authenticator.totp(totps[a.email]!, authenticator.stepOf(clock.now()) - 1))) throw new Error("no app");
+        if (a.secondStep) authenticator.setSecondStep(db, id, true);
+      }
       if (a.deleted) accounts.erase(db, id);
     });
   }
@@ -68,12 +77,12 @@ async function world(given: Case["given"]) {
     await login.stop();
     rmSync(dir, { recursive: true, force: true });
   };
-  return { login, mails, clock };
+  return { login, mails, clock, totps };
 }
 
 const codeOf = (letter: Letter) => letter.text.match(/Code: (\d+)\s(\d+)/)!.slice(1).join("");
 
-for (const c of (file.cases as unknown as Case[]).filter((c) => built.includes(c.phase))) {
+for (const c of (file.cases as unknown as Case[]).filter((c) => built.includes(c.phase) || also.includes(c.id))) {
   describe("case", () => {
     test(c.id, async () => {
       const w = await world(c.given);
@@ -87,6 +96,7 @@ for (const c of (file.cases as unknown as Case[]).filter((c) => built.includes(c
       };
       const fill = (text: string, n: number): string => text.replace(/\{([a-z][a-z0-9]*)(?::([^}]+))?\}/gi, (all, name: string, to?: string) => {
         if (name === "code" && to) return codeOf(newest(to!));
+        if (name === "totp") return authenticator.totp(w.totps[to!]!, authenticator.stepOf(w.clock.now()));
         if (name === "codespaced") return codeOf(newest(to!)).replace(/(....)/, "$1 ");
         if (name === "wrongcode") return String((Number(codeOf(newest(to!))) + 1) % 1e8).padStart(8, "0");
         if (name === "link") return newest(to!).text.match(/#(\S+)/)![1]!;
@@ -138,6 +148,8 @@ for (const c of (file.cases as unknown as Case[]).filter((c) => built.includes(c
           const answer = (await response!.json()) as Record<string, unknown>;
           devices[device] = response!.headers.get("x-device") ?? devices[device]!;
           cookie = response!.headers.get("set-cookie")?.split(";")[0] ?? cookie;
+          const made = (answer.done as { secret?: string } | undefined)?.secret;
+          if (made) for (const a of c.given.accounts ?? []) w.totps[a.email] = made;
           match(answer, filled(step.answer, n), `step ${index} ${step.call}: ${JSON.stringify(answer)}`);
           for (const [name, path] of Object.entries(step.save ?? {}))
           {

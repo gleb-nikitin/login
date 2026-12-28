@@ -98,6 +98,7 @@ export const forgot = (look: Look, o: Form & { email?: string; error?: string; w
 <p>We’ll email you a link to choose a new one.</p><p class="quiet">You don’t need it to get in: <a href="/sign-in?way=link">an email link</a> works too.</p>
 ${form(o, "/forgot", `${warned ? hidden("warned", o.email ?? "") : ""}${emailField(o.email ?? "", { focus: true, invalid: !!o.error, note: warned ? emailNote(warned) : esc(o.error ?? "") })}
 <button class="button main"${warned ? ` name="accept" value="${esc(warned.id)}"` : ""}>${warned ? "Continue anyway" : "Send the link"}</button>`)}
+<a class="button" href="/authenticator">Use my authenticator app</a>
 <p class="foot"><a href="/sign-up">Sign up</a></p>`);
 };
 
@@ -128,6 +129,41 @@ ${form(o, purpose === "confirm" ? "/account/confirm/code" : "/code", `${field({ 
 ${form(o, "/resend", `<button class="button">Send again</button>`)}
 ${purpose === "common" ? `<a class="button" href="/sign-in?way=link">Use another way</a>` : ""}`);
 }
+
+/** The second step of a sign-in: the app's six digits, or a mailed code instead (R-IN-2). */
+export const secondStep = (look: Look, o: Form & { account: boolean; error?: string }) =>
+  page(look, "Second step", `${o.account ? back("/account", "account") : back("/sign-in", "sign in")}${title("Code from your authenticator app")}
+${form(o, "/second-step", `${field({ name: "code", label: "Six digits", autocomplete: "one-time-code", focus: true, code: true, invalid: !!o.error, note: esc(o.error ?? "") })}
+<button class="button main">${o.account ? "Confirm" : "Sign in"}</button>`)}
+${form(o, "/second-step", `<button class="button" name="mail" value="1">Email me a code instead</button>`)}`);
+
+/** The way back with the app alone (R-BACK-3): the address and one code. */
+export const byApp = (look: Look, o: Form & { email?: string; error?: string; emailError?: string }) =>
+  page(look, "Use your authenticator app", `${back("/forgot", "forgot password")}${title("Use your authenticator app")}
+${form(o, "/authenticator", `${emailField(o.email ?? "", { focus: !o.email, invalid: !!o.emailError, note: esc(o.emailError ?? "") })}
+${field({ name: "code", label: "Code from the app", autocomplete: "one-time-code", code: true, focus: !!o.email, invalid: !!o.error, note: esc(o.error ?? "") })}
+<button class="button main">Sign in</button>`)}`);
+
+const apps = [
+  ["Google Authenticator", "https://support.google.com/accounts/answer/1066447"],
+  ["Ente Auth", "https://ente.io/auth"],
+  ["Proton Authenticator", "https://proton.me/authenticator"],
+  ["2FAS", "https://2fas.com"],
+];
+
+/** Setting the app up: a picture to scan, the same key as text, and one code that shows it works. */
+export const setupApp = (look: Look, o: Form & { as: string; secret: string; uri: string; qr: string; error?: string }) =>
+  page(look, "Set up an authenticator app", `${back("/account", "account")}${title("Set up an authenticator app")}
+<p>Scan this with your app.</p>
+<img class="qr" alt="QR code for your authenticator app" width="220" height="220" src="data:image/svg+xml,${encodeURIComponent(o.qr)}">
+<p>Can’t scan? Type or copy this key:</p>
+<p class="key"><code>${esc(o.secret.match(/.{1,4}/g)!.join(" "))}</code></p>
+<button type="button" class="button" data-copy="${esc(o.secret)}" hidden>Copy key</button>
+<p class="quiet">No app yet? ${apps.map(([name, at]) => `<a href="${at}" rel="noreferrer" target="_blank">${name}</a>`).join(", ")}.</p>
+<p class="quiet">Whoever can open this app can open this account.</p>
+${form(o, "/account/authenticator", `${hidden("as", o.as)}${hidden("do", "confirm")}${hidden("secret", o.secret)}${hidden("uri", o.uri)}
+${field({ name: "code", label: "Code from the app", autocomplete: "one-time-code", code: true, focus: true, invalid: !!o.error, note: esc(o.error ?? "") })}
+<button class="button main">Turn on</button>`)}`);
 
 export const noAccount = (look: Look, o: Form & { email: string; error?: string }) =>
   page(look, "No account yet", `${back("/sign-in", "sign in")}${title("No account yet")}
@@ -178,6 +214,7 @@ export const linkDone = (look: Look, text: string) => page(look, text, `${title(
 
 export type AccountView = {
   user: string; name?: string; email?: string; email_unconfirmed?: string; password: boolean; only_way?: string;
+  authenticator: { on: boolean; second_step: boolean };
   devices: { session: string; label: string; app: string; used: number; current: boolean }[];
   activity: { at: number; text: string }[];
 };
@@ -208,6 +245,13 @@ ${field({ name: "password", label: a.password ? "New password" : "Password", typ
 ${o.warning
     ? `<button class="button main" name="choose" value="1">Choose another</button><button class="button" name="accept" value="${esc(o.warning.id)}">Continue anyway</button>${look.also ? `<p class="quiet also" role="status">${esc(look.also)}</p>` : ""}`
     : `<button class="button">${a.password ? "Change password" : "Set password"}</button>`}`)}</section>
+<section class="stack" aria-label="Authenticator app"><h2 class="heading">Authenticator app</h2>${a.authenticator.on
+    ? `<p>${a.authenticator.second_step ? "On. A sign-in with your password also asks for its code." : "On. It gets you back in if you lose the other ways."}</p>
+${form(o, "/account/authenticator", `${as}${hidden("do", "second-step")}${a.authenticator.second_step ? "" : hidden("on", "1")}<button class="button">${a.authenticator.second_step ? "Turn the second step off" : "Turn the second step on"}</button>`)}
+${form(o, "/account/authenticator", `${as}${hidden("do", "start")}<button class="button">Set the app up again</button>`)}
+${form(o, "/account/authenticator", `${as}${hidden("do", "remove")}<button class="button">Remove the app</button>`)}`
+    : `<p class="quiet">A way back if you lose your mailbox or password.</p>
+${form(o, "/account/authenticator", `${as}${hidden("do", "start")}<button class="button">Set up authenticator app</button>`)}`}</section>
 <section class="stack" aria-label="Devices"><h2 class="heading">Where you’re signed in</h2><ul class="plain">${devices}</ul></section>
 <section class="stack" aria-label="Recent activity"><h2 class="heading">Recent activity</h2>
 <ul class="plain">${a.activity.slice(0, 20).map((e) => `<li>${esc(e.text)}<br><span class="quiet">${when(e.at)}</span></li>`).join("")}</ul></section>

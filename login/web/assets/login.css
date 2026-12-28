@@ -80,6 +80,8 @@ span[data-for] { text-align: center; }
 .reveal .input { padding-right: calc(var(--tall) + .5rem); }
 .reveal-button { position: absolute; right: 0; top: 0; width: var(--tall); height: 100%; display: flex; align-items: center; justify-content: center; border: 0; background: none; color: var(--soft); cursor: pointer; }
 .input.code { text-align: center; letter-spacing: .2em; }
+.qr { align-self: center; max-width: 100%; height: auto; background: #fff; }
+.key { text-align: center; }
 .bigcode { font-size: 1.75rem; text-align: center; letter-spacing: .2em; }
 .help, .foot { text-align: center; }
 .plain { display: flex; flex-direction: column; gap: .25rem; padding: 0; list-style: none; }

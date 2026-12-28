@@ -1,5 +1,6 @@
 // Accounts: the only file that writes them. One per address; how two addresses are compared.
 import * as activity from "./activity";
+import * as authenticator from "./authenticator";
 import * as changes from "./changes";
 import type { Db } from "./db";
 import type { Line } from "./db/import";
@@ -16,11 +17,11 @@ export type Source = Partial<Record<"utm_source" | "utm_medium" | "utm_campaign"
 export type New = { email: string | null; app: string; way: string; name?: string; confirmed?: boolean; source?: Source };
 export type Account = {
   id: string; email: string | null; name: string | null; confirmedAt: number | null; firstInAt: number | null; changedHandsAt: number | null;
-  blockedAt: number | null; closedAt: number | null; deleteAt: number | null; deletedAt: number | null; cleanOnProof: number; createdAt: number | null;
+  blockedAt: number | null; closedAt: number | null; deleteAt: number | null; deletedAt: number | null; guardedAt: number | null; cleanOnProof: number; createdAt: number | null;
 };
 
 const columns = `id, email, name, confirmed_at confirmedAt, first_in_at firstInAt, changed_hands_at changedHandsAt, blocked_at blockedAt,
-  closed_at closedAt, delete_at deleteAt, deleted_at deletedAt, clean_on_proof cleanOnProof, created_at createdAt`;
+  closed_at closedAt, delete_at deleteAt, deleted_at deletedAt, guarded_since guardedAt, clean_on_proof cleanOnProof, created_at createdAt`;
 export const get = (db: Db, id: string) => db.get<Account>(`SELECT ${columns} FROM accounts WHERE id = ?`, id);
 export const byEmail = (db: Db, email: string) => db.get<Account>(`SELECT ${columns} FROM accounts WHERE email_norm = ?`, normalEmail(email));
 
@@ -70,6 +71,7 @@ export function rename(db: Db, id: string, name: string, by: activity.Line["by"]
  */
 export function startClean(db: Db, id: string, by: activity.Line["by"]): void {
   passwords.remove(db, id);
+  authenticator.remove(db, id);
   voidFor(db, id);
   forgetDevices(db, id);
   endAccountSessions(db, id, "changed-hands");
@@ -81,6 +83,7 @@ export function startClean(db: Db, id: string, by: activity.Line["by"]): void {
 /** R-ACC-6: only the id and the time stay. Inside the caller's transaction. */
 export function erase(db: Db, id: string): void {
   passwords.remove(db, id);
+  authenticator.remove(db, id);
   voidFor(db, id);
   forgetDevices(db, id);
   endAccountSessions(db, id, "deleted");
@@ -149,7 +152,10 @@ export function block(db: Db, id: string): boolean {
 }
 
 /** R-RST-3, a stolen database: nothing in it that somebody types opens anything. */
-export const removeAllSecrets = (db: Db): void => passwords.removeAll(db);
+export function removeAllSecrets(db: Db): void {
+  passwords.removeAll(db);
+  authenticator.removeAll(db);
+}
 
 /** What the host is told of an account's sign-up (R-SRC-1). */
 export function sourceOf(db: Db, id: string) {

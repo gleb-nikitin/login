@@ -13,23 +13,27 @@ export type Start = {
   earlier?: { signedIn: number; used: number };
   /** Carried over by a pass: nobody proved anything here (R-WEB-2). */
   unproved?: boolean;
+  /** What was proved, for the changes a fresh proof allows (R-ACC-1, R-ACC-2). */
+  proof?: Proof;
 };
+/** For an authenticator app or a passkey: since when the account has had it. */
+export type Proof = { password?: boolean; mail?: boolean; app?: number; passkey?: number };
 export type Tokens = { access: string; refresh: string; until: number };
 export type Started = { id: string; cookie?: string } & Partial<Tokens>;
 export type Session = {
   id: string; account: string; app: string; kind: Kind; device: string | null; browser: string | null; label: string; way: string;
-  signedInAt: number; usedAt: number; provedAt: number | null; strongAt: number | null;
+  signedInAt: number; usedAt: number; provedAt: number | null; provedBy: Proof; strongAt: number | null;
 };
 export type Sessions = ReturnType<typeof sessions>;
 
 type Row = {
   id: string; account_id: string; app: string; kind: Kind; device_id: string | null; browser_id: string | null; label: string; way: string;
-  signed_in_at: number; used_at: number; proved_at: number | null; strong_at: number | null;
+  signed_in_at: number; used_at: number; proved_at: number | null; proved_by: string | null; strong_at: number | null;
   generation: number; family_digest: string | null; access_until: number | null; refreshed_at: number | null;
 };
 const session = (r: Row): Session => ({
   id: r.id, account: r.account_id, app: r.app, kind: r.kind, device: r.device_id, browser: r.browser_id, label: r.label, way: r.way,
-  signedInAt: r.signed_in_at, usedAt: r.used_at, provedAt: r.proved_at, strongAt: r.strong_at,
+  signedInAt: r.signed_in_at, usedAt: r.used_at, provedAt: r.proved_at, provedBy: r.proved_by ? (JSON.parse(r.proved_by) as Proof) : {}, strongAt: r.strong_at,
 });
 
 /** Everything of this account. Other servers are told even if nothing was left to end here. */
@@ -103,7 +107,7 @@ export function sessions(db: Db, keys: Keys, limits: Limits) {
         family && keys.digest("family", family), made && keys.digest("refresh", made.refresh), made && keys.digest("access", made.access),
         made?.until ?? null, cookie && keys.digest("cookie", cookie));
       if (s.earlier) db.run("UPDATE sessions SET signed_in_at = ?, used_at = ? WHERE id = ?", s.earlier.signedIn, s.earlier.used, id);
-      if (!s.earlier && !s.unproved) db.run("UPDATE sessions SET proved_at = ? WHERE id = ?", now, id);
+      if (!s.earlier && !s.unproved) db.run("UPDATE sessions SET proved_at = ?, proved_by = ? WHERE id = ?", now, JSON.stringify(s.proof ?? {}), id);
       usedApp(db, s.app, s.account);
       return made ? { id, ...made } : { id, cookie: cookie! };
     },
@@ -117,7 +121,8 @@ export function sessions(db: Db, keys: Keys, limits: Limits) {
     /** Whether this account is signed in on this device, in any app. */
     onDevice: (account: string, device: string) => live("s.account_id = ? AND s.device_id = ?", account, device).length > 0,
     /** A new fresh proof in this session (R-ACC-1). Inside the caller's transaction. */
-    proved: (id: string, account: string): void => void db.run("UPDATE sessions SET proved_at = ? WHERE id = ? AND account_id = ?", db.now(), id, account),
+    proved: (id: string, account: string, proof: Proof): void =>
+      void db.run("UPDATE sessions SET proved_at = ?, proved_by = ? WHERE id = ? AND account_id = ?", db.now(), JSON.stringify(proof), id, account),
     /** A session that replaces another keeps the day of the real sign-in (R-SES-2). */
     carry: (id: string, signedInAt: number): void => void db.run("UPDATE sessions SET signed_in_at = ? WHERE id = ?", signedInAt, id),
     /** A live session by its id alone, for a sign-out and a server's own end. */

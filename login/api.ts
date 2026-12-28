@@ -12,6 +12,7 @@ import * as web from "./web-calls";
 import * as browser from "./browser";
 import * as server from "./server";
 import * as signIn from "./sign-in";
+import * as waysIn from "./ways-in";
 import type { App } from "./settings";
 import { parseCookies } from "./web/kit";
 
@@ -30,6 +31,8 @@ const calls: Record<string, Call> = {
   "/api/link": { run: ({ core, caller, body }) => signIn.openLink(core, caller, body) },
   "/api/sign-in/create": { run: ({ core, caller, body }) => signIn.create(core, caller, body) },
   "/api/sign-in/whose": { run: ({ core, caller, body }) => signIn.whose(core, caller, body) },
+  "/api/sign-in/second-step": { run: ({ core, caller, body }) => signIn.secondStep(core, caller, body) },
+  "/api/authenticator/sign-in": { run: ({ core, caller, body }) => signIn.authenticatorSignIn(core, caller, body) },
   "/api/sign-in/new-password": { run: ({ core, caller, body }) => signIn.newPassword(core, caller, body) },
   "/api/refresh": { run: ({ core, caller, body }) => signIn.refresh(core, caller, body) },
   "/api/sign-out": { run: ({ core, caller, body, withKey }) => server.signOut(core, caller, body, withKey) },
@@ -43,6 +46,10 @@ const calls: Record<string, Call> = {
   "/api/account/confirm": { needs: "session", run: ({ core, caller }) => signIn.confirmAddress(core, caller) },
   "/api/account/confirm/code": { needs: "session", run: ({ core, caller, body }) => signIn.confirmCode(core, caller, body) },
   "/api/account/password": { needs: "session", run: ({ core, caller, body }) => signIn.changePassword(core, caller, body) },
+  "/api/account/authenticator/start": { needs: "session", run: ({ core, caller }) => waysIn.startApp(core, caller) },
+  "/api/account/authenticator/confirm": { needs: "session", run: ({ core, caller, body }) => waysIn.confirmApp(core, caller, body) },
+  "/api/account/authenticator/second-step": { needs: "session", run: ({ core, caller, body }) => waysIn.secondStep(core, caller, body) },
+  "/api/account/authenticator/remove": { needs: "session", run: ({ core, caller }) => waysIn.removeApp(core, caller) },
   "/api/web/pass": { needs: "session", run: ({ core, caller, body }) => web.pass(core, caller, body) },
   "/api/web/pass/take": { needs: "key", run: ({ core, caller, body }) => web.take(core, caller, body) },
   "/api/web/pass/answer": { needs: "key", run: ({ core, caller, body }) => web.answer(core, caller, body) },
