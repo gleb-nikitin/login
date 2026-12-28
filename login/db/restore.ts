@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import * as accounts from "../accounts";
 import * as changes from "../changes";
+import { stopAll as stopAllRecoveries } from "../operator";
 import { dropWaiting } from "../mail";
 import { voidAll } from "../mail-actions";
 import { endEverySession } from "../sessions";
@@ -133,6 +134,8 @@ function apply(db: Db, order: Order, madeAt: number): Report {
   endTrips(db);
   endSignIns(db);
   voidAll(db);
+  // A move the user may have stopped after the backup does not go on (R-BACK-4).
+  stopAllRecoveries(db);
   // Nobody can tell whether an undo was used after the backup: none works, and the addresses they held are free (R-RST-2).
   accounts.voidUndos(db);
   dropWaiting(db);

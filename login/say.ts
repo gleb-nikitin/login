@@ -38,6 +38,7 @@ export const sentences = {
   passkey_other: "Another account’s passkey.",
   last_way: "That’s your only way in. Confirm your email or set a password first.",
   strong_needed: "Admins need a passkey or an authenticator app. Add another first.",
+  last_operator: "This is the only operator. Make another first.",
   mailbox_still_opens: "Your mailbox still opens this account. Protect it well.",
 } as const;
 

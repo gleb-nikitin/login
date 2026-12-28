@@ -131,6 +131,15 @@ const steps: string[] = [
     id TEXT PRIMARY KEY, revoke_enc TEXT NOT NULL, next_at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0
   ) STRICT;
   `,
+  `
+  -- "The mailbox and everything else lost" (R-BACK-4): a move to a new address, 72 hours ahead.
+  CREATE TABLE recoveries (
+    id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts (id), email_enc TEXT NOT NULL, email_norm TEXT NOT NULL,
+    note TEXT NOT NULL, asked_at INTEGER NOT NULL, due_at INTEGER NOT NULL, stopped_at INTEGER, done_at INTEGER
+  ) STRICT;
+  CREATE INDEX recoveries_email ON recoveries (email_norm);
+  CREATE INDEX recoveries_account ON recoveries (account_id);
+  `,
 ];
 
 type Handle = {

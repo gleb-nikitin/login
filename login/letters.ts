@@ -11,7 +11,7 @@ const grouped = (code: string) => `${code.slice(0, 4)}\u2009${code.slice(4)}`;
 const forHowLong: Record<string, string> = { reset: "30 minutes", confirm: "24 hours" };
 
 /** https on a real domain. A name under .localhost is served as the host is: plain HTTP on its port. */
-export function loginOrigin({ settings }: Core): string {
+export function loginOrigin({ settings }: Pick<Core, "settings">): string {
   const host = settings.apps.find((a) => a.kind === "host");
   if (!settings.loginHost.endsWith(".localhost") || !host) return `https://${settings.loginHost}`;
   const { protocol, port } = new URL(host.address);
@@ -40,7 +40,7 @@ function changed(core: Core, to: string, undo: string | undefined): Letter {
 }
 
 export function compose(core: Core, step: Step): Letter | null {
-  const { company, contact } = core.settings, data = step.data as { token?: string; code?: string; purpose?: string; app?: string; why?: string; label?: string; what?: string; known?: boolean; undo?: string; deleteAt?: number; provider?: string };
+  const { company, contact } = core.settings, data = step.data as { token?: string; code?: string; purpose?: string; app?: string; why?: string; label?: string; what?: string; known?: boolean; undo?: string; deleteAt?: number; provider?: string; id?: string; at?: number; dueAt?: number };
   const account = accounts.byEmail(core.db, step.to);
   const letter = (subject: string, ...lines: string[]): Letter => ({ to: step.to, subject, text: `${lines.filter(Boolean).join("\n\n")}\n\n${company}\n` });
   if (step.letter === "new-device")
@@ -67,6 +67,18 @@ export function compose(core: Core, step: Step): Letter | null {
     return letter("Backups need you", step.letter === "backup-broken" ? "The newest backup cannot be opened." : "No backup has arrived. Check the backup place and the server's output.");
   if (step.letter === "provider-refused")
     return letter(`${data.provider} sign-in needs you`, `${data.provider} refused this server’s secrets, so nobody gets in that way.`, `Check the ${data.provider} settings.`);
+  // To the operators: a block may be younger than the last backup, and a restore is told of it from here (R-RST-1).
+  if (step.letter === "blocked")
+    return letter("An account was blocked", `Account ${data.id}`, `Blocked at ${new Date(data.at!).toISOString().slice(0, 16).replace("T", " ")} UTC.`,
+      "Keep this mail: a restore of an older backup has to be told the id.");
+  if (step.letter === "account-ready")
+    return letter("Your account is ready", `Your account is ready. Sign in with a code by email, in any ${company} app.`);
+  if (step.letter === "recover-old")
+    return letter("Your account is being moved", `On ${day(data.dueAt!)} your ${company} account moves to another email address.`,
+      `Wasn’t you? Before then, sign in with a code sent to this address: that stops the move. Or write to ${contact}.`);
+  if (step.letter === "recover-new")
+    return letter("Your account moves to this address", `On ${day(data.dueAt!)} this becomes the address of your ${company} account.`,
+      "Then sign in here with a code by email. Your earlier ways to sign in are removed.");
   if (step.letter === "address-changed") return changed(core, step.to, data.undo);
   if (step.letter === "address-undone")
     return letter("Your email address was changed back", `The address of your ${company} account is the old one again.`,

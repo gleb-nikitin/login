@@ -93,3 +93,8 @@ span[data-for] { text-align: center; }
 .card section { border-top: 1px solid var(--line); padding-top: var(--gap); }
 .back { align-self: flex-start; margin-right: auto; }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+th, td { border-bottom: 1px solid var(--line); padding: .4rem .5rem; text-align: left; vertical-align: top; }
+th:first-child, td:first-child { padding-left: 0; }
+.wrap > .switch { flex-wrap: wrap; }
+.stack > .button, .stack form > .button { width: 100%; }

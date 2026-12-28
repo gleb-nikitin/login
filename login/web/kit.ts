@@ -41,6 +41,11 @@ export type Port = {
    * can't be asked who is here: a sign-out of this app is noted and sent later, one everywhere never is.
    */
   signOut(held: Held | null, cookie: string, everywhere: boolean, person: Person): Promise<string | void>;
+  /** The operator pages, in the host only (R-SEC-6). */
+  operator?: {
+    is(held: Held): boolean;
+    page(ask: { held: Held; path: string; get: boolean; params: URLSearchParams; data: URLSearchParams; look: Look; token: string }): { html: string; status?: number } | { go: string };
+  };
   /** One row in the log for a page or a form of the login, by a fixed name (R-LOG-1). Only the host can write it. */
   seen?(name: string, status: number, ms: number): void;
   /** A link of the login's own, opened here, that belongs to another app. */
@@ -125,7 +130,7 @@ const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(
 const PAGES = new Set([
   "/sign-in", "/sign-up", "/create-account", "/forgot", "/check-mail", "/code", "/resend", "/waiting", "/continue", "/create", "/whose",
   "/earlier", "/provider-return", "/add-email", "/account/provider", "/new-password", "/mail-link", "/account", "/account/name", "/account/confirm", "/account/confirm/code", "/account/password",
-  "/account/devices/end", "/account/email", "/account/email/code", "/account/secure", "/account/close", "/keep", "/account/authenticator", "/account/passkey", "/passkey", "/second-step", "/authenticator", "/prove", "/sign-out", "/login-pass", "/login-join", "/login-trip", "/login-config",
+  "/account/devices/end", "/account/email", "/account/email/code", "/account/secure", "/account/close", "/keep", "/account/authenticator", "/account/passkey", "/passkey", "/second-step", "/authenticator", "/prove", "/sign-out", "/operator", "/operator/user", "/operator/new", "/operator/statistics", "/operator/status", "/login-pass", "/login-join", "/login-trip", "/login-config",
 ]);
 
 /** The script and the style the pages use, all from this server. */
@@ -258,8 +263,8 @@ export function webPages(port: Port) {
           return arrive(at.next ?? port.home);
         }
         drop(COOKIE.step);
-        if (done.proved) say("Confirmed. Make your change now.");
-        return done.proved ? "/account" : null;
+        if (done.proved && !at.next) say("Confirmed. Make your change now.");
+        return done.proved ? at.next ?? "/account" : null;
       }
       if (!("ask" in answer)) return null;
       const next: Step = { ...at, signIn: answer.signIn ?? at.signIn };
@@ -353,7 +358,7 @@ export function webPages(port: Port) {
 
     const offersPasskey = (ways: Answer) => "done" in ways && (ways.done.ways as { id: string }[]).some((w) => w.id === "passkey");
     const offersProviders = (ways: Answer) =>
-      "done" in ways ? (ways.done.ways as { id: string; group: number }[]).filter((w) => w.group === 3).map((w) => w.id) : [];
+      "done" in ways && !look.solo ? (ways.done.ways as { id: string; group: number }[]).filter((w) => w.group === 3).map((w) => w.id) : [];
 
     /** To the provider's page. What this browser needs to finish stays in its step cookie. */
     async function leave(name: string, at: Step, path: "/api/provider/start" | "/api/account/provider/connect", more: object): Promise<Response | null> {
@@ -681,7 +686,10 @@ export function webPages(port: Port) {
       return go("/account");
     }
     if (unsure) return html(view.unavailable(look), 503);
+    const forOperators = path === "/operator" || path.startsWith("/operator/");
+    if (forOperators && !port.operator) return plain("Not found", 404);
     if (!held) {
+      if (forOperators) return go(`/sign-in?next=${encodeURIComponent(get ? `${path}${url.search}` : "/operator")}`);
       // The account screen and closing have addresses to link to: they ask for a sign-in and come back (R-ACC-6).
       return go(path === "/account" || (get && path === "/account/close") ? `/sign-in?next=${encodeURIComponent(path)}` : "/sign-in");
     }
@@ -692,9 +700,13 @@ export function webPages(port: Port) {
       // Only an ended sign-in leads back to the form. A login that can't be reached is said, with a way to try again.
       if (!("done" in answer)) return "no" in answer && ENDED.has(answer.no) ? signInAgain() : html(view.unavailable(look), 503);
       const ways = await call("/api/ways", {}), passkeys = offersPasskey(ways), providers = offersProviders(ways);
-      return html(view.account(look, { token: formToken, a: answer.done.account as view.AccountView, home: port.home, passkeys, providers, notice: note, ...more }), status);
+      return html(view.account(look, { token: formToken, a: answer.done.account as view.AccountView, home: port.home, passkeys, providers, notice: note, operator: port.operator?.is(held!), ...more }), status);
     };
 
+    if (forOperators) {
+      const shown = port.operator!.page({ held, path, get, params: url.searchParams, data, look, token: formToken });
+      return "go" in shown ? go(shown.go) : html(shown.html, shown.status);
+    }
     if (path === "/account") return account();
     if (path === "/prove") {
       const email = held.email ?? held.emailUnconfirmed ?? "";
@@ -708,7 +720,7 @@ export function webPages(port: Port) {
       if (get) {
         const begun = await begin();
         if (!begun) return signInAgain();
-        keepStep({ signIn: begun.signIn, purpose: "prove", email });
+        keepStep({ signIn: begun.signIn, purpose: "prove", email, next: safeNext(url.searchParams.get("next")) });
         return html(view.prove(look, { ...o, password: begun.password, passkey: begun.passkey, providers: begun.providers }));
       }
       if (!step.signIn || step.purpose !== "prove") return go("/prove");

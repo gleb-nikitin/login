@@ -11,10 +11,10 @@ passkeys, one sign-in for all your web apps (also on further domains), opening a
 the account screen (name, confirmation, password, devices, activity), a new address with "Undo this change", "Secure my
 account", closing an account and taking it back, the authenticator app (second step and way back), Google, Apple and
 Facebook (tried against stand-ins, not yet against the providers themselves), web forms, a kit for a second server, a kit for an
-app on the user's computer (Linux, Electron, Tauri), import from an older login, backup and restore, the request log.
+app on the user's computer (Linux, Electron, Tauri), import from an older login, backup and restore, the request log, the
+operator pages with statistics, admin accounts.
 
-Not built yet, although `api.json` and `RULES.md` describe it: operator pages and statistics, iPhone and Mac kit,
-release checks.
+Not built yet, although `api.json` and `RULES.md` describe it: iPhone and Mac kit, release checks.
 
 ## Build it in
 
@@ -158,6 +158,23 @@ Give the app its return address (`returns`) so the button on the login's page op
 `bun example/start.ts`, then open `http://app.company.localhost:4701`; the mails are at `/mailbox`. The second web app is at
 `http://photos.company.localhost:4702`, the Linux app at `http://127.0.0.1:4703`. The example is plain HTTP, which Chrome and
 Firefox accept from a developer's own machine; Safari does not keep the cookies there and needs HTTPS in front.
+
+## Operators and admins
+
+The first operator: with the server running, `bun login/command.ts setup-link boss@company.com --operator`. It prints a link
+that works once, for 30 minutes, and opens a page where they add a passkey or an authenticator app. Give it to that person
+alone. It makes the account if there is none. The same command without `--operator` is for an admin who has lost both.
+
+The operator pages are at `/operator` on the login's host name: find a user, block, sign out everywhere, close and open,
+a new account, a move to a new address for somebody who lost everything, the status, and statistics. They open only with a
+passkey or an authenticator code used within the last hour. Every block is mailed to all operators: keep those mails, a
+restore asks for the ids.
+
+Admins of your own apps: `login.guard(user, true)` once they have a passkey or an authenticator app. `login.who` then says
+`strong: true` after they used one within the hour; check it together with your own list of admins. A restore takes every
+operator right and guard back: give them again.
+
+The statistics name a source or campaign only if `sourceLabels` in your settings lists it; anything else is "other".
 
 ## Users of an older login
 

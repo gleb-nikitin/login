@@ -11,6 +11,7 @@ import * as passwords from "./passwords";
 import { limited, no, refusal, sentences, type Answer } from "./say";
 import type { Purpose } from "./mail-actions";
 import type { Kind, Proof, Session, Tokens } from "./sessions";
+import { stopRecovery } from "./operator";
 import { offered, title, type Name as Provider } from "./providers";
 import { changeAddress, told as wayTold } from "./ways-in";
 
@@ -73,11 +74,19 @@ const tooLong = (email: string) => Buffer.byteLength(email.trim()) > 254;
 export const signUpOpen = async (core: Core, email: string): Promise<boolean> =>
   core.settings.signUp && (core.hooks.maySignUp ? await core.hooks.maySignUp(accounts.normalEmail(email)) : true);
 
+/** The website before is kept as its host name, and the company's own names as none (R-SRC-1). */
+function cleanSource(core: Core, source: accounts.Source = {}): accounts.Source {
+  const { referrer, ...tags } = source;
+  const host = referrer ? URL.parse(referrer.includes("://") ? referrer : `https://${referrer}`)?.hostname : undefined;
+  const own = host && [core.settings.domain, ...core.settings.moreDomains].some((d) => host === d || host.endsWith(`.${d}`));
+  return host && !own ? { ...tags, referrer: host } : tags;
+}
+
 // --- the row -----------------------------------------------------------------
 
 export function begin(core: Core, caller: Caller, s: Start): Under {
   const { db, keys } = core;
-  const id = db.newId("sin"), secret = `${id}.${randomToken()}`, source = s.source ?? {};
+  const id = db.newId("sin"), secret = `${id}.${randomToken()}`, source = cleanSource(core, s.source);
   db.run(`INSERT INTO sign_ins (id, secret_digest, app, version, intent, session_id, device_id, network_digest, account_id, email_enc,
             way, given, utm_source, utm_medium, utm_campaign, utm_term, utm_content, referrer, created_at, expires_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -150,6 +159,8 @@ export function proceed(core: Core, caller: Caller, u: Under): Answer {
 
   // 2. A closed account whose day has come is as good as deleted; the chore erases it (R-ACC-6).
   if (account.blockedAt || account.deletedAt) return refused(core, u, refusal("blocked"));
+  // A code mailed to the current address, typed, stops an operator's move away from it (R-BACK-4).
+  if (given.mail && account.email && accounts.normalEmail(typed) === accounts.normalEmail(account.email)) stopRecovery(db, account.id);
   if (account.deleteAt !== null && account.deleteAt <= db.now()) return refused(core, u, refusal("deleted"));
 
   // 3. An address nobody confirmed, and the mailbox is proved now, on a device not signed in to the account (R-NEW-3).
@@ -169,9 +180,11 @@ export function proceed(core: Core, caller: Caller, u: Under): Answer {
     account = accounts.get(db, account.id)!;
   }
 
-  // 4. The second step, for whoever turned it on (R-IN-2). A mailed code always gets in without it.
+  // 4. The second step, for whoever turned it on (R-IN-2). A mailed code always gets in without it. Proving it is you in a
+  // guarded account asks for the app's code on top of any other proof (R-SEC-6).
   const app = authenticator.of(db, account.id);
-  if (app?.secondStep && (given.password || tie) && !given.mail && !given.app && !given.passkey) return ask(core, caller, u, "second_step");
+  const stronger = row.intent === "prove" && account.guardedAt !== null && !!(given.password || tie || given.mail);
+  if (app && ((app.secondStep && (given.password || tie) && !given.mail) || stronger) && !given.app && !given.passkey) return ask(core, caller, u, "second_step");
 
   // 5. A common password on an unknown device also needs a mailed code (R-IN-2).
   if (given.password && given.common && !given.mail && !given.passkey && !app?.secondStep && account.confirmedAt !== null && !core.limits.isKnown(row.device_id, account.id)) {
@@ -338,7 +351,7 @@ export async function openLink(core: Core, caller: Caller, body: { token: string
   const may = before && !accounts.byEmail(core.db, before.email) ? await signUpOpen(core, before.email) : undefined;
   return core.db.tx(() => {
     const action = core.mails.peek(body.token);
-    if (!action) return refusal("link_over");
+    if (!action || action.purpose === "setup" || action.purpose === "setup-operator") return refusal("link_over");
     const web = caller.app.kind === "web" || caller.app.kind === "host";
     const elsewhere = { ask: "show_code", code: action.code } as const;
     if (action.session) {
@@ -420,7 +433,7 @@ export async function signUp(
   const hashed = await passwords.hash(body.password);
   return core.db.tx(() => {
     const email = body.email.trim();
-    const id = accounts.create(core.db, { email, app: caller.app.name, way: "password", name: body.name, source: body.source });
+    const id = accounts.create(core.db, { email, app: caller.app.name, way: "password", name: body.name, source: cleanSource(core, body.source) });
     if (!id) return refusal("taken", "email");
     passwords.set(core.db, id, hashed, passwords.isCommon(body.password!));
     const u = begin(core, caller, { intent: "sign-up", way: "password", account: id });
@@ -537,8 +550,10 @@ function wrongCode(core: Core, caller: Caller, email: string, account: accounts.
 
 export async function secondStep(core: Core, caller: Caller, body: { signIn: string; code: string }): Promise<Answer> {
   const u = find(core, caller, body.signIn);
-  // A mailed code asked for instead does not take this step away.
-  if (!u || !(u.given.password || u.given.tie) || u.given.mail || (u.row.intent === "prove" && caller.session?.id !== u.row.session_id)) return refusal("link_over", "code");
+  // A mailed code asked for instead does not take this step away, except where proving asks for the app on top of it.
+  const proving = u?.row.intent === "prove";
+  if (!u || !(u.given.password || u.given.tie || (proving && u.given.mail)) || (u.given.mail && !proving)
+    || (proving && caller.session?.id !== u.row.session_id)) return refusal("link_over", "code");
   const account = accounts.get(core.db, u.row.account_id!)!;
   const email = account.email ?? account.id;
   const taken = core.limits.take("second-step", email, from(core, caller, account.id));
@@ -708,7 +723,7 @@ export async function changePassword(core: Core, caller: Caller, body: { passwor
       label: now.label, way: now.way, proof: now.provedBy,
       version: caller.version,
     });
-    core.sessions.carry(made.id, now.signedInAt);
+    core.sessions.carry(made.id, now.signedInAt, now.strongAt);
     return { done: { session: sessionAnswer(account, made.id, now.way, made) } };
   });
 }

@@ -8,7 +8,7 @@ export const defaults = {
   /** R-LIM-1, R-LIM-8: how long a mailed code and link work, by what they are for. */
   mailLife: {
     "sign-in": 10 * minute, create: 10 * minute, tie: 10 * minute, "new-address": 10 * minute,
-    reset: 30 * minute, setup: 30 * minute, confirm: day,
+    reset: 30 * minute, setup: 30 * minute, "setup-operator": 30 * minute, confirm: day,
   },
   codeTries: 5,
   /** R-LIM-3 */
@@ -74,6 +74,8 @@ export type Settings = {
   /** R-LOG-1: how long rows stay, 0 to keep no log, and how many at most. */
   logDays?: number;
   logRows?: number;
+  /** The sources and campaigns the statistics may name; anything else that came counts as "other" (R-LOG-2). */
+  sourceLabels?: string[];
 };
 
 /** A place for backups on another machine. Names are plain file names. */
@@ -168,7 +170,7 @@ export function check(settings: Settings, hooks: Hooks): Checked {
 
   const filled = {
     ...settings, moreDomains: settings.moreDomains ?? [], backupMinutes: settings.backupMinutes ?? 5,
-    logDays: settings.logDays ?? 30, logRows: settings.logRows ?? 1_000_000, signUp: settings.signUp ?? true, providers: settings.providers ?? {}, limits,
+    logDays: settings.logDays ?? 30, logRows: settings.logRows ?? 1_000_000, signUp: settings.signUp ?? true, providers: settings.providers ?? {}, sourceLabels: settings.sourceLabels ?? [], limits,
   };
   whole("backupMinutes", filled.backupMinutes);
   whole("logDays", filled.logDays, 0);

@@ -64,6 +64,11 @@ export function outbox(db: Db, keys: Keys, post: Post) {
         }
       }
     },
+    /** For the operators' status page: mails that wait, those that failed at least once, and those given up in the last day. */
+    state: () => db.get<{ waiting: number; failing: number; dropped: number }>(
+      `SELECT count(*) FILTER (WHERE sent_at IS NULL AND dropped_at IS NULL) waiting,
+              count(*) FILTER (WHERE sent_at IS NULL AND dropped_at IS NULL AND tries > 0) failing,
+              count(*) FILTER (WHERE dropped_at > ?) dropped FROM outbox`, db.now() - day)!,
     /** Mails sent in the last 24 hours, for the company's daily number (R-LIM-6). */
     today: () => db.get<{ n: number }>("SELECT count(*) n FROM outbox WHERE sent_at > ?", db.now() - day)!.n,
     prune(): void {

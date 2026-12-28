@@ -1,6 +1,7 @@
 // The calls of another server of the company: sign-out, who a token is, what happened to its users (R-APP-3, R-APP-4).
 import * as accounts from "./accounts";
 import * as changes from "./changes";
+import { opensOperator, strongNow } from "./operator";
 import type { Caller, Core } from "./core";
 import { refusal, type Answer } from "./say";
 
@@ -29,6 +30,7 @@ export function who(core: Core, body: { token: string }): Answer {
   return {
     done: {
       user: a.id, session: s.id, ...(a.name ? { name: a.name } : {}),
+      ...(opensOperator(core, s, a) ? { operator: true } : {}), ...(strongNow(core, s, a) ? { strong: true } : {}),
       ...(a.email ? (a.confirmedAt !== null ? { email: a.email } : { email_unconfirmed: a.email }) : {}),
     },
   };

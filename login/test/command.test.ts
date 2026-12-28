@@ -47,6 +47,13 @@ const answers = () => readFileSync(join(w.dir, "users.answer"), "utf8").split("\
 const book = (db: ReturnType<typeof database>) => sessions(db, w.keys, defaults);
 
 describe("command", () => {
+  test("setup-link prints a link for the first operator, and only --operator makes an account", async () => {
+    database().close();
+    await expect(run("setup-link", "boss@company.com")).rejects.toThrow("Only --operator makes one.");
+    await run("setup-link", "boss@company.com", "--operator");
+    expect(said[0]).toMatch(/\nhttps:\/\/login\.company\.com\/setup#[\w-]+$/);
+  });
+
   test("secret writes the file once", async () => {
     settings.secretFile = join(w.dir, "another");
     await run("secret");

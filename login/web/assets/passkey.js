@@ -5,7 +5,7 @@ const text = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer))).re
 const listed = (list) => list?.map((c) => ({ ...c, id: bytes(c.id) }));
 
 /** The system's sheet for making a passkey, and what it made. */
-async function create(options) {
+export async function create(options) {
   const made = await navigator.credentials.create({ publicKey: {
     ...options, challenge: bytes(options.challenge), user: { ...options.user, id: bytes(options.user.id) },
     excludeCredentials: listed(options.excludeCredentials),

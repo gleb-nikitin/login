@@ -7,20 +7,27 @@ import type { Caller, Core } from "../core";
 import * as signIn from "../sign-in";
 import type { Session } from "../sessions";
 import type { Log } from "../log";
+import { operatorPages } from "../pages/operator";
 import type { App } from "../settings";
 import { onDomain, signOutAgain, type Port } from "./kit";
 
 type HostApp = Extract<App, { kind: "host" }>;
 
-export function hostPort(core: Core, calls: ReturnType<typeof api>, log: Log, app: HostApp, look: { oneLine?: boolean; home?: string }): Port {
+/** `alone`: the operator pages on the login's own host name, where that is another one than the host's. */
+export function hostPort(core: Core, calls: ReturnType<typeof api>, log: Log, app: HostApp, look: { oneLine?: boolean; home?: string; alone?: string }): Port {
+  const operators = operatorPages(core, log, app.name);
   return {
+    operator: {
+      is: (held) => operators.is(held.ref as Session),
+      page: ({ held, ...ask }) => operators.page({ ...ask, session: held.ref as Session, as: held.user }),
+    },
     seen: (name, status, ms) => log.record({ app: app.name, name, result: String(status), ms }),
-    look: { company: core.settings.company, oneLine: look.oneLine },
-    origin: app.address.replace(/\/$/, ""),
-    home: look.home ?? "/",
+    look: { company: core.settings.company, oneLine: look.oneLine, ...(look.alone ? { solo: true } : {}) },
+    origin: look.alone ?? app.address.replace(/\/$/, ""),
+    home: look.alone ? "/operator" : look.home ?? "/",
     network: (req: Request, server?: Server<unknown>) => networkOf(core, req, server) ?? "unknown",
 
-    web: {
+    web: look.alone ? undefined : {
       app: app.name,
       login: () => loginOrigin(core),
       sameDomain: onDomain(new URL(app.address).hostname, core.settings.domain),

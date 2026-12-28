@@ -28,6 +28,9 @@ export const voidFor = (db: Db, account: string): void =>
 /** An address changed hands between accounts: nothing mailed to it before works. */
 export const voidAt = (db: Db, email: string): void =>
   void db.run("UPDATE mail_actions SET void_at = ? WHERE email_norm = ? AND spent_at IS NULL AND void_at IS NULL", db.now(), normalEmail(email));
+/** A newer setup link cancels the older ones (R-SEC-6). */
+export const voidSetup = (db: Db, account: string): void =>
+  void db.run("UPDATE mail_actions SET void_at = ? WHERE account_id = ? AND purpose IN ('setup', 'setup-operator') AND spent_at IS NULL AND void_at IS NULL", db.now(), account);
 /** A newer request of this session cancels the older one of the same purpose. */
 export const voidOfSession = (db: Db, session: string, purpose: Purpose): void =>
   void db.run("UPDATE mail_actions SET void_at = ? WHERE session_id = ? AND purpose = ? AND spent_at IS NULL AND void_at IS NULL", db.now(), session, purpose);

@@ -6,6 +6,7 @@ import type { Db } from "./db";
 import type { Line } from "./db/import";
 import type { Keys } from "./db/keys";
 import { forgetDevices } from "./limits";
+import { forgetRecoveries } from "./operator";
 import { removeFor as removeMails, voidFor } from "./mail-actions";
 import * as passkeys from "./passkeys";
 import * as passwords from "./passwords";
@@ -18,14 +19,15 @@ import type { ListedUser } from "./web/restore-list";
 export const normalEmail = (email: string) => email.trim().normalize("NFC").toLowerCase();
 
 export type Source = Partial<Record<"utm_source" | "utm_medium" | "utm_campaign" | "utm_term" | "utm_content" | "referrer", string>>;
-export type New = { email: string | null; app: string; way: string; name?: string; confirmed?: boolean; source?: Source };
+export type New = { email: string | null; app: string; way: string; name?: string; confirmed?: boolean; source?: Source; by?: activity.Line["by"] };
 export type Account = {
   id: string; email: string | null; name: string | null; confirmedAt: number | null; firstInAt: number | null; changedHandsAt: number | null;
-  blockedAt: number | null; closedAt: number | null; deleteAt: number | null; deletedAt: number | null; guardedAt: number | null; cleanOnProof: number; createdAt: number | null;
+  blockedAt: number | null; closedAt: number | null; deleteAt: number | null; deletedAt: number | null; guardedAt: number | null; operatorAt: number | null;
+  cleanOnProof: number; createdAt: number | null;
 };
 
 const columns = `id, email, name, confirmed_at confirmedAt, first_in_at firstInAt, changed_hands_at changedHandsAt, blocked_at blockedAt,
-  closed_at closedAt, delete_at deleteAt, deleted_at deletedAt, guarded_since guardedAt, clean_on_proof cleanOnProof, created_at createdAt`;
+  closed_at closedAt, delete_at deleteAt, deleted_at deletedAt, guarded_since guardedAt, operator_since operatorAt, clean_on_proof cleanOnProof, created_at createdAt`;
 export const get = (db: Db, id: string) => db.get<Account>(`SELECT ${columns} FROM accounts WHERE id = ?`, id);
 export const byEmail = (db: Db, email: string) => db.get<Account>(`SELECT ${columns} FROM accounts WHERE email_norm = ?`, normalEmail(email));
 
@@ -62,11 +64,12 @@ export const undoById = (db: Db, keys: Keys, id: string): Undo | null =>
 /** The open undo that holds this address. */
 export const holder = (db: Db, keys: Keys, email: string): Undo | null =>
   undo(keys, db.get<UndoRow>(`SELECT * FROM undos WHERE email_norm = ? AND ${openUndo} ORDER BY changed_at DESC`, normalEmail(email), db.now()));
-/** Another account has this address, or may still take it back. */
+/** Another account has this address, may still take it back, or is being moved to it (R-BACK-4). */
 export const taken = (db: Db, email: string, except: string | null = null): boolean => {
   const norm = normalEmail(email), own = byEmail(db, email);
   if (own && own.id !== except) return true;
-  return !!db.get(`SELECT 1 FROM undos WHERE email_norm = ? AND account_id IS NOT ? AND ${openUndo}`, norm, except, db.now());
+  return !!db.get(`SELECT 1 FROM undos WHERE email_norm = ? AND account_id IS NOT ? AND ${openUndo}`, norm, except, db.now())
+    || !!db.get("SELECT 1 FROM recoveries WHERE email_norm = ? AND account_id IS NOT ? AND done_at IS NULL AND stopped_at IS NULL", norm, except);
 };
 /** This one is used; those of later changes go with it, an earlier one stays open. Inside the caller's transaction. */
 export function spendUndo(db: Db, u: Undo): boolean {
@@ -121,7 +124,7 @@ export function create(db: Db, a: New): string | null {
     a.confirmed ? db.now() : null, db.now(), a.app, a.way,
     cut(s.utm_source), cut(s.utm_medium), cut(s.utm_campaign), cut(s.utm_term), cut(s.utm_content), cut(s.referrer));
   changes.add(db, { kind: "new", account: id });
-  activity.write(db, { account: id, kind: "account-made", by: "user" });
+  activity.write(db, { account: id, kind: "account-made", by: a.by ?? "user" });
   return id;
 }
 
@@ -149,16 +152,16 @@ export function rename(db: Db, id: string, name: string, by: activity.Line["by"]
 /**
  * R-NEW-3: what the earlier person had set up opens nothing any more. Inside the caller's transaction.
  */
-export function startClean(db: Db, id: string, by: activity.Line["by"]): void {
+export function startClean(db: Db, id: string, by: activity.Line["by"], keep?: "app"): void {
   passwords.remove(db, id);
-  authenticator.remove(db, id);
+  if (keep !== "app") authenticator.remove(db, id);
   passkeys.remove(db, id);
   untieAll(db, id);
   voidFor(db, id);
   forgetDevices(db, id);
   voidUndos(db, id);
   endAccountSessions(db, id, "changed-hands");
-  db.run("UPDATE accounts SET changed_hands_at = ?, clean_on_proof = 0 WHERE id = ?", db.now(), id);
+  db.run("UPDATE accounts SET changed_hands_at = ?, clean_on_proof = 0, operator_since = NULL, guarded_since = NULL WHERE id = ?", db.now(), id);
   changes.add(db, { kind: "changed-hands", account: id });
   activity.write(db, { account: id, kind: "changed-hands", by });
 }
@@ -179,6 +182,7 @@ export function erase(db: Db, id: string): void {
   removeMails(db, id, email ?? null);
   removeSignIns(db, id);
   db.run("DELETE FROM undos WHERE account_id = ?", id);
+  forgetRecoveries(db, id);
   activity.erase(db, id);
   db.run(`INSERT INTO accounts (id, deleted_at) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET deleted_at = excluded.deleted_at,
             email = NULL, email_norm = NULL, name = NULL, confirmed_at = NULL, first_in_at = NULL, changed_hands_at = NULL,
@@ -186,6 +190,54 @@ export function erase(db: Db, id: string): void {
             created_at = NULL, utm_source = NULL, utm_medium = NULL, utm_campaign = NULL, utm_term = NULL, utm_content = NULL,
             referrer = NULL, signup_app = NULL, signup_way = NULL`, id, db.now());
   changes.add(db, { kind: "deleted", account: id });
+}
+
+/** An operator takes a block back. false: it was not blocked. */
+export function unblock(db: Db, id: string): boolean {
+  if (!db.run("UPDATE accounts SET blocked_at = NULL WHERE id = ? AND blocked_at IS NOT NULL", id)) return false;
+  changes.add(db, { kind: "unblocked", account: id });
+  activity.write(db, { account: id, kind: "unblocked", by: "operator" });
+  return true;
+}
+
+// --- operator right and guard (R-SEC-6) --------------------------------------
+
+export const operators = (db: Db) => db.all<Account>(`SELECT ${columns} FROM accounts WHERE operator_since IS NOT NULL AND deleted_at IS NULL ORDER BY operator_since`);
+/** The one operator left: it cannot be closed, blocked or lose its right, or nobody could give one again but the server's command. */
+export const onlyOperator = (db: Db, id: string): boolean => {
+  const all = operators(db);
+  return all.length === 1 && all[0]!.id === id;
+};
+/** Inside the caller's transaction, which has checked who may get what. An operator is guarded too. */
+export function setRights(db: Db, id: string, rights: { operator?: boolean; guarded?: boolean }, by: activity.Line["by"]): void {
+  const was = get(db, id)!;
+  const operator = rights.operator ?? was.operatorAt !== null, guarded = operator || (rights.guarded ?? was.guardedAt !== null);
+  if (operator === (was.operatorAt !== null) && guarded === (was.guardedAt !== null)) return;
+  db.run("UPDATE accounts SET operator_since = ?, guarded_since = ? WHERE id = ?",
+    operator ? was.operatorAt ?? db.now() : null, guarded ? was.guardedAt ?? db.now() : null, id);
+  const kind = operator !== (was.operatorAt !== null) ? (operator ? "operator-given" : "operator-removed") : guarded ? "guarded" : "unguarded";
+  activity.write(db, { account: id, kind, by });
+}
+
+/** Matched by id, or by a part of the address or the name. */
+export function search(db: Db, text: string, limit = 50): Account[] {
+  const like = `%${normalEmail(text).replace(/[\\%_]/g, "\\$&")}%`;
+  return db.all<Account>(`SELECT ${columns} FROM accounts WHERE deleted_at IS NULL AND (id = ? OR email_norm LIKE ? ESCAPE '\\' OR lower(name) LIKE ? ESCAPE '\\')
+    ORDER BY email_norm, id LIMIT ?`, text.trim(), like, like, limit);
+}
+/** Closed with no day for deletion: what a restore left for an operator (R-RST-2). */
+export const waitingForOperator = (db: Db): Account[] =>
+  db.all<Account>(`SELECT ${columns} FROM accounts WHERE closed_at IS NOT NULL AND delete_at IS NULL AND deleted_at IS NULL ORDER BY id`);
+/** Those signed up since then, one line per account, for the statistics. A deleted account no longer counts. */
+export const signUps = (db: Db, from: number) =>
+  db.all<{ utm_source: string | null; referrer: string | null; utm_campaign: string | null; signup_app: string | null; signup_way: string | null }>(
+    "SELECT utm_source, referrer, utm_campaign, signup_app, signup_way FROM accounts WHERE created_at >= ? AND deleted_at IS NULL", from);
+
+/** Moved by an operator: the account opens for the new mailbox alone, and starts clean at its first proof (R-BACK-4). */
+export function moveTo(db: Db, id: string, email: string): void {
+  startClean(db, id, "operator");
+  takeAddress(db, id, email, false);
+  db.run("UPDATE accounts SET clean_on_proof = 1 WHERE id = ?", id);
 }
 
 /** A restore: operator right and guard go from everybody, the host admin gives them again (R-RST-2). */
@@ -205,13 +257,13 @@ export function reopen(db: Db, id: string, by: activity.Line["by"] = "system"): 
 }
 
 /** R-ACC-6: closed now, deleted in seven days unless taken back. Returns that day. Inside the caller's transaction. */
-export function close(db: Db, id: string): number {
+export function close(db: Db, id: string, by: activity.Line["by"] = "user"): number {
   const deleteAt = db.now() + week;
   db.run("UPDATE accounts SET closed_at = ?, delete_at = ? WHERE id = ?", db.now(), deleteAt, id);
   voidFor(db, id);
   endAccountSessions(db, id, "closed");
   changes.add(db, { kind: "closed", account: id });
-  activity.write(db, { account: id, kind: "closed", by: "user" });
+  activity.write(db, { account: id, kind: "closed", by });
   return deleteAt;
 }
 /** Closed accounts whose day has come. */

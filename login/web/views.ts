@@ -87,8 +87,8 @@ ${form(o, up ? "/sign-up" : "/sign-in", `${source}${onEmail ? hidden("warned", o
 <p class="quiet" data-for="link">We email you a link and a code.<br>No password needed.</p>
 ${buttons}
 </div>`, ' class="picker"')}`;
-  const help = up ? "" : `<div class="help"><a class="button" href="/forgot">Forgot password?</a></div>`;
-  return page(look, up ? "Sign up" : "Sign in", body, { wide: true, before: tabs(up, o.query), after: help });
+  const help = up || look.solo ? "" : `<div class="help"><a class="button" href="/forgot">Forgot password?</a></div>`;
+  return page(look, up ? "Sign up" : "Sign in", body, { wide: true, before: look.solo ? "" : tabs(up, o.query), after: help });
 }
 
 /** Pages that only carry a sign-in along. Each says what it is doing and is filled in by its script. */
@@ -270,6 +270,8 @@ const when = (at: number) => `${new Date(at).toISOString().slice(0, 16).replace(
 
 export type AccountPage = Form & {
   a: AccountView; home: string; passkeys?: boolean; providers?: string[]; notice?: string; nameError?: string; passwordError?: string; warning?: Warning; password?: string;
+  /** An operator's account: the way to the operator pages. */
+  operator?: boolean;
 };
 
 export function account(look: Look, o: AccountPage) {
@@ -315,6 +317,7 @@ ${tied ? `<ul class="plain">${tied}</ul>` : ""}${connect}</section>` : ""}
 <section class="stack" aria-label="Recent activity"><h2 class="heading">Recent activity</h2>
 <ul class="plain">${a.activity.slice(0, 20).map((e) => `<li>${esc(e.text)}<br><span class="quiet">${when(e.at)}</span></li>`).join("")}</ul></section>
 <div class="stack">
+${o.operator ? '<a class="button" href="/operator">Operator pages</a>' : ""}
 ${form(o, "/sign-out", `${as}<input type="hidden" name="then" value="sign-in"><button class="button">Use another account</button>`)}
 ${form(o, "/sign-out", `${as}<button class="button">Sign out</button>`)}
 ${form(o, "/sign-out", `${as}<input type="hidden" name="everywhere" value="1"><button class="button">Sign out on all devices</button>`)}

@@ -17,6 +17,8 @@ export type Look = {
   oneLine?: boolean;
   /** What else can be done, under the answer of this one page. */
   also?: string;
+  /** The sign-in form of the operator pages alone: no sign-up and nothing beside them. */
+  solo?: boolean;
 };
 
 export const ASSETS = "/login-assets/";

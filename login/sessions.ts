@@ -18,6 +18,8 @@ export type Start = {
 };
 /** For an authenticator app or a passkey: since when the account has had it. */
 export type Proof = { password?: boolean; mail?: boolean; provider?: boolean; app?: number; passkey?: number };
+/** A passkey, or an authenticator code on top of another proof (R-SEC-6). */
+export const strong = (p: Proof): boolean => p.passkey !== undefined || (p.app !== undefined && !!(p.password || p.mail || p.provider));
 export type Tokens = { access: string; refresh: string; until: number };
 export type Started = { id: string; cookie?: string } & Partial<Tokens>;
 export type Session = {
@@ -107,7 +109,8 @@ export function sessions(db: Db, keys: Keys, limits: Limits) {
         family && keys.digest("family", family), made && keys.digest("refresh", made.refresh), made && keys.digest("access", made.access),
         made?.until ?? null, cookie && keys.digest("cookie", cookie));
       if (s.earlier) db.run("UPDATE sessions SET signed_in_at = ?, used_at = ? WHERE id = ?", s.earlier.signedIn, s.earlier.used, id);
-      if (!s.earlier && !s.unproved) db.run("UPDATE sessions SET proved_at = ?, proved_by = ? WHERE id = ?", now, JSON.stringify(s.proof ?? {}), id);
+      if (!s.earlier && !s.unproved) db.run("UPDATE sessions SET proved_at = ?, proved_by = ?, strong_at = ? WHERE id = ?",
+        now, JSON.stringify(s.proof ?? {}), strong(s.proof ?? {}) ? now : null, id);
       usedApp(db, s.app, s.account);
       return made ? { id, ...made } : { id, cookie: cookie! };
     },
@@ -122,9 +125,11 @@ export function sessions(db: Db, keys: Keys, limits: Limits) {
     onDevice: (account: string, device: string) => live("s.account_id = ? AND s.device_id = ?", account, device).length > 0,
     /** A new fresh proof in this session (R-ACC-1). Inside the caller's transaction. */
     proved: (id: string, account: string, proof: Proof): void =>
-      void db.run("UPDATE sessions SET proved_at = ?, proved_by = ? WHERE id = ? AND account_id = ?", db.now(), JSON.stringify(proof), id, account),
-    /** A session that replaces another keeps the day of the real sign-in (R-SES-2). */
-    carry: (id: string, signedInAt: number): void => void db.run("UPDATE sessions SET signed_in_at = ? WHERE id = ?", signedInAt, id),
+      void db.run("UPDATE sessions SET proved_at = ?, proved_by = ?, strong_at = coalesce(?, strong_at) WHERE id = ? AND account_id = ?",
+        db.now(), JSON.stringify(proof), strong(proof) ? db.now() : null, id, account),
+    /** A session that replaces another keeps the day of the real sign-in (R-SES-2) and when the strong proof was (R-SEC-6). */
+    carry: (id: string, signedInAt: number, strongAt: number | null = null): void =>
+      void db.run("UPDATE sessions SET signed_in_at = ?, strong_at = ? WHERE id = ?", signedInAt, strongAt, id),
     /** A live session by its id alone, for a sign-out and a server's own end. */
     find: (id: string): Session | null => {
       const r = live("s.id = ?", id)[0];

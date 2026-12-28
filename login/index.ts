@@ -8,18 +8,19 @@ import * as browser from "./browser";
 import * as passes from "./passes";
 import { api } from "./api";
 import * as changes from "./changes";
+import * as operator from "./operator";
 import { changesForHost } from "./server";
 import type { Core } from "./core";
 import { openDb } from "./db";
 import { backup, folderBackups, opens, overdue, refusal as startRefusal, state } from "./db/backup";
 import { openKeys } from "./db/keys";
-import { compose } from "./letters";
+import { compose, loginOrigin } from "./letters";
 import { limitBook } from "./limits";
 import { openLog } from "./log";
 import * as passkeys from "./passkeys";
 import { mailActions } from "./mail-actions";
 import { outbox } from "./mail";
-import { sessions } from "./sessions";
+import { sessions, type Session } from "./sessions";
 import * as signIn from "./sign-in";
 import { check, type Hooks, type Settings } from "./settings";
 import { addresses, appleRevoke, type Addresses, type Fetch } from "./providers";
@@ -34,7 +35,11 @@ export type { HostChanges, HostUser } from "./server";
 export type Login = Awaited<ReturnType<typeof createLogin>>;
 export type Who =
   | { signedOut: true }
-  | { signedOut?: false; user: string; session: string; name?: string; email?: string; emailUnconfirmed?: string };
+  | {
+    signedOut?: false; user: string; session: string; name?: string; email?: string; emailUnconfirmed?: string;
+    /** Only while the session could open the operator pages; only while it has the strong proof on a guarded account (R-SEC-6). */
+    operator?: true; strong?: true;
+  };
 
 const minute = 60_000, day = 24 * 60 * minute;
 
@@ -74,6 +79,10 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
   const host = settings.apps.find((a) => a.kind === "host");
   const forms = host ? webPages(hostPort(core, calls, log, host, options)) : undefined;
   const loginPage = loginPages(core, calls, log);
+  // Where the login has a host name of its own, the operators sign in and work there.
+  const atHost = !!host && new URL(host.address).hostname === settings.loginHost;
+  const operatorSite = host && !atHost ? webPages(hostPort(core, calls, log, host, { ...options, alone: loginOrigin(core) })) : undefined;
+  const operatorPaths = /^\/(operator(\/[a-z]+)?|sign-in|code|check-mail|resend|waiting|continue|second-step|prove|passkey|sign-out|keep|new-password|whose|earlier|account|login-assets\/.*)$/;
 
   /** Mail to every operator, or to the contact while there is none. */
   const warn = (letter: string, data?: Record<string, string>) => db.tx(() => {
@@ -81,7 +90,7 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
     const kind = data ? "warned_provider_at" : "warned_at";
     if (db.now() - Number(db.meta(kind) ?? 0) < 60 * minute) return;
     db.setMeta(kind, db.now());
-    core.outbox.queue({ letter, to: settings.contact, ...(data ? { data } : {}), expiresAt: db.now() + day });
+    operator.tellOperators(core, letter, data);
   });
   core.warn = warn;
 
@@ -100,6 +109,7 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
   async function work(): Promise<void> {
     // Closed accounts whose day has come (R-ACC-6). Each is asked again inside its own transaction.
     for (const id of accounts.due(db)) db.tx(() => accounts.due(db).includes(id) && accounts.erase(db, id));
+    operator.applyRecoveries(core);
     await withdraw();
     await core.outbox.sendDue();
     log.flush();
@@ -128,10 +138,12 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
   const tick = () => (working ??= work().finally(() => (working = null)));
   const timer = options.timer === false ? undefined : setInterval(() => tick().catch((error) => console.error(error)), 1000);
 
-  const who = (user: string, session: string): Who => {
-    const a = accounts.get(db, user)!;
+  const who = (s: Session): Who => {
+    const a = accounts.get(db, s.account)!;
     return {
-      user, session, ...(a.name ? { name: a.name } : {}),
+      user: a.id, session: s.id, ...(a.name ? { name: a.name } : {}),
+      ...(operator.opensOperator(core, s, a) ? { operator: true as const } : {}),
+      ...(operator.strongNow(core, s, a) ? { strong: true as const } : {}),
       ...(a.email ? (a.confirmedAt !== null ? { email: a.email } : { emailUnconfirmed: a.email }) : {}),
     };
   };
@@ -147,7 +159,8 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
       const answered = await calls.answer(req, server, url.pathname);
       if (answered) return answered;
       // The login's own host name shows only what a mail or a provider needs; the forms are on the host's address.
-      if (url.hostname === settings.loginHost && (settings.loginHost !== hostAt || url.pathname === "/undo" || url.pathname.startsWith("/provider/return/"))) return loginPage(req, server);
+      if (url.hostname === settings.loginHost && (!atHost || url.pathname === "/undo" || url.pathname === "/setup" || url.pathname.startsWith("/provider/return/")))
+        return (await loginPage(req, server)) ?? (operatorSite && operatorPaths.test(url.pathname) ? operatorSite(req, server) : null);
       return forms && url.hostname === hostAt ? forms(req, server) : null;
     },
     /** Who this request is from, by its access token or the host's own cookie. No waiting. */
@@ -155,14 +168,16 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
       const token = req.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
       const cookie = req.headers.get("cookie")?.match(/(?:^|;\s*)__Host-login=([^;]+)/)?.[1];
       const found = token ? core.sessions.byAccess(token) : cookie && hostApp ? core.sessions.byCookie(cookie) : null;
-      return found ? who(found.account, found.id) : { signedOut: true };
+      return found ? who(found) : { signedOut: true };
     },
     /** Whether a pair `who` gave still holds (R-SEC-5). Starts nothing. */
     live(pair: { user: string; session: string; used?: boolean }): Who {
       const found = core.sessions.live(pair.user, pair.session);
       if (found && pair.used) core.sessions.touch([found.id], found.app);
-      return found ? who(found.account, found.id) : { signedOut: true };
+      return found ? who(found) : { signedOut: true };
     },
+    /** Names an admin of one of your apps, or takes it back (R-SEC-6): `who` then says `strong` after a passkey or an app code. */
+    guard: (user: string, on: boolean) => operator.guard(core, user, on),
     /** What happened to the host's users since a number (R-APP-3). */
     changes: (after: string | null) => changesForHost(core, hostApp ?? "host", after),
     /** For a host with a place of its own for the name (R-ACC-7). */

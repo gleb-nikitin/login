@@ -5,6 +5,7 @@ import * as authenticator from "./authenticator";
 import * as passkeys from "./passkeys";
 import * as passwords from "./passwords";
 import type { Caller, Core } from "./core";
+import { stopRecovery } from "./operator";
 import { view } from "./screen";
 import { limited, no, refusal, sentences, type Answer } from "./say";
 import type { Session } from "./sessions";
@@ -179,6 +180,8 @@ export function changeAddress(core: Core, session: Session, email: string): Answ
   voidAt(core.db, email);
   endFor(core.db, account.id);
   accounts.takeAddress(core.db, account.id, email, true);
+  // Whoever can change the address still has the account: a move an operator began does not go on (R-BACK-4).
+  stopRecovery(core.db, account.id);
   activity.write(core.db, { account: account.id, kind: "address-changed", by: "user" });
   if (old) core.outbox.queue({ letter: "address-changed", to: old, data: undo ? { undo } : {}, expiresAt: core.db.now() + 24 * 60 * 60_000 });
   return { done: {} };
@@ -252,6 +255,7 @@ export function secure(core: Core, caller: Caller): Answer {
 
 export function close(core: Core, caller: Caller): Answer {
   return change(core, caller, (account) => {
+    if (accounts.onlyOperator(core.db, account.id)) return no("refused", sentences.last_operator);
     endFor(core.db, account.id);
     const deleteAt = accounts.close(core.db, account.id);
     if (account.email) core.outbox.queue({ letter: "account-closed", to: account.email, data: { deleteAt }, expiresAt: core.db.now() + 24 * 60 * 60_000 });

@@ -66,6 +66,23 @@ export function openLog(path: string, keep: { days: number; rows: number }, now:
         }).immediate();
       }, undefined);
     },
+    /**
+     * For the statistics (R-LOG-2): how often each app, name, result and kind of fault came since `from`, and for the faults
+     * that still have rows, where in the code and when first and last. `rowsFrom`: the oldest row there is.
+     */
+    summary(from: number) {
+      flush();
+      return safely((db) => ({
+        counts: db.query<Omit<DayCount, "day">, [number, string]>(`SELECT app, name, result, fault, sum(n) count FROM (
+            SELECT app, name, result, coalesce(fault, '') fault, count(*) n FROM rows WHERE at >= ? GROUP BY 1, 2, 3, 4
+            UNION ALL SELECT app, name, result, fault, count n FROM days WHERE day >= ?) GROUP BY 1, 2, 3, 4 ORDER BY count DESC, app, name, result`)
+          .all(from, new Date(from).toISOString().slice(0, 10)),
+        faults: db.query<{ app: string; name: string; fault: string; place: string | null; count: number; first: number; last: number }, [number]>(
+          `SELECT app, name, fault, place, count(*) count, min(at) first, max(at) last FROM rows WHERE at >= ? AND fault IS NOT NULL
+           GROUP BY 1, 2, 3, 4 ORDER BY last DESC`).all(from),
+        rowsFrom: db.query<{ at: number | null }, []>("SELECT min(at) at FROM rows").get()?.at ?? null,
+      }), { counts: [], faults: [], rowsFrom: null });
+    },
     rows: () => safely((db) => db.query("SELECT * FROM rows ORDER BY at").all() as LogRow[], []),
     days: () => safely((db) => db.query("SELECT * FROM days ORDER BY day, app, name, result, fault").all() as DayCount[], []),
     close(): void {

@@ -1,0 +1,55 @@
+// The page behind a setup link: the token stays after the # and in this script; each step is asked for with it.
+import { create } from "./passkey.js";
+
+const place = document.querySelector("[data-setup-page]");
+const token = location.hash.slice(1);
+const post = async (fields) => (await fetch("/setup", { method: "POST", body: new URLSearchParams({ token, ...fields }) })).json();
+const wrong = "Something went wrong. Open the link again.";
+
+async function step(fields) {
+  try {
+    const answer = await post(fields);
+    if (answer.panel) show(answer.panel);
+    return answer;
+  } catch {
+    show("");
+    place.textContent = wrong;
+    return {};
+  }
+}
+
+function show(panel) {
+  place.innerHTML = panel;
+  place.className = "stack";
+  const app = place.querySelector("button[data-setup=app]");
+  if (app) app.onclick = () => step({ do: "app" });
+  const form = place.querySelector("form[data-setup=confirm]");
+  if (form) {
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      step({ do: "confirm", ...Object.fromEntries(new FormData(form)) });
+    };
+    form.querySelector("[autofocus]")?.focus();
+  }
+  const key = place.querySelector("button[data-setup=passkey]");
+  if (key && window.PublicKeyCredential) {
+    const said = place.querySelector("[data-said]");
+    key.hidden = false;
+    key.onclick = async () => {
+      said.textContent = "";
+      key.disabled = true;
+      const begun = await step({ do: "passkey-begin" });
+      if (begun.options) {
+        try {
+          const answer = await step({ do: "passkey", credential: JSON.stringify(await create(begun.options)) });
+          if (answer.say) said.textContent = answer.say;
+        } catch {
+          said.textContent = "No passkey used.";
+        }
+      }
+      key.disabled = false;
+    };
+  }
+}
+
+step({ do: "open" });

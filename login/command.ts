@@ -5,6 +5,8 @@ import { openDb } from "./db";
 import { backup, folderBackups } from "./db/backup";
 import { importUsers } from "./db/import";
 import { makeSecretFile, openKeys } from "./db/keys";
+import { mailActions } from "./mail-actions";
+import { setupLink } from "./operator";
 import { restore } from "./db/restore";
 import { sessions } from "./sessions";
 import { restoreList } from "./web/restore-list";
@@ -15,6 +17,8 @@ const usage = `bun login/command.ts <command> [--settings login.settings.ts] [--
 
   secret                  writes a new secret file where the settings say; never over an old one
   import <file>           takes the users of an older login in, one line each (login/README.md, "Import")
+  setup-link <address>    prints a link that adds a passkey or an authenticator app, once, within 30 minutes; with
+    [--operator]          --operator it also gives the operator right, and makes the account if there is none
   backup                  makes a backup now
   restore [<backup>] --lists <file,file|none> --blocked <id,id|none> [--distrust] [--yes]
                           the newest backup unless one is named. Without --yes it only says what would change.
@@ -26,7 +30,7 @@ export async function command(args: string[], say: (line: string) => void, load 
   const flags = new Map<string, string>(), words: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
-    if (a === "--yes" || a === "--distrust") flags.set(a, "");
+    if (a === "--yes" || a === "--distrust" || a === "--operator") flags.set(a, "");
     else if (a.startsWith("--")) flags.set(a, args[++i] ?? "");
     else words.push(a);
   }
@@ -55,6 +59,17 @@ export async function command(args: string[], say: (line: string) => void, load 
     if (existsSync(settings.secretFile)) throw new Wrong(`${settings.secretFile} is there already. It is never written over.`);
     makeSecretFile(settings.secretFile);
     say(`Written: ${settings.secretFile}. Keep a second copy in a safe place, apart from the backups.`);
+  } else if (name === "setup-link") {
+    if (!argument) throw new Wrong("setup-link needs the account's email address.");
+    if (!existsSync(database)) throw new Wrong(`There is no database at ${database}. Start the server once first.`);
+    const keys = openKeys(settings.secretFile), db = openDb(database);
+    try {
+      const made = setupLink({ db, mails: mailActions(db, keys, settings.limits), settings }, argument, flags.has("--operator"));
+      if ("error" in made) throw new Wrong(made.error);
+      say(`Open this within 30 minutes. It works once, and is for the account's owner alone:\n${made.link}`);
+    } finally {
+      db.close();
+    }
   } else if (name === "import") {
     if (!argument) throw new Wrong("import needs the file.");
     const keys = openKeys(settings.secretFile), db = openDb(database);
