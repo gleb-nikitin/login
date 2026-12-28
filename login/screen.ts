@@ -11,7 +11,7 @@ import { no, refusal, sentences, type Answer } from "./say";
 import type { Session } from "./sessions";
 
 /** R-ACC-5: what a user reads of what happened. */
-const said: Record<string, string> = {
+export const said: Record<string, string> = {
   "account-made": "Account created", "account-made-again": "Account restored", "address-confirmed": "Email confirmed",
   "signed-in": "Signed in", "password-changed": "Password changed", "name-changed": "Name changed", "changed-hands": "Removed the earlier ways to sign in",
   "passkey-added": "Added a passkey", "passkey-removed": "Removed a passkey", "app-added": "Added an authenticator app", "app-removed": "Removed the authenticator app", "second-step-on": "Turned the second step on",

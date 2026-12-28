@@ -3,8 +3,9 @@
 import * as operator from "../operator";
 import type { Core } from "../core";
 import type { Log } from "../log";
+import { said } from "../screen";
 import type { Session } from "../sessions";
-import { back, day, esc, field, hidden, page, status, alert, title, type Look } from "../web/html";
+import { back, day, emailField, esc, field, hidden, page, status, alert, title, type Look } from "../web/html";
 
 export type Ask = {
   session: Session; path: string; get: boolean; params: URLSearchParams; data: URLSearchParams; look: Look;
@@ -13,6 +14,12 @@ export type Ask = {
 };
 export type Shown = { html: string; status?: number } | { go: string };
 
+/** What each tag of a sign-up is called on a user's page. */
+const came: Record<string, string> = {
+  made: "First signed up", app: "In the app", way: "By", referrer: "From the website", utm_source: "Source", utm_medium: "Medium",
+  utm_campaign: "Campaign", utm_term: "Term", utm_content: "Content",
+};
+const who = { user: "the user", operator: "an operator", system: "the system" };
 const date = (at: number) => `${day(at)}, ${new Date(at).toISOString().slice(11, 16)} UTC`;
 const nav = (on: string) =>
   `<nav class="switch" aria-label="Operator pages">${[["/operator", "Users"], ["/operator/new", "New account"], ["/operator/statistics", "Statistics"], ["/operator/status", "Status"]]
@@ -39,9 +46,9 @@ export function operatorPages(core: Core, log: Log, app: string) {
 <form method="get" action="/operator">${field({ name: "q", label: "Email, name or id", value: q, focus: true })}<button class="button main">Search</button></form>${results}`);
   }
 
-  function user(a: Ask, id: string, said: { notice?: string; error?: string } = {}, code = 200): Shown {
+  function user(a: Ask, id: string, note: { notice?: string; error?: string } = {}, code = 200): Shown {
     const u = operator.userPage(core, id);
-    if (!u) return show(a.look, "No such account", "/operator", `${back("/operator", "users")}${title("There is no such account")}${status(said.notice)}`, said.notice ? 200 : 404);
+    if (!u) return show(a.look, "No such account", "/operator", `${back("/operator", "users")}${title("There is no such account")}${status(note.notice)}`, note.notice ? 200 : 404);
     const { account: x } = u;
     const button = (action: string, label: string) => form(a, "/operator/user", `${hidden("id", x.id)}${hidden("do", action)}<button class="button">${label}</button>`);
     const states = [
@@ -53,7 +60,7 @@ export function operatorPages(core: Core, log: Log, app: string) {
       u.app ? `Authenticator app, added ${day(u.app.added)}${u.app.secondStep ? ", second step on" : ""}` : "",
       ...u.providers.map((p) => `${p.provider[0]!.toUpperCase()}${p.provider.slice(1)}${p.email ? ` (${p.email})` : ""}, connected ${day(p.added)}`),
     ].filter(Boolean);
-    const source = Object.entries(u.source).map(([k, v]) => `<li><span class="quiet">${esc(k)}</span><br>${esc(k === "made" ? date(Number(v)) : String(v))}</li>`);
+    const source = Object.entries(u.source).map(([k, v]) => `<li><span class="quiet">${esc(came[k] ?? k)}</span><br>${esc(k === "made" ? date(Number(v)) : String(v))}</li>`);
     const actions = [
       x.blockedAt ? button("unblock", "Unblock") : button("block", "Block"),
       button("sign-out", "Sign out everywhere"),
@@ -61,12 +68,14 @@ export function operatorPages(core: Core, log: Log, app: string) {
       x.closedAt && x.deleteAt === null ? `<a class="button" href="/operator/user?id=${encodeURIComponent(x.id)}&amp;delete=1">Delete the account</a>` : "",
       x.operatorAt ? button("remove-operator", "Remove the operator right") : button("make-operator", "Make operator"),
     ].join("");
+    const moving = !a.get && a.data.get("do") === "recover" ? note.error : undefined;
+    const aboutNote = moving?.startsWith("Write down");
     const move = u.recovery
       ? `<p>Moves to <strong>${esc(u.recovery.email)}</strong> on ${date(u.recovery.due)}. A code mailed to the current address stops it.</p><p class="quiet">${esc(u.recovery.note)}</p>`
       : `<p class="quiet">For somebody who lost the mailbox and every other way in. Both addresses are mailed, and it happens in 72 hours.</p>
-${form(a, "/operator/user", `${hidden("id", x.id)}${hidden("do", "recover")}${field({ name: "email", label: "New email", value: a.data.get("email") ?? "" })}
-${field({ name: "note", label: "What shows they are the owner", value: a.data.get("note") ?? "" })}<button class="button">Move to the new address</button>`)}`;
-    return show(a.look, nameOf(x), "/operator", `${back("/operator", "users")}${title(nameOf(x))}${status(said.notice)}${alert(said.error)}
+${form(a, "/operator/user", `${hidden("id", x.id)}${hidden("do", "recover")}${emailField(a.data.get("email") ?? "", { label: "New email", autocomplete: "off", invalid: !!moving && !aboutNote, note: aboutNote ? "" : esc(moving ?? "") })}
+${field({ name: "note", label: "What shows they are the owner", value: a.data.get("note") ?? "", invalid: aboutNote, note: aboutNote ? esc(moving!) : "" })}<button class="button">Move to the new address</button>`)}`;
+    return show(a.look, nameOf(x), "/operator", `${back("/operator", "users")}${title(nameOf(x))}${status(note.notice)}${moving ? "" : alert(note.error)}
 <p>${x.name ? `${esc(x.name)}<br>` : ""}<span class="quiet">${esc(x.id)}</span>${x.email ? `<br><span class="quiet">${x.confirmedAt !== null ? "Email confirmed" : "Email not confirmed"}</span>` : ""}</p>
 ${states.length ? `<p><strong>${states.map(esc).join(" · ")}</strong></p>` : ""}
 ${section("Ways in", list(ways.map((w) => `<li>${esc(w)}</li>`), "Only the mailbox."))}
@@ -74,7 +83,7 @@ ${section("Signed in", list(u.devices.map((d) => `<li>${esc(d.label)}<br><span c
 ${section("Where they came from", list(source, "Unknown."))}
 ${section("Actions", `<div class="stack">${actions}</div>`)}
 ${section("Lost the mailbox", move)}
-${section("History", list(u.history.map((h) => `<li>${esc(h.kind)}<br><span class="quiet">${date(h.at)}, by ${esc(h.by)}</span></li>`), "Nothing."))}`, code);
+${section("History", list(u.history.map((h) => `<li>${esc(said[h.kind] ?? h.kind)}<br><span class="quiet">${date(h.at)}, by ${who[h.by]}</span></li>`), "Nothing."))}`, code);
   }
 
   function userAction(a: Ask): Shown {
@@ -99,19 +108,21 @@ ${form(a, "/operator/user", `${hidden("id", id)}${hidden("do", "delete")}<button
 
   function newAccount(a: Ask): Shown {
     const email = a.data.get("email") ?? "", name = a.data.get("name") ?? "";
-    let said: string | undefined, error: string | undefined, made: string | undefined, warned: string[] = [];
+    let done: string | undefined, error: string | undefined, made: string | undefined, warned: string[] = [];
     if (!a.get) {
       // "Make it anyway" was about the address it was said of.
       const accept = a.data.get("warned") === email ? (a.data.get("accept") ?? "").split(" ").filter(Boolean) : [];
       const out = operator.newAccount(core, a.session, app, { email, name, accept });
-      if ("said" in out) [said, made] = [out.said, out.id];
+      if ("said" in out) [done, made] = [out.said, out.id];
       else [error, warned] = [out.error, (out.warnings ?? []).map((w) => w.id)];
     }
     const body = `${back("/operator", "users")}${title("New account")}
-${said && made ? `${status(said)}<p>${link(made, email.trim())}</p>` : ""}
-${form(a, "/operator/new", `${warned.length ? hidden("warned", email) : ""}${field({ name: "email", label: "Their email", value: said ? "" : email, note: esc(error ?? ""), invalid: !!error, focus: true })}
-${field({ name: "name", label: "Their name (if you like)", value: said ? "" : name, maxlength: 64 })}
-<button class="button main"${warned.length ? ` name="accept" value="${esc(warned.join(" "))}"` : ""}>${warned.length ? "Make it anyway" : "Make the account"}</button>`)}`;
+${done && made ? `${status(done)}<p>${link(made, email.trim())}</p>` : ""}
+${form(a, "/operator/new", `${warned.length ? hidden("warned", email) : ""}${emailField(done ? "" : email, { label: "Their email", autocomplete: "off", note: esc(error ?? ""), invalid: !!error, focus: true })}
+${field({ name: "name", label: "Their name (if you like)", value: done ? "" : name, maxlength: 64 })}
+${warned.length
+      ? `<button class="button main kept" name="accept" value="${esc(warned.join(" "))}" data-kept="${esc(email)}"><span class="anyway">Make it anyway</span><span class="usual">Make the account</span></button>`
+      : '<button class="button main">Make the account</button>'}`)}`;
     return show(a.look, "New account", "/operator/new", body, error ? 422 : 200);
   }
 
@@ -132,7 +143,7 @@ ${section("Operators", list(s.operators.map((o) => `<li>${link(o.id, nameOf(o))}
     const counted = (rows: [string, number][]) => table(["", "Sign-ups"], rows, "No sign-ups.");
     return show(a.look, "Statistics", "/operator/statistics", `${back("/operator", "users")}${title("Statistics")}
 <nav class="switch" aria-label="Period">${[7, 30, 90].map((n) => `<a class="button${n === days ? " selected" : ""}" href="/operator/statistics?days=${n}"${n === days ? ' aria-current="page"' : ""}>${n} days</a>`).join("")}</nav>
-${section("Sign-ups", `<p>${s.total} signed up. The sign-up form was opened ${s.formOpened} times.</p>`)}
+${section("Sign-ups", `<p>${s.total} signed up. The sign-up form was opened ${s.formOpened === 1 ? "once" : `${s.formOpened} times`}.</p>`)}
 ${section("By source", counted(s.source))}${section("By campaign", counted(s.campaign))}${section("By app", counted(s.app))}${section("By way in", counted(s.way))}
 ${section("What users ran into", table(["Where", "What", "Times"], s.ranInto.map((r) => [r.name, r.result, r.count]), "Nothing."))}
 ${section("Pages and calls", table(["App and name", "Times"], [...s.calls].sort((x, y) => y[1] - x[1]), "Nothing."))}

@@ -249,6 +249,12 @@ describe("the mailbox and everything else lost (R-BACK-4)", () => {
     expect(next.to).toBe("/new-password");
   });
 
+  test("what is wrong with a move stands under its field, and nothing moves", async () => {
+    const { does } = await withRita();
+    expect((await does("recover", { email: "rita@new.com", note: "" })).text).toContain('id="note-note" aria-live="polite">Write down');
+    expect((await does("recover", { email: "rita", note: "Called back." })).text).toContain('id="email-note" aria-live="polite">Enter the new email address.');
+  });
+
   test("a code mailed to the current address, typed in time, stops the move", async () => {
     const { w, at, boss, secret } = await move();
     const rita = browser(w.sites);
@@ -260,7 +266,7 @@ describe("the mailbox and everything else lost (R-BACK-4)", () => {
     await prove(w, boss, secret);
     const page = (await boss.send(`${LOGIN}${at}`)).text;
     expect(page).toContain("rita@company.com");
-    expect(page).toContain("recover-stopped");
+    expect(page).toContain("The move to another address was stopped");
   });
 });
 

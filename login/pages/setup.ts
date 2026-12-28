@@ -7,7 +7,7 @@ import * as passkeys from "../passkeys";
 import { labelOf } from "../api";
 import { sentences } from "../say";
 import { uriOf } from "../ways-in";
-import { alert, ASSETS, esc, field, page, qrOf, title, type Look } from "../web/html";
+import { ASSETS, esc, field, page, qrOf, title, type Look } from "../web/html";
 
 const headers = {
   "cache-control": "no-store", "referrer-policy": "same-origin", "x-frame-options": "DENY",
@@ -50,7 +50,7 @@ export function setupPage(core: Core, log: Log) {
         panel: `${title("Set up your authenticator app")}<p>Scan this with your app, or type the key. Then type the code it shows.</p>
 <div class="qr-box">${qrOf(uri).replace("<svg", '<svg class="qr" role="img" aria-label="QR code for your authenticator app"')}</div>
 <p class="key"><code>${esc(secret)}</code></p><p class="quiet">Ente Auth, Proton Authenticator, 2FAS and Google Authenticator work, and others do too. Turn on the app’s backup.</p>
-<form data-setup="confirm">${alert(error)}<input type="hidden" name="secret" value="${esc(secret)}">${field({ name: "code", label: "Code from the app", code: true, autocomplete: "one-time-code", focus: true })}
+<form data-setup="confirm"><input type="hidden" name="secret" value="${esc(secret)}">${field({ name: "code", label: "Code from the app", code: true, autocomplete: "one-time-code", focus: true, invalid: !!error, note: esc(error ?? "") })}
 <button class="button main">Finish</button></form>`,
       }, { headers });
     };
