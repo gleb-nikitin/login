@@ -5095,6 +5095,10 @@
              "properties": {
               "deleteAt": {
                "type": "integer"
+              },
+              "say": {
+               "type": "string",
+               "description": "Something only the user can do, to show with the answer."
               }
              },
              "additionalProperties": false,
@@ -6924,7 +6928,7 @@
      },
      "why": {
       "type": "string",
-      "description": "With ask: code. common_password: after a right password. provider: the provider’s address has an account here.",
+      "description": "With ask: code. common_password: after a right password. provider: the provider\u2019s address has an account here.",
       "enum": [
        "common_password",
        "provider"

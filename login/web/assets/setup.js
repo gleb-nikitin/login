@@ -21,6 +21,11 @@ async function step(fields) {
 function show(panel) {
   place.innerHTML = panel;
   place.className = "stack";
+  const copy = place.querySelector("button[data-copy]");
+  if (copy && navigator.clipboard) {
+    copy.hidden = false;
+    copy.onclick = () => navigator.clipboard.writeText(copy.dataset.copy).then(() => (copy.textContent = "Copied"), () => {});
+  }
   const app = place.querySelector("button[data-setup=app]");
   if (app) app.onclick = () => step({ do: "app" });
   const form = place.querySelector("form[data-setup=confirm]");

@@ -243,7 +243,7 @@ export function statistics(core: Core, log: Log, days: number) {
     calls: seen.counts.reduce((map, c) => map.set(`${c.app} ${c.name}`, (map.get(`${c.app} ${c.name}`) ?? 0) + c.count), new Map<string, number>()),
     ranInto: seen.counts.filter((c) => c.result.startsWith("no:")).map((c) => ({ name: c.name, result: c.result.slice(3), count: c.count })),
     faults: seen.counts.filter((c) => c.fault).reduce((map, c) => map.set(c.fault, (map.get(c.fault) ?? 0) + c.count), new Map<string, number>()),
-    places: seen.faults,
+    places: days <= 30 ? seen.faults : [],
     /** Where and when are known only as far back as the rows go. */
     placesFrom: days <= 30 ? seen.rowsFrom : null,
   };

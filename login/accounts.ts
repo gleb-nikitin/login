@@ -104,6 +104,9 @@ export function untie(db: Db, t: Tie): void {
   db.run("DELETE FROM ties WHERE provider = ? AND subject = ?", t.provider, t.subject);
 }
 const untieAll = (db: Db, account: string) => ties(db, account).forEach((t) => untie(db, t));
+/** R-RST-3: where the mailbox is proved, it is the way back, and every provider is taken off. Elsewhere the provider may be all there is. */
+export const untieConfirmed = (db: Db): void =>
+  db.all<Tie>(`${tie} WHERE account_id IN (SELECT id FROM accounts WHERE confirmed_at IS NOT NULL)`).forEach((t) => untie(db, t));
 export const revocationsDue = (db: Db) =>
   db.all<{ id: string; revoke: string; tries: number }>("SELECT id, revoke_enc revoke, tries FROM revocations WHERE next_at <= ?", db.now());
 /** `done`: withdrawn, or given up. Otherwise it is tried again, later each time. */
@@ -203,10 +206,10 @@ export function unblock(db: Db, id: string): boolean {
 // --- operator right and guard (R-SEC-6) --------------------------------------
 
 export const operators = (db: Db) => db.all<Account>(`SELECT ${columns} FROM accounts WHERE operator_since IS NOT NULL AND deleted_at IS NULL ORDER BY operator_since`);
-/** The one operator left: it cannot be closed, blocked or lose its right, or nobody could give one again but the server's command. */
+/** The last operator who can still sign in cannot be closed, blocked or lose the right, or nobody but the server's command could help. */
 export const onlyOperator = (db: Db, id: string): boolean => {
   const all = operators(db);
-  return all.length === 1 && all[0]!.id === id;
+  return all.some((o) => o.id === id) && !all.some((o) => o.id !== id && !o.blockedAt && !o.closedAt);
 };
 /** Inside the caller's transaction, which has checked who may get what. An operator is guarded too. */
 export function setRights(db: Db, id: string, rights: { operator?: boolean; guarded?: boolean }, by: activity.Line["by"]): void {
@@ -314,6 +317,7 @@ export function removeAllSecrets(db: Db): void {
   passwords.removeAll(db);
   authenticator.removeAll(db);
   passkeys.removeAll(db);
+  untieConfirmed(db);
 }
 
 /** What the host is told of an account's sign-up (R-SRC-1). */

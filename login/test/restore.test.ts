@@ -151,6 +151,20 @@ describe("restore", () => {
     expect(passwords.of(db, rita)).toBeUndefined();
   });
 
+  test("a stolen database: a proved mailbox loses its providers, where there is none they stay (R-RST-3)", async () => {
+    const rita = account(w, "rita@company.com"), tom = account(w, "tom@company.com");
+    w.db.tx(() => {
+      w.db.run("UPDATE accounts SET confirmed_at = NULL, email = NULL, email_norm = NULL WHERE id = ?", tom);
+      w.db.run("UPDATE accounts SET confirmed_at = ? WHERE id = ?", w.db.now(), rita);
+      accounts.addTie(w.db, { provider: "google", subject: "r", account: rita, vouched: true });
+      accounts.addTie(w.db, { provider: "facebook", subject: "t", account: tom, vouched: false });
+    });
+    await taken();
+    const { db } = await run({ distrust: true });
+    expect(accounts.ties(db, rita)).toEqual([]);
+    expect(accounts.ties(db, tom).map((t) => t.provider)).toEqual(["facebook"]);
+  });
+
   test("refuses while the server has the database open, and without a backup", async () => {
     await expect(restore({ folder: w.dir, store, lists: [], blocked: [], apply: true })).rejects.toThrow("no backups");
     account(w);

@@ -4,6 +4,7 @@ import * as activity from "./activity";
 import * as authenticator from "./authenticator";
 import type { Core } from "./core";
 import type { Letter, Step } from "./mail";
+import { sentences } from "./say";
 import { day } from "./web/html";
 
 /** In the mail the digits stand in two groups; copied, they are one number (R-MAIL-5). */
@@ -26,6 +27,10 @@ function linkFor(core: Core, appName: string, token: string): string {
   const claimed = app?.returns?.find((r) => r.startsWith("https://"));
   return `${claimed ?? own ?? `${loginOrigin(core)}/mail-link`}#${token}`;
 }
+
+/** Without the secret file of before, Apple's token can't be opened, and only its user can end the permission (R-RST-2). */
+export const endByHand = (core: Core, account: string): boolean =>
+  accounts.ties(core.db, account).some((t) => t.provider === "apple" && !!t.revoke && core.keys.open("apple", t.revoke) === null);
 
 /** "Wasn't you?" to the old address, with the link while its undo is open. */
 function changed(core: Core, to: string, undo: string | undefined): Letter {
@@ -85,7 +90,8 @@ export function compose(core: Core, step: Step): Letter | null {
       `Not you? Write to ${contact}.`);
   if (step.letter === "account-closed")
     return letter("Your account is closed", `It will be deleted on ${day(data.deleteAt!)}.`,
-      "Sign in before then to keep it.", `Not you? Sign in, keep it, and choose “Secure my account”, or write to ${contact}.`);
+      "Sign in before then to keep it.", account && endByHand(core, account.id) ? sentences.apple_by_hand : "",
+      `Not you? Sign in, keep it, and choose “Secure my account”, or write to ${contact}.`);
   if (step.letter !== "code") return null;
 
   // A code asked for at an address that was just given up brings the notice again (R-ACC-2).

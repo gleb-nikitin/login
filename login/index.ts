@@ -81,13 +81,22 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
   const loginPage = loginPages(core, calls, log);
   // Where the login has a host name of its own, the operators sign in and work there.
   const atHost = !!host && new URL(host.address).hostname === settings.loginHost;
-  const operatorSite = host && !atHost ? webPages(hostPort(core, calls, log, host, { ...options, alone: loginOrigin(core) })) : undefined;
-  const operatorPaths = /^\/(operator(\/[a-z]+)?|sign-in|code|check-mail|resend|waiting|continue|second-step|prove|passkey|sign-out|keep|new-password|whose|earlier|account|login-assets\/.*)$/;
+  // An app of its own name, which the settings don't list, so its mails lead back to the login's own address (R-MAIL-2).
+  const operatorApp = host && { ...host, name: "login-operator", address: loginOrigin(core) };
+  const operatorSite = operatorApp && !atHost ? webPages(hostPort(core, calls, log, operatorApp, { ...options, alone: loginOrigin(core) })) : undefined;
+  /** A mailed link opened on the login's own host: of a sign-in begun there, it signs in there. */
+  async function forOperators(req: Request, path: string): Promise<boolean> {
+    if (!operatorSite || path !== "/mail-link") return false;
+    if (req.method !== "POST") return true;
+    const token = new URLSearchParams(await req.clone().text()).get("token") ?? "";
+    return core.mails.peek(token)?.app === operatorApp!.name;
+  }
+  const operatorPaths = /^\/(operator(\/[a-z]+)?|sign-in|code|check-mail|resend|waiting|continue|second-step|prove|passkey|sign-out|keep|new-password|whose|earlier|account(\/.*)?|authenticator|add-email|provider-return|mail-link|login-assets\/.*)$/;
 
   /** Mail to every operator, or to the contact while there is none. */
   const warn = (letter: string, data?: Record<string, string>) => db.tx(() => {
     // One of each kind an hour.
-    const kind = data ? "warned_provider_at" : "warned_at";
+    const kind = data ? `warned_provider_at ${data.provider}` : "warned_at";
     if (db.now() - Number(db.meta(kind) ?? 0) < 60 * minute) return;
     db.setMeta(kind, db.now());
     operator.tellOperators(core, letter, data);
@@ -159,6 +168,7 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
       const answered = await calls.answer(req, server, url.pathname);
       if (answered) return answered;
       // The login's own host name shows only what a mail or a provider needs; the forms are on the host's address.
+      if (url.hostname === settings.loginHost && (await forOperators(req, url.pathname))) return operatorSite!(req, server);
       if (url.hostname === settings.loginHost && (!atHost || url.pathname === "/undo" || url.pathname === "/setup" || url.pathname.startsWith("/provider/return/")))
         return (await loginPage(req, server)) ?? (operatorSite && operatorPaths.test(url.pathname) ? operatorSite(req, server) : null);
       return forms && url.hostname === hostAt ? forms(req, server) : null;

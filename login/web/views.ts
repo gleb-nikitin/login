@@ -171,6 +171,11 @@ const apps = [
   ["2FAS", "https://2fas.com"],
 ];
 
+const appLinks = `<p class="quiet">No app yet? ${apps.map(([name, at]) => `<a href="${at}" rel="noreferrer" target="_blank">${name}</a>`).join(", ")}.</p>`;
+/** The key's copy button and where to get an app: the same wherever an app is set up. */
+export const keyHelp = (secret: string) => `<button type="button" class="button" data-copy="${esc(secret)}" hidden>Copy key</button>
+${appLinks}`;
+
 /** Setting the app up: a picture to scan, the same key as text, and one code that shows it works. */
 export const setupApp = (look: Look, o: Form & { as: string; secret: string; uri: string; qr: string; error?: string }) =>
   page(look, "Set up an authenticator app", `${back("/account", "account")}${title("Set up an authenticator app")}
@@ -178,8 +183,7 @@ export const setupApp = (look: Look, o: Form & { as: string; secret: string; uri
 <img class="qr" alt="QR code for your authenticator app" width="220" height="220" src="data:image/svg+xml,${encodeURIComponent(o.qr)}">
 <p>Can’t scan? Type or copy this key:</p>
 <p class="key"><code>${esc(o.secret.match(/.{1,4}/g)!.join(" "))}</code></p>
-<button type="button" class="button" data-copy="${esc(o.secret)}" hidden>Copy key</button>
-<p class="quiet">No app yet? ${apps.map(([name, at]) => `<a href="${at}" rel="noreferrer" target="_blank">${name}</a>`).join(", ")}.</p>
+${keyHelp(o.secret)}
 <p class="quiet">Whoever can open this app can open this account.</p>
 ${form(o, "/account/authenticator", `${hidden("as", o.as)}${hidden("do", "confirm")}${hidden("secret", o.secret)}${hidden("uri", o.uri)}
 ${field({ name: "code", label: "Code from the app", autocomplete: "one-time-code", code: true, focus: true, invalid: !!o.error, note: esc(o.error ?? "") })}
@@ -375,8 +379,8 @@ export const closeAccount = (look: Look, o: Form & { as: string }) =>
 ${form(o, "/account/close", `${hidden("as", o.as)}<button class="button">Close my account</button>`)}
 <a class="button main" href="/account">Keep my account</a>`);
 
-export const closed = (look: Look, day: string) =>
-  page(look, "Account closed", `${title("Your account is closed")}<p>It will be deleted on <strong>${esc(day)}</strong>. Sign in before then to keep it.</p>
+export const closed = (look: Look, day: string, also?: string) =>
+  page(look, "Account closed", `${title("Your account is closed")}<p>It will be deleted on <strong>${esc(day)}</strong>. Sign in before then to keep it.</p>${status(also)}
 <a class="button main" href="/sign-in">Sign in</a><a class="button" href="/sign-up">Sign up</a>`);
 
 export const keepAccount = (look: Look, o: Form & { email: string }) =>

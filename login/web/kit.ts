@@ -779,7 +779,7 @@ export function webPages(port: Port) {
       }
       drop(COOKIE.session);
       drop(COOKIE.step);
-      return html(view.closed(look, day(answer.done.deleteAt as number)));
+      return html(view.closed(look, day(answer.done.deleteAt as number), answer.done.say as string | undefined));
     }
     if (get) return go("/account");
     if (path === "/account/name") {

@@ -186,7 +186,7 @@ function apply(db: Db, order: Order, madeAt: number): Report {
   }
   if (order.distrust) {
     accounts.removeAllSecrets(db);
-    report.changed.push("every password and authenticator app removed");
+    report.changed.push("every password, passkey and authenticator app removed, and each provider of a confirmed address");
   }
   return report;
 }

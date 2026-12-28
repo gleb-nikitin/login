@@ -11,6 +11,7 @@ import { limited, no, refusal, sentences, type Answer } from "./say";
 import type { Session } from "./sessions";
 import { forgetDevices } from "./limits";
 import { warnings } from "./hints";
+import { endByHand } from "./letters";
 import { voidAt, voidFor, voidOfSession } from "./mail-actions";
 import { endFor, fresh, mayMail } from "./sign-in";
 import { qrOf } from "./web/html";
@@ -259,6 +260,6 @@ export function close(core: Core, caller: Caller): Answer {
     endFor(core.db, account.id);
     const deleteAt = accounts.close(core.db, account.id);
     if (account.email) core.outbox.queue({ letter: "account-closed", to: account.email, data: { deleteAt }, expiresAt: core.db.now() + 24 * 60 * 60_000 });
-    return { done: { deleteAt } };
+    return { done: { deleteAt, ...(endByHand(core, account.id) ? { say: sentences.apple_by_hand } : {}) } };
   });
 }

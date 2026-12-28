@@ -4,7 +4,7 @@ import * as accounts from "./accounts";
 import type { Caller, Core } from "./core";
 import { randomToken } from "./db/keys";
 import { warnings } from "./hints";
-import { loginOrigin } from "./letters";
+import { endByHand, loginOrigin } from "./letters";
 import * as passkeys from "./passkeys";
 import * as passwords from "./passwords";
 import * as authenticator from "./authenticator";
@@ -20,9 +20,15 @@ const redirectOf = (core: Core, name: Name) => `${loginOrigin(core)}/provider/re
 const nonceOf = (core: Core, id: string) => core.keys.mac("nonce", id).toString("base64url");
 const stateOf = (core: Core, id: string) => `${id}.${core.keys.mac("state", id).toString("base64url")}`;
 
+/** An app on the user's computer built with the web kit comes back to this page of its own, beside the listed `/mail-link`. */
+const webKitReturn = (listed: string): string | null => {
+  const url = URL.canParse(listed) ? new URL(listed) : null;
+  return url && url.protocol === "http:" && url.hostname === "127.0.0.1" ? `${url.origin}/provider-return` : null;
+};
+
 /** Where this app's browser road may end: a registered address, or a page of its own site. */
 function mayReturn(app: App, to: string): boolean {
-  if (app.kind !== "host" && app.kind !== "web") return !!app.returns?.includes(to);
+  if (app.kind !== "host" && app.kind !== "web") return !!app.returns?.includes(to) || !!app.returns?.some((r) => webKitReturn(r) === to);
   if (app.returns?.includes(to)) return true;
   try {
     return new URL(to).origin === new URL(app.address).origin;
@@ -86,7 +92,8 @@ function failed(core: Core, name: Name, error: unknown): Answer {
 /** What the provider said, applied to the waiting sign-in. */
 async function arrived(core: Core, caller: Caller, secret: string, name: Name, profile: Profile, shown?: string): Promise<Answer> {
   // A hook of the project's is asked before the transaction, as for every new account.
-  const may = profile.email ? await signIn.signUpOpen(core, profile.email) : !core.hooks.maySignUp;
+  // Without an address the user is asked for one, and the hook is asked about that.
+  const may = profile.email ? await signIn.signUpOpen(core, profile.email) : core.settings.signUp;
   return core.db.tx(() => {
     const u = signIn.find(core, caller, secret);
     if (!u) return refusal("link_over");
@@ -223,13 +230,13 @@ export function remove(core: Core, caller: Caller, body: { provider: string }): 
       && !passkeys.count(core.db, account.id) && !authenticator.of(core.db, account.id)) return refusal("last_way");
     const name = gone[0]!.provider as Name;
     // Without the secret file of before, Apple's token can't be opened, and only its user can end the permission.
-    const unread = gone.some((t) => name === "apple" && t.revoke && core.keys.open("apple", t.revoke) === null);
+    const unread = name === "apple" && endByHand(core, account.id);
     gone.forEach((t) => accounts.untie(core.db, t));
     told(core, account, "provider-removed", `${title[name]} was removed`);
     const vouches = gone.some((t) => signIn.vouchedFor({ provider: name, subject: t.subject, known: true, vouched: !!t.vouched, email: t.email ?? undefined }, account.email));
     const say = [
       vouches ? `${title[name]} connects again the next time you use it. A new email stops that.` : "",
-      unread ? "To end Apple's permission too, open your Apple Account and choose Sign in with Apple." : "",
+      unread ? sentences.apple_by_hand : "",
     ].filter(Boolean).join(" ");
     return { done: say ? { say } : {} };
   });

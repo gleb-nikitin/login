@@ -148,7 +148,7 @@ ${section("By source", counted(s.source))}${section("By campaign", counted(s.cam
 ${section("What users ran into", table(["Where", "What", "Times"], s.ranInto.map((r) => [r.name, r.result, r.count]), "Nothing."))}
 ${section("Pages and calls", table(["App and name", "Times"], [...s.calls].sort((x, y) => y[1] - x[1]), "Nothing."))}
 ${section("Faults", `${table(["Kind", "Times"], [...s.faults], "None.")}${s.places.length
-      ? table(["Where in the code", "Times", "First", "Last"], s.places.map((p) => [`${p.fault} at ${p.place ?? "?"} (${p.name})`, p.count, date(p.first), date(p.last)]), "")
+      ? list(s.places.map((p) => `<li>${esc(`${p.fault} at ${p.place ?? "?"} (${p.name})`)}<br><span class="quiet">${p.count} ${p.count === 1 ? "time" : "times"}. First ${date(p.first)}, last ${date(p.last)}.</span></li>`), "")
       : ""}${s.placesFrom ? `<p class="quiet">Where and when are known back to ${date(s.placesFrom)}.</p>` : days > 30 ? '<p class="quiet">Over 90 days only counts are kept.</p>' : ""}`)}`);
   }
 

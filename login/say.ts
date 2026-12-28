@@ -8,6 +8,7 @@ export type Answer =
 
 export const sentences = {
   wrong_password: "Wrong email or password.",
+  apple_by_hand: "To end Apple's permission too, open your Apple Account and choose Sign in with Apple.",
   wrong_code: "That code isn’t right.",
   link_over: "This code no longer works. Send a new one.",
   code_over: "This code expired.",

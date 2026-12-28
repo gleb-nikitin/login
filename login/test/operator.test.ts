@@ -1,9 +1,12 @@
 // The operator pages and the setup link, driven as a browser drives them (R-SEC-6, R-BACK-4, R-IN-6, R-LOG-2).
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import * as accounts from "../accounts";
 import * as authenticator from "../authenticator";
 import { openDb } from "../db";
 import { openKeys } from "../db/keys";
+import { openLog } from "../log";
 import { mailActions } from "../mail-actions";
 import { setupLink } from "../operator";
 import { defaults, type Checked } from "../settings";
@@ -306,5 +309,68 @@ describe("statistics (R-LOG-2)", () => {
     expect(page).not.toContain("a@company.com");
     expect(page).not.toContain("spring");
     expect((await boss.send(`${LOGIN}/operator/statistics?days=90`)).status).toBe(200);
+  });
+});
+
+describe("after the phase 5 review", () => {
+  test("a blocked or closed operator does not count as the other one (R-SEC-6)", async () => {
+    const { w, boss } = await operatorWorld();
+    const id = (await boss.send(`${LOGIN}/operator?q=boss`)).text.match(/\/operator\/user\?id=(usr_[\w-]+)/)![1]!;
+    const db = openDb(join(w.dir, "data", "login.db"), w.clock.now);
+    try {
+      for (const [other, column] of [["usr_blocked", "blocked_at"], ["usr_closed", "closed_at"]] as const) {
+        db.run(`INSERT INTO accounts (id, operator_since, ${column}) VALUES (?, 1, 1)`, other);
+        expect(accounts.onlyOperator(db, id), column).toBe(true);
+      }
+      db.run("INSERT INTO accounts (id, operator_since) VALUES ('usr_usable', 1)");
+      expect(accounts.onlyOperator(db, id)).toBe(false);
+      expect(accounts.onlyOperator(db, "usr_nobody")).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+
+  test("over 90 days no place and no time of a fault is shown (R-LOG-1)", async () => {
+    const { w, boss } = await operatorWorld();
+    const log = openLog(join(w.dir, "data", "log.db"), { days: 30, rows: 1000 }, w.clock.now);
+    log.record({ app: "notes", name: "hook sendMail", result: "500", ms: 1, fault: "Error", place: "mail.ts:12" });
+    log.flush();
+    log.close();
+    expect((await boss.send(`${LOGIN}/operator/statistics?days=7`)).text).toContain("mail.ts:12");
+    const long = (await boss.send(`${LOGIN}/operator/statistics?days=90`)).text;
+    expect(long).not.toContain("mail.ts:12");
+    expect(long).toContain("Over 90 days only counts are kept.");
+  });
+
+  test("the setup page's forms are counted by name, and it has the key's copy button and the apps (R-LOG-1)", async () => {
+    const w = await world(), b = browser(w.sites);
+    const token = tokenOf(link(w, BOSS, true));
+    await setup(b, { token, do: "open" });
+    const panel = (await setup(b, { token, do: "app" })).panel!;
+    expect(panel).toContain("data-copy=");
+    expect(panel).toContain("https://ente.io/auth");
+    await w.login.tick();
+    const db = new Database(join(w.dir, "data", "log.db"), { readonly: true });
+    const names = JSON.stringify(db.query("SELECT * FROM rows").all());
+    db.close();
+    expect(names).toContain("form /setup open");
+    expect(names).toContain("form /setup app");
+    expect(names).not.toContain(token);
+  });
+
+  test("on the login's own host name the account screen works and a mailed link signs in there (R-ACC-7, R-MAIL-2)", async () => {
+    const { w, boss } = await operatorWorld();
+    const account = (await boss.send(`${LOGIN}/account`)).text;
+    const as = account.match(/name="as" value="([^"]+)"/)![1]!;
+    expect((await boss.post(`${LOGIN}/account/name`, { as, name: "The Boss" }, `${LOGIN}/account`)).to).toBe("/account");
+    expect((await boss.send(`${LOGIN}/account`)).text).toContain("The Boss");
+    const b = browser(w.sites);
+    w.clock.wait(61_000);
+    await b.post(`${LOGIN}/sign-in`, { way: "link", email: BOSS });
+    const link = (await w.mail(BOSS)).link!;
+    expect(link).toStartWith(`${LOGIN}/mail-link#`);
+    await b.send(`${LOGIN}/mail-link`);
+    const answer = JSON.parse((await b.post(`${LOGIN}/mail-link`, { token: link.split("#")[1]! }, `${LOGIN}/mail-link`)).text);
+    expect(answer.next).toBeString();
   });
 });

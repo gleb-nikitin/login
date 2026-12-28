@@ -132,6 +132,9 @@ function ask(core: Core, caller: Caller, u: Under, step: string, more: { why?: s
 export function proceed(core: Core, caller: Caller, u: Under): Answer {
   const { db } = core, { row, given } = u;
   const tie = given.tie, typed = emailOf(core, row) ?? "";
+  // Another answer of the same provider account may have finished while this one waited: it opens that account (R-IN-5).
+  const mine = tie && !row.account_id ? accounts.tieOf(db, tie.provider, tie.subject) : undefined;
+  if (tie && mine) [row.account_id, tie.known] = [mine.account, true];
   // An address opens an account only where this sign-in proved the mailbox: a mailed code, or the provider's own (R-IN-5).
   const proved = !!given.mail || vouchedFor(tie, typed);
   let account = row.account_id ? accounts.get(db, row.account_id) : !tie || proved ? accounts.byEmail(db, typed) : null;

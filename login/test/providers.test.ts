@@ -1,6 +1,9 @@
 // Google, Apple and Facebook against a pretend provider: who gets in, and what does not (R-IN-5, R-IN-6).
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { challengeOf } from "../providers";
+import type { Hooks } from "../settings";
 import { standIn } from "./provider-stand";
 import { day, host, minute } from "./support";
 import { browser, HOST, LOGIN, PASSWORD, world } from "./web-support";
@@ -14,7 +17,7 @@ async function api(settings = stand.settings) {
   });
   return h;
 }
-async function withStand() {
+async function withStand(hooks: Partial<Hooks> = {}) {
   const at = { now: Date.UTC(2026, 0, 1) };
   stand.clock = () => at.now;
   stand.refuses = false;
@@ -31,7 +34,7 @@ async function withStand() {
     company: "Company", contact: "help@company.com", domain: "company.com", loginHost: "login.company.com", proxy: "x-forwarded-for",
     folder: join(dir, "data"), secretFile: join(dir, "secret"), backupFolder: join(dir, "away"), backupMinutes: 1e9,
     apps: [{ name: "phone", kind: "ios", returns: [BACK] }], providers: stand.settings,
-  }, { sendMail: async (l) => void mails.push(l) }, { now: () => at.now, timer: false, providers: { fetch: stand.fetch } });
+  }, { sendMail: async (l) => void mails.push(l), ...hooks }, { now: () => at.now, timer: false, providers: { fetch: stand.fetch } });
   let device: string | undefined;
   async function call(path: string, body: object, token?: string): Promise<any> {
     const headers: Record<string, string> = { "content-type": "application/json", "x-app": "phone", "x-version": "1", "x-forwarded-for": "198.51.100.1" };
@@ -67,7 +70,7 @@ async function withStand() {
     return made.done.session as { user: string; access: string; session: string };
   };
   return {
-    at, login, mails, call, sheet, road, code, account,
+    dir, at, login, mails, call, sheet, road, code, account,
     /** The next calls come from another device. */
     elsewhere: () => void (device = undefined),
     close: async () => {
@@ -304,4 +307,70 @@ describe("in the web pages", () => {
     expect(forced.to).toBe("/sign-in");
     expect(w.login.who(w.request(HOST, rita))).toEqual({ signedOut: true });
   }, 30_000);
+});
+
+describe("after the phase 5 review", () => {
+  test("two sign-ups of one Facebook person that waited at the email step end in one account (R-IN-5, R-NEW-4)", () => using(async (w) => {
+    const first = await (await w.road("facebook", "rita@company.com", { subject: "rita" })).answer();
+    const second = await (await w.road("facebook", "rita@company.com", { subject: "rita" })).answer();
+    const skip = (signIn: string) => w.call("/api/sign-in/email", { signIn, skip: true });
+    const one = await skip(first.signIn), two = await skip(second.signIn);
+    expect(two.done.session.user).toBe(one.done.session.user);
+  }), 30_000);
+
+  test("Facebook without an address asks for one before the hook says whether it may join (R-NEW-4)", async () => {
+    const w = await withStand({ maySignUp: (email) => email.endsWith("@company.com") });
+    try {
+      const asked = await (await w.road("facebook", null, { subject: "noaddress" })).answer();
+      expect(asked.ask, JSON.stringify(asked)).toBe("email");
+      expect((await w.call("/api/sign-in/email", { signIn: asked.signIn, email: "rita@elsewhere.com" })).no).toBe("closed_signup");
+    } finally {
+      await w.close();
+    }
+  }, 30_000);
+
+  test("an app on the user's computer comes back to its web kit's page without listing it (R-IN-6)", async () => {
+    const h = await host({ settings: { providers: stand.settings, apps: [{ name: "files", kind: "linux", returns: ["http://127.0.0.1:4703/mail-link"] }] } });
+    try {
+      const start = async (to: string) => (await h.login.handle(new Request("https://login.company.com/api/provider/start", {
+        method: "POST", headers: { "content-type": "application/json", "x-app": "files", "x-version": "1", "x-forwarded-for": "198.51.100.1" },
+        body: JSON.stringify({ provider: "google", challenge: challengeOf(verifier), return: to }),
+      })))!.json() as Promise<any>;
+      expect((await start("http://127.0.0.1:4703/provider-return")).done.url).toBeString();
+      expect((await start("http://127.0.0.1:9999/provider-return")).no).toBe("invalid");
+      expect((await start("http://127.0.0.1:4703/other")).no).toBe("invalid");
+    } finally {
+      await h.login.stop();
+      h.remove();
+    }
+  }, 30_000);
+
+  test("refused secrets of two providers in one hour are both told (R-IN-6)", () => using(async (w) => {
+    for (const name of ["google", "facebook"] as const) {
+      const through = await w.road(name, "rita@gmail.com");
+      stand.refuses = true;
+      expect((await through.answer()).no).toBe("refused");
+      stand.refuses = false;
+    }
+    await w.login.tick();
+    expect(w.mails.filter((m) => m.to === "help@company.com").map((m) => m.subject).sort()).toEqual(["Facebook sign-in needs you", "Google sign-in needs you"]);
+  }), 30_000);
+
+  test("closing after the secret file was lost says how to end Apple's permission, on the answer and in the mail (R-RST-2)", () => using(async (w) => {
+    const rita = await w.account("rita@icloud.com");
+    await w.sheet("apple", "rita@icloud.com");
+    // As after a restore with a new secret file: what was sealed can't be opened.
+    const db = new Database(join(w.dir, "data", "login.db"));
+    db.run("UPDATE ties SET revoke_enc = 'unreadable' WHERE provider = 'apple'");
+    db.close();
+    const session = (await w.sheet("apple", "rita@icloud.com", {})).answer;
+    expect(session.done.session.user).toBe(rita.user);
+    const again = new Database(join(w.dir, "data", "login.db"));
+    again.run("UPDATE ties SET revoke_enc = 'unreadable' WHERE provider = 'apple'");
+    again.close();
+    const closed = await w.call("/api/account/close", {}, session.done.session.access);
+    expect(closed.done.say).toContain("Apple Account");
+    await w.login.tick();
+    expect(w.mails.findLast((m) => m.subject === "Your account is closed")!.text).toContain("Apple Account");
+  }), 30_000);
 });

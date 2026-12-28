@@ -8,6 +8,7 @@ import { labelOf } from "../api";
 import { sentences } from "../say";
 import { uriOf } from "../ways-in";
 import { ASSETS, esc, field, page, qrOf, title, type Look } from "../web/html";
+import { keyHelp } from "../web/views";
 
 const headers = {
   "cache-control": "no-store", "referrer-policy": "same-origin", "x-frame-options": "DENY",
@@ -43,13 +44,16 @@ export function setupPage(core: Core, log: Log) {
     const data = new URLSearchParams((await req.text()).slice(0, 20_000)), what = data.get("do"), token = data.get("token") ?? "";
     const found = operator.setupFor(core, token);
     if (!found) return over();
+    // Fixed names, and nothing that was typed (R-LOG-1).
+    if (["open", "app", "confirm", "passkey-begin", "passkey"].includes(what ?? "")) log.record({ app: "login", name: `form /setup ${what}`, result: "200", ms: 0 });
     const { account } = found, action = core.mails.peek(token)!;
     const appPanel = (secret: string, error?: string) => {
       const uri = uriOf(core.settings.company, account.email!, secret);
       return Response.json({
         panel: `${title("Set up your authenticator app")}<p>Scan this with your app, or type the key. Then type the code it shows.</p>
 <div class="qr-box">${qrOf(uri).replace("<svg", '<svg class="qr" role="img" aria-label="QR code for your authenticator app"')}</div>
-<p class="key"><code>${esc(secret)}</code></p><p class="quiet">Ente Auth, Proton Authenticator, 2FAS and Google Authenticator work, and others do too. Turn on the app’s backup.</p>
+<p class="key"><code>${esc(secret.match(/.{1,4}/g)!.join(" "))}</code></p>
+${keyHelp(secret)}<p class="quiet">Turn on the app’s backup.</p>
 <form data-setup="confirm"><input type="hidden" name="secret" value="${esc(secret)}">${field({ name: "code", label: "Code from the app", code: true, autocomplete: "one-time-code", focus: true, invalid: !!error, note: esc(error ?? "") })}
 <button class="button main">Finish</button></form>`,
       }, { headers });
