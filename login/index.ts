@@ -22,6 +22,7 @@ import { outbox } from "./mail";
 import { sessions } from "./sessions";
 import * as signIn from "./sign-in";
 import { check, type Hooks, type Settings } from "./settings";
+import { addresses, appleRevoke, type Addresses, type Fetch } from "./providers";
 import { loginPages } from "./pages";
 import { hostPort } from "./web/host";
 import { webPages } from "./web/kit";
@@ -43,6 +44,8 @@ export type Options = {
   /** The host's own forms: where a signed-in user comes to, and one line per way beside the form. */
   home?: string;
   oneLine?: boolean;
+  /** How Google, Apple and Facebook are reached. For tests and a stand-in: a project leaves it out. */
+  providers?: { fetch?: Fetch; at?: Addresses };
 };
 
 export async function createLogin(given: Settings, hooks: Hooks, options: Options = {}) {
@@ -61,6 +64,7 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
     db, keys, settings, hooks,
     sessions: sessions(db, keys, settings.limits), limits: limitBook(db, keys, settings.limits), mails: mailActions(db, keys, settings.limits),
   } as Core;
+  core.reach = { fetch: options.providers?.fetch ?? ((url, init) => fetch(url, init)), at: options.providers?.at ?? addresses, now };
   core.outbox = outbox(db, keys, {
     decide: (step) => compose(core, step),
     send: (letter) => hooks.sendMail(letter),
@@ -72,17 +76,31 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
   const loginPage = loginPages(core, calls, log);
 
   /** Mail to every operator, or to the contact while there is none. */
-  const warn = (letter: string) => db.tx(() => {
-    if (db.now() - Number(db.meta("warned_at") ?? 0) < 60 * minute) return;
-    db.setMeta("warned_at", db.now());
-    core.outbox.queue({ letter, to: settings.contact, expiresAt: db.now() + day });
+  const warn = (letter: string, data?: Record<string, string>) => db.tx(() => {
+    // One of each kind an hour.
+    const kind = data ? "warned_provider_at" : "warned_at";
+    if (db.now() - Number(db.meta(kind) ?? 0) < 60 * minute) return;
+    db.setMeta(kind, db.now());
+    core.outbox.queue({ letter, to: settings.contact, ...(data ? { data } : {}), expiresAt: db.now() + day });
   });
+  core.warn = warn;
+
+  /** Apple's permission is withdrawn after the tie went; given up after some days (R-IN-6, R-ACC-6). */
+  async function withdraw() {
+    for (const r of accounts.revocationsDue(db)) {
+      const kept = keys.open("apple", r.revoke);
+      let done = !kept || !settings.providers.apple || r.tries >= 12;
+      if (!done) done = await appleRevoke(settings.providers, core.reach, JSON.parse(kept!)).then(() => true, () => false);
+      db.tx(() => accounts.revoked(db, r.id, done));
+    }
+  }
 
   let working: Promise<void> | null = null;
   /** Everything that happens without a request. Safe with two copies running: every step is a conditional update. */
   async function work(): Promise<void> {
     // Closed accounts whose day has come (R-ACC-6). Each is asked again inside its own transaction.
     for (const id of accounts.due(db)) db.tx(() => accounts.due(db).includes(id) && accounts.erase(db, id));
+    await withdraw();
     await core.outbox.sendDue();
     log.flush();
     const everyMs = settings.backupMinutes * minute;
@@ -129,7 +147,7 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
       const answered = await calls.answer(req, server, url.pathname);
       if (answered) return answered;
       // The login's own host name shows only what a mail or a provider needs; the forms are on the host's address.
-      if (url.hostname === settings.loginHost && (settings.loginHost !== hostAt || url.pathname === "/undo")) return loginPage(req, server);
+      if (url.hostname === settings.loginHost && (settings.loginHost !== hostAt || url.pathname === "/undo" || url.pathname.startsWith("/provider/return/"))) return loginPage(req, server);
       return forms && url.hostname === hostAt ? forms(req, server) : null;
     },
     /** Who this request is from, by its access token or the host's own cookie. No waiting. */

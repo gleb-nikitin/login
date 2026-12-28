@@ -15,7 +15,7 @@ import { endFor, fresh, mayMail } from "./sign-in";
 import { qrOf } from "./web/html";
 
 /** One change, in one transaction, by a session that still holds and has proved itself lately. */
-function change(core: Core, caller: Caller, make: (account: accounts.Account, session: Session) => Answer): Answer {
+export function change(core: Core, caller: Caller, make: (account: accounts.Account, session: Session) => Answer): Answer {
   return core.db.tx(() => {
     const s = core.sessions.live(caller.session!.account, caller.session!.id);
     if (!s) return refusal("signed_out");
@@ -77,7 +77,7 @@ function needed(core: Core, account: accounts.Account, without: "passkey" | "app
   const keys = passkeys.count(core.db, account.id) - (without === "passkey" ? 1 : 0);
   const app = without !== "app" && !!authenticator.of(core.db, account.id);
   if (account.guardedAt !== null && !keys && !app) return refusal("strong_needed");
-  if (account.confirmedAt === null && !keys && !app && !passwords.of(core.db, account.id)) return refusal("last_way");
+  if (account.confirmedAt === null && !keys && !app && !passwords.of(core.db, account.id) && !accounts.ties(core.db, account.id).length) return refusal("last_way");
   return null;
 }
 
@@ -143,8 +143,8 @@ const week = 7 * 24 * 60 * 60_000;
  */
 function undoable(core: Core, account: accounts.Account, session: Session): boolean {
   if (!account.email || account.confirmedAt === null) return false;
-  const { passkey, app, password, mail } = session.provedBy, old = (since: number | undefined) => since !== undefined && core.db.now() - since >= week;
-  return !(old(passkey) || (old(app) && (password || mail)));
+  const { passkey, app, password, mail, provider } = session.provedBy, old = (since: number | undefined) => since !== undefined && core.db.now() - since >= week;
+  return !(old(passkey) || (old(app) && (password || mail || provider)));
 }
 
 export async function newAddress(core: Core, caller: Caller, body: { email: string; accept?: string[] }): Promise<Answer> {
@@ -221,6 +221,7 @@ export function undo(core: Core, body: { token: string }): Answer {
       const app = authenticator.of(core.db, account.id);
       if (app && app.addedAt > young) authenticator.remove(core.db, account.id);
     }
+    for (const t of accounts.ties(core.db, account.id)) if (t.addedAt > young) accounts.untie(core.db, t);
     voidFor(core.db, account.id);
     voidAt(core.db, u.email);
     endFor(core.db, account.id);

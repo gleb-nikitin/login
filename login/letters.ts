@@ -40,7 +40,7 @@ function changed(core: Core, to: string, undo: string | undefined): Letter {
 }
 
 export function compose(core: Core, step: Step): Letter | null {
-  const { company, contact } = core.settings, data = step.data as { token?: string; code?: string; purpose?: string; app?: string; why?: string; label?: string; what?: string; known?: boolean; undo?: string; deleteAt?: number };
+  const { company, contact } = core.settings, data = step.data as { token?: string; code?: string; purpose?: string; app?: string; why?: string; label?: string; what?: string; known?: boolean; undo?: string; deleteAt?: number; provider?: string };
   const account = accounts.byEmail(core.db, step.to);
   const letter = (subject: string, ...lines: string[]): Letter => ({ to: step.to, subject, text: `${lines.filter(Boolean).join("\n\n")}\n\n${company}\n` });
   if (step.letter === "new-device")
@@ -65,6 +65,8 @@ export function compose(core: Core, step: Step): Letter | null {
   }
   if (step.letter === "backup-overdue" || step.letter === "backup-broken")
     return letter("Backups need you", step.letter === "backup-broken" ? "The newest backup cannot be opened." : "No backup has arrived. Check the backup place and the server's output.");
+  if (step.letter === "provider-refused")
+    return letter(`${data.provider} sign-in needs you`, `${data.provider} refused this server’s secrets, so nobody gets in that way.`, `Check the ${data.provider} settings.`);
   if (step.letter === "address-changed") return changed(core, step.to, data.undo);
   if (step.letter === "address-undone")
     return letter("Your email address was changed back", `The address of your ${company} account is the old one again.`,
@@ -89,6 +91,10 @@ export function compose(core: Core, step: Step): Letter | null {
     return letter("Confirm your new email", ...use);
   if (data.why === "common")
     return letter("Your sign-in code", "Someone used your password on a new device. Not you? Change it.", ...use);
+  if (data.purpose === "tie") {
+    const who = data.provider![0]!.toUpperCase() + data.provider!.slice(1);
+    return letter(`Connect ${who} to your account`, `Someone signed in with ${who} using this address. The code connects it to your account.`, ...use);
+  }
   if (data.purpose === "confirm")
     return letter("Confirm your email", ...use, "You did not sign up? Sign in with this address and the account is yours.");
   if (!account && data.purpose !== "create")

@@ -17,7 +17,7 @@ export type Start = {
   proof?: Proof;
 };
 /** For an authenticator app or a passkey: since when the account has had it. */
-export type Proof = { password?: boolean; mail?: boolean; app?: number; passkey?: number };
+export type Proof = { password?: boolean; mail?: boolean; provider?: boolean; app?: number; passkey?: number };
 export type Tokens = { access: string; refresh: string; until: number };
 export type Started = { id: string; cookie?: string } & Partial<Tokens>;
 export type Session = {

@@ -120,6 +120,17 @@ const steps: string[] = [
   CREATE INDEX undos_email ON undos (email_norm);
   CREATE INDEX undos_account ON undos (account_id);
   `,
+  `
+  -- Accounts at Google, Apple and Facebook tied to ours (R-IN-5), and Apple's permissions waiting to be withdrawn (R-IN-6).
+  CREATE TABLE ties (
+    provider TEXT NOT NULL, subject TEXT NOT NULL, account_id TEXT NOT NULL REFERENCES accounts (id), email TEXT,
+    vouched INTEGER NOT NULL, added_at INTEGER NOT NULL, revoke_enc TEXT, PRIMARY KEY (provider, subject)
+  ) STRICT, WITHOUT ROWID;
+  CREATE INDEX ties_account ON ties (account_id);
+  CREATE TABLE revocations (
+    id TEXT PRIMARY KEY, revoke_enc TEXT NOT NULL, next_at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0
+  ) STRICT;
+  `,
 ];
 
 type Handle = {

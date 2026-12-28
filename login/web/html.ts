@@ -21,13 +21,13 @@ export type Look = {
 
 export const ASSETS = "/login-assets/";
 
-export function page(look: Look, title: string, body: string, opts: { wide?: boolean; before?: string; after?: string } = {}) {
+export function page(look: Look, title: string, body: string, opts: { wide?: boolean; before?: string; after?: string; head?: string } = {}) {
   return `<!doctype html>
 <html lang="en"${look.oneLine ? ' data-ways="one-line"' : ""}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)} · ${esc(look.company)}</title>
+<title>${esc(title)} · ${esc(look.company)}</title>${opts.head ?? ""}
 <link rel="stylesheet" href="${ASSETS}login.css">
 <link rel="icon" href="data:,">
 <script type="module" src="${ASSETS}enhance.js"></script>

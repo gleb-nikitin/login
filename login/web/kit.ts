@@ -1,6 +1,6 @@
 // The web kit's pages: what each address shows and which call a form makes. It holds no rule; the login decides.
 import type { Server } from "bun";
-import { timingSafeEqual, randomBytes } from "node:crypto";
+import { createHash, timingSafeEqual, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { hints, warnings, type Warning } from "../hints";
 import type { Answer } from "../say";
@@ -53,7 +53,9 @@ const minute = 60, year = 365 * 24 * 60 * minute;
 /** What a sign-in under way needs from one page to the next. Kept by the browser that began it. */
 type Step = {
   signIn?: string; email?: string; next?: string;
-  purpose?: "sign-in" | "sign-up" | "reset" | "confirm" | "common" | "prove" | "new-address";
+  /** Of a provider sign-in: the secret whose digest the login got (PKCE). */
+  verifier?: string;
+  purpose?: "sign-in" | "sign-up" | "reset" | "confirm" | "common" | "prove" | "new-address" | "tie";
   /** Of a new address: the old one will get "Undo this change". */
   undo?: boolean;
 };
@@ -67,7 +69,7 @@ export const ENDED = new Set(["signed_out", "restored", "blocked"]);
 export const safeNext = (next: string | null | undefined): string | undefined =>
   next && /^\/(?![/\\])[^\\\s]*$/.test(next) ? next : undefined;
 
-const headersOf = (referrer: "no-referrer" | "same-origin", login = "") => ({
+export const headersOf = (referrer: "no-referrer" | "same-origin", login = "") => ({
   "content-type": "text/html; charset=utf-8",
   "cache-control": "no-store",
   "referrer-policy": referrer,
@@ -122,7 +124,7 @@ const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(
 
 const PAGES = new Set([
   "/sign-in", "/sign-up", "/create-account", "/forgot", "/check-mail", "/code", "/resend", "/waiting", "/continue", "/create", "/whose",
-  "/earlier", "/new-password", "/mail-link", "/account", "/account/name", "/account/confirm", "/account/confirm/code", "/account/password",
+  "/earlier", "/provider-return", "/add-email", "/account/provider", "/new-password", "/mail-link", "/account", "/account/name", "/account/confirm", "/account/confirm/code", "/account/password",
   "/account/devices/end", "/account/email", "/account/email/code", "/account/secure", "/account/close", "/keep", "/account/authenticator", "/account/passkey", "/passkey", "/second-step", "/authenticator", "/prove", "/sign-out", "/login-pass", "/login-join", "/login-trip", "/login-config",
 ]);
 
@@ -132,7 +134,7 @@ export async function asset(path: string): Promise<Response | null> {
   const name = path.slice(ASSETS.length);
   if (name === "hints.json") return Response.json(hints(), { headers: { "cache-control": "max-age=3600" } });
   const file = Bun.file(join(import.meta.dir, "assets", name));
-  if (!/^[\w-]+\.(css|js)$/.test(name) || !(await file.exists())) return new Response("Not found", { status: 404 });
+  if (!/^[\w-]+\.(css|js|svg)$/.test(name) || !(await file.exists())) return new Response("Not found", { status: 404 });
   return new Response(file, { headers: { "cache-control": "max-age=3600", "x-content-type-options": "nosniff" } });
 }
 
@@ -230,7 +232,12 @@ export function webPages(port: Port) {
     /** Where an answer that is not a refusal goes. null: the page that made the call shows it itself. */
     async function lead(answer: Answer, at: Step): Promise<string | null> {
       if ("done" in answer) {
-        const done = answer.done as { session?: Signed & { offer?: string; said?: string; email_unconfirmed?: string }; proved?: string };
+        const done = answer.done as { session?: Signed & { offer?: string; said?: string; email_unconfirmed?: string }; proved?: string; connected?: string };
+        if (done.connected) {
+          drop(COOKIE.step);
+          say("Connected.");
+          return "/account";
+        }
         if (done.session) {
           await signedIn(done.session);
           // In by mail with the second step on, or back with the app alone: the account screen, and what to do there.
@@ -258,11 +265,13 @@ export function webPages(port: Port) {
       const next: Step = { ...at, signIn: answer.signIn ?? at.signIn };
       if (answer.ask === "code") {
         if (answer.why === "common_password") next.purpose = "common";
+        if (answer.why === "provider") Object.assign(next, { purpose: "tie", email: answer.email });
         keepStep(next);
         return "/check-mail";
       }
       const pages: Record<string, string> = { create: "/create", whose: "/whose", earlier_way: "/earlier", new_password: "/new-password", second_step: "/second-step", fresh_proof: "/prove", keep: "/keep" };
-      const to = pages[answer.ask];
+      if (answer.ask === "email") next.email = answer.email ?? "";
+      const to = answer.ask === "email" ? "/add-email" : pages[answer.ask];
       if (!to) return null;
       if (answer.ask !== "fresh_proof") keepStep(next);
       return to;
@@ -343,6 +352,18 @@ export function webPages(port: Port) {
     }
 
     const offersPasskey = (ways: Answer) => "done" in ways && (ways.done.ways as { id: string }[]).some((w) => w.id === "passkey");
+    const offersProviders = (ways: Answer) =>
+      "done" in ways ? (ways.done.ways as { id: string; group: number }[]).filter((w) => w.group === 3).map((w) => w.id) : [];
+
+    /** To the provider's page. What this browser needs to finish stays in its step cookie. */
+    async function leave(name: string, at: Step, path: "/api/provider/start" | "/api/account/provider/connect", more: object): Promise<Response | null> {
+      const verifier = randomBytes(32).toString("base64url");
+      const answer = await call(path, { provider: name, challenge: createHash("sha256").update(verifier).digest("base64url"), return: `${port.origin}/provider-return`, ...more });
+      if ("ask" in answer && answer.ask === "fresh_proof") return go("/prove");
+      if (!("done" in answer)) return null;
+      keepStep({ ...at, signIn: answer.done.signIn as string, verifier });
+      return html(view.leaving(look, answer.done.url as string, name));
+    }
 
     // --- the two forms ---
     // What the first visit brought wins, if the project kept it; else what this address carries.
@@ -357,7 +378,7 @@ export function webPages(port: Port) {
       // Named only when the form is shown, so that views are counted apart from a submit's lookups.
       const ways = await call("/api/ways", side ? { side } : {});
       return {
-        token: formToken, query: query(), source: sourceFrom(params), passkey: offersPasskey(ways),
+        token: formToken, query: query(), source: sourceFrom(params), passkey: offersPasskey(ways), providers: offersProviders(ways),
         signUp: "done" in ways ? ways.done.signUp !== false : true,
       };
     };
@@ -385,6 +406,10 @@ export function webPages(port: Port) {
       const email = (val("use") || val("email")).trim(), password = val("password");
       const source = sourceFrom(data), base = await entryBase(data);
       const again = async (more: Partial<view.Entry>, status = 422) => html(show(look, { ...base, way, email, password, ...more }), status);
+      if (val("provider")) {
+        const next = safeNext(url.searchParams.get("next")) ?? step.next;
+        return (await leave(val("provider"), { next }, "/api/provider/start", { source })) ?? again({ emailError: "That isn’t available right now." });
+      }
       if (val("use")) return again({}, 200);
       if (val("choose")) return again({ password: "" }, 200);
       if (!email) return again({ emailError: "Enter your email address." });
@@ -511,10 +536,42 @@ export function webPages(port: Port) {
       if (refusalOf(answer)) say(refusalOf(answer)!.say);
       return signInAgain();
     }
+    if (path === "/provider-return") {
+      // Opening it changes nothing: the page sends the code on as a form of its own (R-SEC-3).
+      if (get) {
+        const code = url.searchParams.get("code");
+        if (code && step.signIn) return html(view.providerBack(look, { token: formToken, code }));
+        if (url.searchParams.get("error")) say("That sign-in was cancelled.");
+        return go(held ? "/account" : "/sign-in");
+      }
+      if (!step.signIn || !step.verifier) return signInAgain();
+      const answer = await call("/api/provider/return", { signIn: step.signIn, code: val("code"), verifier: step.verifier });
+      const to = await lead(answer, step);
+      if (to) return go(to);
+      drop(COOKIE.step);
+      say(refusalOf(answer)?.say ?? "Try again.");
+      return go(held ? "/account" : "/sign-in");
+    }
+    if (path === "/add-email") {
+      if (!step.signIn) return signInAgain();
+      const o = { token: formToken, email: (val("use") || val("email")).trim() };
+      if (get) return html(view.addEmail(look, { ...o, email: step.email ?? "" }));
+      if (val("use")) return html(view.addEmail(look, o));
+      if (!val("skip") && !o.email) return html(view.addEmail(look, { ...o, error: "Enter your email address." }), 422);
+      // "Continue anyway" was about the address it was said of.
+      const accept = val("warned") === o.email ? val("accept").split(" ").filter(Boolean) : [];
+      const answer = await call("/api/sign-in/email", val("skip") ? { signIn: step.signIn, skip: true } : { signIn: step.signIn, email: o.email, accept });
+      const to = await lead(answer, { ...step, email: o.email });
+      if (to) return go(to);
+      const warning = warningsOf(answer)?.[0];
+      return html(view.addEmail(look, warning ? { ...o, warning } : { ...o, error: refusalOf(answer)?.say }), warning ? 200 : 422);
+    }
     if (path === "/earlier") {
       if (!step.signIn) return signInAgain();
-      const o = { token: formToken, email: step.email ?? "", passkey: offersPasskey(await call("/api/ways", {})) };
+      const ways = await call("/api/ways", {});
+      const o = { token: formToken, email: step.email ?? "", passkey: offersPasskey(ways), providers: offersProviders(ways) };
       if (get) return html(view.earlierWay(look, o));
+      if (val("provider")) return (await leave(val("provider"), step, "/api/provider/start", { signIn: step.signIn })) ?? signInAgain();
       const answer = await call("/api/sign-in/password", { signIn: step.signIn, password: val("password") });
       const to = await lead(answer, step);
       return to ? go(to) : html(view.earlierWay(look, { ...o, error: refusalOf(answer)?.say }), 422);
@@ -634,8 +691,8 @@ export function webPages(port: Port) {
       const answer = await call("/api/account", {});
       // Only an ended sign-in leads back to the form. A login that can't be reached is said, with a way to try again.
       if (!("done" in answer)) return "no" in answer && ENDED.has(answer.no) ? signInAgain() : html(view.unavailable(look), 503);
-      const passkeys = offersPasskey(await call("/api/ways", {}));
-      return html(view.account(look, { token: formToken, a: answer.done.account as view.AccountView, home: port.home, passkeys, notice: note, ...more }), status);
+      const ways = await call("/api/ways", {}), passkeys = offersPasskey(ways), providers = offersProviders(ways);
+      return html(view.account(look, { token: formToken, a: answer.done.account as view.AccountView, home: port.home, passkeys, providers, notice: note, ...more }), status);
     };
 
     if (path === "/account") return account();
@@ -646,15 +703,16 @@ export function webPages(port: Port) {
         const answer = await call("/api/account/prove", {});
         if (!("done" in answer)) return null;
         const ways = answer.done.ways as { id: string }[];
-        return { signIn: answer.done.signIn as string, password: ways.some((w) => w.id === "password"), passkey: offersPasskey(answer) };
+        return { signIn: answer.done.signIn as string, password: ways.some((w) => w.id === "password"), passkey: offersPasskey(answer), providers: offersProviders(answer) };
       };
       if (get) {
         const begun = await begin();
         if (!begun) return signInAgain();
         keepStep({ signIn: begun.signIn, purpose: "prove", email });
-        return html(view.prove(look, { ...o, password: begun.password, passkey: begun.passkey }));
+        return html(view.prove(look, { ...o, password: begun.password, passkey: begun.passkey, providers: begun.providers }));
       }
       if (!step.signIn || step.purpose !== "prove") return go("/prove");
+      if (val("provider")) return (await leave(val("provider"), step, "/api/provider/start", { signIn: step.signIn })) ?? go("/prove");
       const answer = val("mail")
         ? await call("/api/sign-in/code", { signIn: step.signIn })
         : await call("/api/sign-in/password", { signIn: step.signIn, password: val("password") });
@@ -739,6 +797,17 @@ export function webPages(port: Port) {
       // The account screen may not open just now, so a failure is said on a page of its own.
       if (!("done" in answer)) return html(view.stillIn(look, refusalOf(answer)?.say ?? "Try again."), 503);
       say("Signed out on that device.");
+      return go("/account");
+    }
+    if (path === "/account/provider") {
+      if (val("connect")) {
+        const to = await leave(val("connect"), { purpose: "prove" }, "/api/account/provider/connect", {});
+        if (to) return to;
+      } else {
+        const answer = await call("/api/account/provider/remove", { provider: val("remove") });
+        if ("ask" in answer && answer.ask === "fresh_proof") return go("/prove");
+        say("done" in answer ? (answer.done.say as string | undefined) ?? "Removed." : refusalOf(answer)?.say ?? "Try again.");
+      }
       return go("/account");
     }
     if (path === "/account/passkey") {

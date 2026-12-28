@@ -79,6 +79,36 @@ export const voidUndos = (db: Db, account: string | null = null): void =>
   void db.run("UPDATE undos SET void_at = ? WHERE (? IS NULL OR account_id = ?) AND used_at IS NULL AND void_at IS NULL", db.now(), account, account);
 export const pruneUndos = (db: Db): void => void db.run("DELETE FROM undos WHERE expires_at <= ?", db.now() - 30 * 24 * 60 * 60_000);
 
+// --- accounts at providers (R-IN-5) -------------------------------------------
+
+export type Tie = { provider: string; subject: string; account: string; email: string | null; vouched: number; addedAt: number; revoke: string | null };
+const tie = "SELECT provider, subject, account_id account, email, vouched, added_at addedAt, revoke_enc revoke FROM ties";
+export const tieOf = (db: Db, provider: string, subject: string) => db.get<Tie>(`${tie} WHERE provider = ? AND subject = ?`, provider, subject);
+export const ties = (db: Db, account: string) => db.all<Tie>(`${tie} WHERE account_id = ? ORDER BY added_at, provider`, account);
+/** `revoke`: Apple's token and client id, sealed. false: tied already. Inside the caller's transaction. */
+export function addTie(db: Db, t: { provider: string; subject: string; account: string; email?: string; vouched: boolean; revoke?: string }): boolean {
+  if (tieOf(db, t.provider, t.subject)) return false;
+  db.run("INSERT INTO ties (provider, subject, account_id, email, vouched, added_at, revoke_enc) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    t.provider, t.subject, t.account, t.email ?? null, +t.vouched, db.now(), t.revoke ?? null);
+  return true;
+}
+/** A later sign-in brings a newer token, also after a restore without the secret file. */
+export const keepRevoke = (db: Db, provider: string, subject: string, revoke: string): void =>
+  void db.run("UPDATE ties SET revoke_enc = ? WHERE provider = ? AND subject = ?", revoke, provider, subject);
+/** The tie goes, and Apple's permission is queued to be withdrawn. Inside the caller's transaction. */
+export function untie(db: Db, t: Tie): void {
+  if (t.revoke) db.run("INSERT INTO revocations (id, revoke_enc, next_at) VALUES (?, ?, ?)", db.newId("rev"), t.revoke, db.now());
+  db.run("DELETE FROM ties WHERE provider = ? AND subject = ?", t.provider, t.subject);
+}
+const untieAll = (db: Db, account: string) => ties(db, account).forEach((t) => untie(db, t));
+export const revocationsDue = (db: Db) =>
+  db.all<{ id: string; revoke: string; tries: number }>("SELECT id, revoke_enc revoke, tries FROM revocations WHERE next_at <= ?", db.now());
+/** `done`: withdrawn, or given up. Otherwise it is tried again, later each time. */
+export function revoked(db: Db, id: string, done: boolean): void {
+  if (done) db.run("DELETE FROM revocations WHERE id = ?", id);
+  else db.run("UPDATE revocations SET tries = tries + 1, next_at = ? + 60000 * (1 << MIN(tries, 10)) WHERE id = ?", db.now(), id);
+}
+
 // --- the account -------------------------------------------------------------
 
 /** Inside the caller's transaction. null: the address already has an account, or is held for one. */
@@ -123,6 +153,7 @@ export function startClean(db: Db, id: string, by: activity.Line["by"]): void {
   passwords.remove(db, id);
   authenticator.remove(db, id);
   passkeys.remove(db, id);
+  untieAll(db, id);
   voidFor(db, id);
   forgetDevices(db, id);
   voidUndos(db, id);
@@ -137,6 +168,7 @@ export function erase(db: Db, id: string): void {
   passwords.remove(db, id);
   authenticator.remove(db, id);
   passkeys.remove(db, id);
+  untieAll(db, id);
   voidFor(db, id);
   forgetDevices(db, id);
   endAccountSessions(db, id, "deleted");

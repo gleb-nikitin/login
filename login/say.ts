@@ -3,7 +3,7 @@ import type { Limited } from "./limits";
 
 export type Answer =
   | { done: Record<string, unknown> }
-  | { ask: string; signIn?: string; warnings?: unknown[]; why?: string; code?: string; /** Of a new address (R-ACC-2). */ undo?: boolean; /** Of "Switch from A to B?" (R-WEB-2). */ from?: string; to?: string; switch?: string }
+  | { ask: string; signIn?: string; warnings?: unknown[]; why?: string; code?: string; /** Of a new address (R-ACC-2). */ undo?: boolean; email?: string; /** Of "Switch from A to B?" (R-WEB-2). */ from?: string; to?: string; switch?: string }
   | { no: string; say: string; /** What else can be done, apart from `say`. */ also?: string; field?: "email" | "password" | "code" | "name"; wait?: number; at?: number };
 
 export const sentences = {

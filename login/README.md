@@ -9,11 +9,12 @@ yours beside it: settings and hooks. The rules it follows are in `RULES.md`, the
 Built: email and password, mailed code or link, forgotten password, sessions and refresh, sign-out here and everywhere,
 passkeys, one sign-in for all your web apps (also on further domains), opening a web app signed in from an installed app,
 the account screen (name, confirmation, password, devices, activity), a new address with "Undo this change", "Secure my
-account", closing an account and taking it back, the authenticator app (second step and way back), web forms, a kit for a second server, a kit for an
+account", closing an account and taking it back, the authenticator app (second step and way back), Google, Apple and
+Facebook (tried against stand-ins, not yet against the providers themselves), web forms, a kit for a second server, a kit for an
 app on the user's computer (Linux, Electron, Tauri), import from an older login, backup and restore, the request log.
 
-Not built yet, although `api.json` and `RULES.md` describe it: providers (Google, Apple, Facebook),
-operator pages and statistics, iPhone and Mac kit, release checks.
+Not built yet, although `api.json` and `RULES.md` describe it: operator pages and statistics, iPhone and Mac kit,
+release checks.
 
 ## Build it in
 
@@ -116,6 +117,23 @@ It works by itself between the apps of your settings: a sign-in in one counts in
 - An installed app opens a web app already signed in: with its access token, `POST /api/web/pass` `{ app, path? }` answers an
   address. Open it in the browser; it works once, within 60 seconds.
 
+## Google, Apple and Facebook
+
+Add `providers` to your settings; a provider with something missing has no button.
+
+```ts
+providers: {
+  google: { clientId, secret },                       // a "web application" client; apps: { <your app's name>: client id }
+  apple: { teamId, keyId, key, serviceId },           // key is the text of the .p8 file; apps: { <your app's name>: bundle id }
+  facebook: { appId, secret },
+},
+```
+
+At each provider register `https://<loginHost>/provider/return/google` (`/apple`, `/facebook`) as the only return
+address; `login.handle` serves it. Each asks for your privacy policy before real users may sign in. For mail to
+Apple's hidden addresses, register your sending address with Apple too. The logos in `web/assets` belong to Google,
+Apple and Meta and are not under this folder's licence; follow each provider's button rules.
+
 ## Passkeys
 
 The buttons are on the forms and the account screen of web apps; nothing to set up beyond HTTPS. Passkeys belong to your
@@ -168,6 +186,13 @@ that of the last `changes` answer it took in; a server with the web kit with `bu
 
 After a restore, an app where somebody first signed in after the backup suspends their data until they sign in there again,
 and may miss a later deletion of that account.
+
+## Known gaps
+
+- While the login can't be reached, a second server's "Secure my account" page says the password will be switched
+  off, also for an account whose address is not confirmed, where it stays until a new one is set.
+- Closing an account and at once taking it back can leave a second web app (seen in WebKit) signed out until it is
+  opened again.
 
 ## What must never happen
 

@@ -37,6 +37,15 @@ export type App =
   /** An installed app. It gets no key. `id` is its bundle or package id, `signer` what the system checks it by. */
   | { name: string; kind: Platform; returns?: string[]; id?: string; signer?: string };
 
+/** What the company was given at each provider. A provider with something missing has no button (R-IN-6). */
+export type ProviderSettings = {
+  /** `clientId` and `secret` are of the web client; `apps` names the client id of each installed app with Google's own sheet. */
+  google?: { clientId: string; secret: string; apps?: Record<string, string> };
+  /** `serviceId` for the browser, `key` the .p8 file's text, `apps` the bundle id of each app with Apple's own sheet. */
+  apple?: { teamId: string; keyId: string; key: string; serviceId: string; apps?: Record<string, string> };
+  facebook?: { appId: string; secret: string };
+};
+
 export type Settings = {
   /** The name people see in pages and mails, and where they write for help. */
   company: string;
@@ -55,6 +64,8 @@ export type Settings = {
   backupFolder?: string;
   backupMinutes?: number;
   apps: App[];
+  /** Google, Apple and Facebook as further ways in. */
+  providers?: ProviderSettings;
   /** false closes sign-up at every door (R-IN-7). */
   signUp?: boolean;
   /** The most mails the company's provider takes in a day (R-LIM-6). */
@@ -157,7 +168,7 @@ export function check(settings: Settings, hooks: Hooks): Checked {
 
   const filled = {
     ...settings, moreDomains: settings.moreDomains ?? [], backupMinutes: settings.backupMinutes ?? 5,
-    logDays: settings.logDays ?? 30, logRows: settings.logRows ?? 1_000_000, signUp: settings.signUp ?? true, limits,
+    logDays: settings.logDays ?? 30, logRows: settings.logRows ?? 1_000_000, signUp: settings.signUp ?? true, providers: settings.providers ?? {}, limits,
   };
   whole("backupMinutes", filled.backupMinutes);
   whole("logDays", filled.logDays, 0);

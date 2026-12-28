@@ -1,5 +1,6 @@
 // The account screen and the calls on it that change nothing about who gets in.
 import * as accounts from "./accounts";
+import { title, type Name } from "./providers";
 import * as activity from "./activity";
 import * as authenticator from "./authenticator";
 import type { Caller, Core } from "./core";
@@ -15,7 +16,7 @@ const said: Record<string, string> = {
   "signed-in": "Signed in", "password-changed": "Password changed", "name-changed": "Name changed", "changed-hands": "Removed the earlier ways to sign in",
   "passkey-added": "Added a passkey", "passkey-removed": "Removed a passkey", "app-added": "Added an authenticator app", "app-removed": "Removed the authenticator app", "second-step-on": "Turned the second step on",
   "second-step-off": "Turned the second step off", "wrong-app-code": "Someone tried a wrong authenticator code",
-  "closed": "Closed the account", "address-changed": "Email changed", "address-undone": "Undid the change of email", "secured": "Secured the account", "reopened": "Took the account back", "blocked": "Blocked by an operator", "imported": "Account moved here",
+  "closed": "Closed the account", "address-changed": "Email changed", "address-undone": "Undid the change of email", "secured": "Secured the account", "reopened": "Took the account back", "blocked": "Blocked by an operator", "provider-added": "Connected another account", "provider-removed": "Removed a connected account", "imported": "Account moved here",
 };
 
 /** One line for each installed app, and one for each browser with all its web apps (R-SES-3). This session stands for its browser. */
@@ -35,12 +36,18 @@ export function view(core: Core, caller: Caller): Answer {
   // R-BACK-2: whoever can get in by one thing only is told before it is lost. A common password is no second way.
   const app = authenticator.of(core.db, a.id);
   const keys = passkeys.of(core.db, a.id);
-  const oneWay = confirmed && (!kept || kept.common === 1) && !app && !keys.length ? "If you lose this mailbox, you lose this account." : null;
+  const ties = accounts.ties(core.db, a.id);
+  // A provider that answers for the mailbox is the same way as the mailbox (R-BACK-2).
+  const apart = ties.filter((t) => !(t.vouched && t.email && a.email && accounts.normalEmail(t.email) === accounts.normalEmail(a.email)));
+  const only = (!kept || kept.common === 1) && !app && !keys.length;
+  const oneWay = !only ? null
+    : confirmed && !apart.length ? "If you lose this mailbox, you lose this account."
+    : !confirmed && ties.length === 1 ? `If you lose your ${title[ties[0]!.provider as Name]} account, you lose this account.` : null;
   return {
     done: {
       account: {
         user: a.id, ...(a.name ? { name: a.name } : {}), ...(a.email ? (confirmed ? { email: a.email } : { email_unconfirmed: a.email }) : {}),
-        password, passkeys: keys.map((k) => ({ id: k.id, label: k.label, added: k.addedAt })), authenticator: { on: !!app, second_step: !!app?.secondStep }, providers: [],
+        password, passkeys: keys.map((k) => ({ id: k.id, label: k.label, added: k.addedAt })), authenticator: { on: !!app, second_step: !!app?.secondStep }, providers: ties.map((t) => ({ provider: t.provider, added: t.addedAt, ...(t.email ? { email: t.email } : {}) })),
         ...(oneWay ? { only_way: oneWay } : {}),
         devices: lines(core.sessions.list(a.id), s.id).map((d) => ({ session: d.id, label: d.label, app: d.app, used: d.usedAt, current: d.id === s.id })),
         activity: activity.list(core.db, a.id).map((line) => ({ at: line.at, text: said[line.kind] ?? line.kind })),

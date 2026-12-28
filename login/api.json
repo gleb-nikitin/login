@@ -6924,7 +6924,7 @@
      },
      "why": {
       "type": "string",
-      "description": "With ask: code, when it follows a right password.",
+      "description": "With ask: code. common_password: after a right password. provider: the provider’s address has an account here.",
       "enum": [
        "common_password",
        "provider"
@@ -6952,7 +6952,7 @@
      },
      "email": {
       "type": "string",
-      "description": "With ask: email, an address to fill in, if the provider sent one."
+      "description": "With ask: email, an address to fill in, if the provider sent one. With ask: code and why: provider, the address the mail went to."
      }
     },
     "additionalProperties": false,

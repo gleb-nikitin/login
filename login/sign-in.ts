@@ -11,7 +11,8 @@ import * as passwords from "./passwords";
 import { limited, no, refusal, sentences, type Answer } from "./say";
 import type { Purpose } from "./mail-actions";
 import type { Kind, Proof, Session, Tokens } from "./sessions";
-import { changeAddress } from "./ways-in";
+import { offered, title, type Name as Provider } from "./providers";
+import { changeAddress, told as wayTold } from "./ways-in";
 
 /** A sign-in not finished in this time is over. */
 const life = 30 * 60_000;
@@ -43,16 +44,24 @@ type Given = {
   newPassword?: boolean;
   offer?: string;
   said?: string;
+  /** The provider's side of this sign-in (outside.ts). */
+  out?: Outside;
+  /** Whom the provider named. `known`: tied to the account before this sign-in. */
+  tie?: { provider: Provider; subject: string; email?: string; vouched: boolean; revoke?: string; known: boolean };
+  /** The "email" step of a new account was answered (R-NEW-4). */
+  emailAsked?: boolean;
+  name?: string;
 };
-type Intent = "sign-in" | "sign-up" | "reset" | "prove";
-type Row = {
+export type Outside = { provider: Provider; native: boolean; code?: string; theirs?: string };
+export type Intent = "sign-in" | "sign-up" | "reset" | "prove" | "connect";
+export type Row = {
   id: string; secret_digest: string; app: string; intent: Intent; session_id: string | null; device_id: string;
   account_id: string | null; email_enc: string | null; way: string; ask: string | null; given: string;
   utm_source: string | null; utm_medium: string | null; utm_campaign: string | null; utm_term: string | null; utm_content: string | null;
   referrer: string | null; expires_at: number; ended_at: number | null;
 };
 /** A row and the secret its app holds. */
-type Under = { row: Row; secret: string; given: Given; /** What the project's hook said of a new account, asked before the transaction. */ may?: boolean };
+export type Under = { row: Row; secret: string; given: Given; /** What the project's hook said of a new account, asked before the transaction. */ may?: boolean };
 
 export type Start = { intent: Intent; way: string; email?: string; account?: string; session?: string; source?: accounts.Source };
 
@@ -66,7 +75,7 @@ export const signUpOpen = async (core: Core, email: string): Promise<boolean> =>
 
 // --- the row -----------------------------------------------------------------
 
-function begin(core: Core, caller: Caller, s: Start): Under {
+export function begin(core: Core, caller: Caller, s: Start): Under {
   const { db, keys } = core;
   const id = db.newId("sin"), secret = `${id}.${randomToken()}`, source = s.source ?? {};
   db.run(`INSERT INTO sign_ins (id, secret_digest, app, version, intent, session_id, device_id, network_digest, account_id, email_enc,
@@ -80,28 +89,28 @@ function begin(core: Core, caller: Caller, s: Start): Under {
 }
 
 /** The sign-in under way behind a secret, from the app that began it. */
-function find(core: Core, caller: Caller, secret: string): Under | null {
+export function find(core: Core, caller: Caller, secret: string): Under | null {
   const row = core.db.get<Row>("SELECT * FROM sign_ins WHERE id = ? AND ended_at IS NULL AND expires_at > ?", secret.split(".")[0]!, core.db.now());
   if (!row || row.app !== caller.app.name || row.secret_digest !== core.keys.digest("sign-in", secret)) return null;
   return { row, secret, given: JSON.parse(row.given) as Given };
 }
 
-const emailOf = (core: Core, row: Row): string | undefined => {
+export const emailOf = (core: Core, row: Row): string | undefined => {
   if (row.account_id) return accounts.get(core.db, row.account_id)?.email ?? undefined;
   return row.email_enc ? core.keys.open("sign-in", row.email_enc) ?? undefined : undefined;
 };
 const sourceOf = (r: Row): accounts.Source => Object.fromEntries(
   (["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "referrer"] as const).flatMap((k) => (r[k] ? [[k, r[k]]] : [])));
 
-const keep = (core: Core, u: Under, ask: string | null) =>
+export const keep = (core: Core, u: Under, ask: string | null) =>
   core.db.run("UPDATE sign_ins SET given = ?, account_id = ?, ask = ? WHERE id = ?", JSON.stringify(u.given), u.row.account_id, ask, u.row.id);
-const finish = (core: Core, u: Under, end: "done" | "refused") =>
+export const finish = (core: Core, u: Under, end: "done" | "refused") =>
   core.db.run(`UPDATE sign_ins SET ended_at = ?, "end" = ?, given = ?, account_id = ? WHERE id = ?`,
     core.db.now(), end, JSON.stringify(u.given), u.row.account_id, u.row.id);
 const refused = (core: Core, u: Under, answer: Answer): Answer => (finish(core, u, "refused"), answer);
 
 /** The next step. An app too old to have it starts nothing (R-APP-8). */
-function ask(core: Core, caller: Caller, u: Under, step: string, more: { why?: string } = {}): Answer {
+function ask(core: Core, caller: Caller, u: Under, step: string, more: { why?: string; email?: string } = {}): Answer {
   if (caller.version < 1) return refused(core, u, refusal("update_app"));
   u.row.ask = step;
   keep(core, u, step);
@@ -111,18 +120,31 @@ function ask(core: Core, caller: Caller, u: Under, step: string, more: { why?: s
 // --- the table of spec §3.1 --------------------------------------------------
 
 /** What happens next for this sign-in, in the one order (R-IN-1). Inside the caller's transaction. */
-function proceed(core: Core, caller: Caller, u: Under): Answer {
+export function proceed(core: Core, caller: Caller, u: Under): Answer {
   const { db } = core, { row, given } = u;
-  let account = row.account_id ? accounts.get(db, row.account_id) : accounts.byEmail(db, emailOf(core, row) ?? "");
+  const tie = given.tie, typed = emailOf(core, row) ?? "";
+  // An address opens an account only where this sign-in proved the mailbox: a mailed code, or the provider's own (R-IN-5).
+  const proved = !!given.mail || vouchedFor(tie, typed);
+  let account = row.account_id ? accounts.get(db, row.account_id) : !tie || proved ? accounts.byEmail(db, typed) : null;
 
-  // 1. No account yet: only the mailbox gets this far.
+  // 1. No account yet: only the mailbox or a provider gets this far.
   if (!account) {
-    if (!given.mail) return refused(core, u, refusal("refused"));
+    if (!given.mail && !tie) return refused(core, u, refusal("refused"));
+    // An address that has an account, not vouched for: one code to it, and typing it ties the provider (R-IN-5, R-NEW-4).
+    if (tie && typed && !proved && accounts.byEmail(db, typed)) {
+      const slow = mayMail(core, caller, typed);
+      if (slow) return slow;
+      sendCode(core, caller, u, typed, "tie");
+      return ask(core, caller, u, "code", { why: "provider", email: typed });
+    }
     if (!core.settings.signUp || u.may === false) return refused(core, u, refusal("closed_signup"));
-    if (row.intent !== "sign-up") return ask(core, caller, u, "create");
-    const made = makeAccount(core, caller, u);
+    // A new account through a provider asks for an email first, as a second way in (R-NEW-4).
+    if (tie && !given.emailAsked && !given.mail) return ask(core, caller, u, "email", typed ? { email: typed } : {});
+    if (!tie && row.intent !== "sign-up") return ask(core, caller, u, "create");
+    const made = makeAccount(core, caller, u, given.name);
     if (typeof made !== "string") return made;
     account = accounts.get(db, made)!;
+    if (account.email && account.confirmedAt === null) given.offer = "confirm_email";
   }
   row.account_id = account.id;
 
@@ -131,12 +153,13 @@ function proceed(core: Core, caller: Caller, u: Under): Answer {
   if (account.deleteAt !== null && account.deleteAt <= db.now()) return refused(core, u, refusal("deleted"));
 
   // 3. An address nobody confirmed, and the mailbox is proved now, on a device not signed in to the account (R-NEW-3).
-  if (account.confirmedAt === null && given.mail) {
+  if (account.confirmedAt === null && (given.mail || vouchedFor(tie, account.email))) {
     if (given.earlier) {
-      if (!given.password && !given.passkey) return ask(core, caller, u, "earlier_way");
+      if (!given.password && !given.passkey && !tie?.known) return ask(core, caller, u, "earlier_way");
     } else if (account.cleanOnProof) {
       accounts.startClean(db, account.id, "system");
       given.clean = true;
+      if (tie) tie.known = false;
     } else if (!core.sessions.onDevice(account.id, row.device_id)) {
       if (account.firstInAt !== null) return ask(core, caller, u, "whose");
       given.offer = "new_password";
@@ -148,7 +171,7 @@ function proceed(core: Core, caller: Caller, u: Under): Answer {
 
   // 4. The second step, for whoever turned it on (R-IN-2). A mailed code always gets in without it.
   const app = authenticator.of(db, account.id);
-  if (app?.secondStep && given.password && !given.mail && !given.app && !given.passkey) return ask(core, caller, u, "second_step");
+  if (app?.secondStep && (given.password || tie) && !given.mail && !given.app && !given.passkey) return ask(core, caller, u, "second_step");
 
   // 5. A common password on an unknown device also needs a mailed code (R-IN-2).
   if (given.password && given.common && !given.mail && !given.passkey && !app?.secondStep && account.confirmedAt !== null && !core.limits.isKnown(row.device_id, account.id)) {
@@ -165,15 +188,19 @@ function proceed(core: Core, caller: Caller, u: Under): Answer {
   if ((row.intent === "reset" || given.clean) && !given.newPassword) return ask(core, caller, u, "new_password");
 
   // 9. Done.
+  const first = account.firstInAt === null;
   const proof: Proof = {
-    ...(given.password ? { password: true } : {}), ...(given.mail ? { mail: true } : {}), ...(given.app && app ? { app: app.addedAt } : {}), ...(given.passkey ? { passkey: given.passkey } : {}),
+    ...(given.password ? { password: true } : {}), ...(given.mail ? { mail: true } : {}), ...(tie ? { provider: true } : {}), ...(given.app && app ? { app: app.addedAt } : {}), ...(given.passkey ? { passkey: given.passkey } : {}),
   };
+  if (tie && !tie.known) {
+    if (accounts.addTie(db, { ...tie, account: account.id }) && !first) wayTold(core, account, "provider-added", `${title[tie.provider]} was connected`);
+  } else if (tie?.revoke) accounts.keepRevoke(db, tie.provider, tie.subject, tie.revoke);
   if (row.intent === "prove") {
     core.sessions.proved(row.session_id!, account.id, proof);
     finish(core, u, "done");
     return { done: { proved: row.session_id! } };
   }
-  const newDevice = !core.limits.isKnown(row.device_id, account.id), first = account.firstInAt === null;
+  const newDevice = !core.limits.isKnown(row.device_id, account.id);
   const made = core.sessions.start({
     account: account.id, app: caller.app.name, kind: kindOf(caller), device: row.device_id, label: caller.label, way: row.way,
     version: caller.version, proof,
@@ -185,14 +212,21 @@ function proceed(core: Core, caller: Caller, u: Under): Answer {
   if (newDevice && !first && account.email)
     core.outbox.queue({ letter: "new-device", to: account.email, data: { label: caller.label }, expiresAt: db.now() + 24 * 60 * 60_000 });
   finish(core, u, "done");
+  // The confirmation mail goes by itself (R-NEW-1).
+  if (given.offer === "confirm_email" && given.tie) sendConfirm(core, caller, account.id, account.email!, made.id);
   return { done: { session: sessionAnswer(account, made.id, row.way, made, given) } };
 }
+
+/** The provider answers for this address. */
+export const vouchedFor = (tie: Given["tie"], email: string | null | undefined): boolean =>
+  !!tie?.vouched && !!tie.email && !!email && accounts.normalEmail(tie.email) === accounts.normalEmail(email);
 
 function makeAccount(core: Core, caller: Caller, u: Under, name?: string): string | Answer {
   const slow = core.limits.newAccount(from(core, caller, undefined));
   if (slow) return limited(slow);
-  const email = emailOf(core, u.row)!;
-  const id = accounts.create(core.db, { email, app: caller.app.name, way: u.row.way, name, confirmed: true, source: sourceOf(u.row) });
+  const email = emailOf(core, u.row) ?? null;
+  const confirmed = !!u.given.mail || vouchedFor(u.given.tie, email);
+  const id = accounts.create(core.db, { email, app: caller.app.name, way: u.row.way, name, confirmed, source: sourceOf(u.row) });
   if (!id) return refusal("taken", "email");
   u.row.account_id = id;
   return id;
@@ -229,10 +263,11 @@ export function fromPass(core: Core, caller: Caller, source: Session, browser: s
 
 /** One mailed code and link for a sign-in under way. The same work for a known and an unknown address (R-IN-3). */
 function sendCode(core: Core, caller: Caller, u: Under, email: string, purpose: Purpose, why?: "common"): void {
+  const provider = u.given.tie?.provider;
   const made = core.mails.create({ purpose, email, app: caller.app.name, device: caller.device, signIn: u.row.id });
   core.outbox.queue({
     letter: "code", to: email, action: made.id, expiresAt: core.db.now() + core.limits.of.mailLife[purpose],
-    data: { token: made.token, code: made.code, purpose, app: caller.app.name, ...(why ? { why } : {}) },
+    data: { token: made.token, code: made.code, purpose, app: caller.app.name, ...(why ? { why } : {}), ...(provider ? { provider } : {}) },
   });
 }
 
@@ -262,7 +297,8 @@ export async function requestCode(
   const intent: Intent = u ? u.row.intent : body.purpose ?? "sign-in";
   return core.db.tx(() => {
     u ??= begin(core, caller, { intent, way: "mail", email: email!.trim(), source: body.source });
-    sendCode(core, caller, u, email!.trim(), intent === "sign-up" ? "create" : intent === "reset" ? "reset" : "sign-in");
+    // A mail that connects a provider says so, the second one too.
+    sendCode(core, caller, u, email!.trim(), u.given.tie ? "tie" : intent === "sign-up" ? "create" : intent === "reset" ? "reset" : "sign-in");
     return ask(core, caller, u, "code");
   });
 }
@@ -426,13 +462,15 @@ export async function create(core: Core, caller: Caller, body: { signIn: string;
 export async function whose(core: Core, caller: Caller, body: { signIn: string; mine: boolean }): Promise<Answer> {
   return core.db.tx(() => {
     const u = find(core, caller, body.signIn);
-    if (!u || u.row.ask !== "whose" || !u.given.mail) return refusal("link_over");
+    if (!u || u.row.ask !== "whose") return refusal("link_over");
     const id = u.row.account_id!;
     if (body.mine) u.given.earlier = true;
     else {
       accounts.startClean(core.db, id, "user");
       accounts.confirm(core.db, id);
       u.given.clean = true;
+      // What was connected went with the clean start; the one used now is tied again.
+      if (u.given.tie) u.given.tie.known = false;
     }
     return proceed(core, caller, u);
   });
@@ -500,7 +538,7 @@ function wrongCode(core: Core, caller: Caller, email: string, account: accounts.
 export async function secondStep(core: Core, caller: Caller, body: { signIn: string; code: string }): Promise<Answer> {
   const u = find(core, caller, body.signIn);
   // A mailed code asked for instead does not take this step away.
-  if (!u || !u.given.password || u.given.mail || (u.row.intent === "prove" && caller.session?.id !== u.row.session_id)) return refusal("link_over", "code");
+  if (!u || !(u.given.password || u.given.tie) || u.given.mail || (u.row.intent === "prove" && caller.session?.id !== u.row.session_id)) return refusal("link_over", "code");
   const account = accounts.get(core.db, u.row.account_id!)!;
   const email = account.email ?? account.id;
   const taken = core.limits.take("second-step", email, from(core, caller, account.id));
@@ -607,9 +645,12 @@ export async function prove(core: Core, caller: Caller): Promise<Answer> {
   const s = caller.session!;
   return core.db.tx(() => {
     const u = begin(core, caller, { intent: "prove", way: "password", account: s.account, session: s.id });
+    const email = accounts.get(core.db, s.account)!.email;
+    const tied = offered(core.settings.providers, caller.app).filter((p) => accounts.ties(core.db, s.account).some((t) => t.provider === p));
     const ways = [
-      ...(passwords.of(core.db, s.account) ? [{ id: "password", group: 1 }] : []), { id: "mail", group: 1 },
+      ...(passwords.of(core.db, s.account) ? [{ id: "password", group: 1 }] : []), ...(email ? [{ id: "mail", group: 1 }] : []),
       ...(passkeys.usable(caller.app) && passkeys.count(core.db, s.account) ? [{ id: "passkey", group: 2 }] : []),
+      ...tied.map((id) => ({ id, group: 3 })),
     ];
     return { done: { signIn: u.secret, ways } };
   });
@@ -673,6 +714,24 @@ export async function changePassword(core: Core, caller: Caller, body: { passwor
 }
 
 export async function ways(core: Core, caller: Caller): Promise<Answer> {
-  const list = [{ id: "password", group: 1 }, { id: "mail", group: 1 }, ...(passkeys.usable(caller.app) ? [{ id: "passkey", group: 2 }] : [])];
+  const list = [{ id: "password", group: 1 }, { id: "mail", group: 1 }, ...(passkeys.usable(caller.app) ? [{ id: "passkey", group: 2 }] : []),
+    ...offered(core.settings.providers, caller.app).map((id) => ({ id, group: 3 }))];
   return { done: { ways: list, signUp: core.settings.signUp, hints: hints(), brand: core.settings.company } };
 }
+
+// --- what a provider's sign-in keeps on the row (outside.ts) ------------------
+
+export function setOutside(core: Core, id: string, o: { provider: string; nonce: string | null; challenge?: string; returnTo?: string }): void {
+  core.db.run("UPDATE sign_ins SET provider = ?, nonce_digest = ?, challenge = ?, return_to = ? WHERE id = ?",
+    o.provider, o.nonce, o.challenge ?? null, o.returnTo ?? null, id);
+}
+/** The one request this nonce was given for has been answered. false: it already was. */
+export const spendNonce = (core: Core, id: string): boolean => core.db.run("UPDATE sign_ins SET nonce_digest = NULL WHERE id = ? AND nonce_digest IS NOT NULL", id) === 1;
+/** An open sign-in that a provider is expected to answer. */
+export const waiting = (core: Core, id: string) =>
+  core.db.get<Row & { provider: string | null; nonce_digest: string | null; challenge: string | null; return_to: string | null }>(
+    "SELECT * FROM sign_ins WHERE id = ? AND ended_at IS NULL AND expires_at > ?", id, core.db.now());
+export const setEmail = (core: Core, u: Under, email: string | null): void => {
+  u.row.email_enc = email === null ? null : core.keys.seal("sign-in", email);
+  core.db.run("UPDATE sign_ins SET email_enc = ? WHERE id = ?", u.row.email_enc, u.row.id);
+};

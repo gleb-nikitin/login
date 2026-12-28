@@ -12,6 +12,7 @@ import { createLogin } from "../index";
 import type { Letter } from "../mail";
 import { createWebKit } from "../web";
 import { minute } from "./support";
+import type { standIn } from "./provider-stand";
 
 export const HOST = "https://app.company.com", LOGIN = "https://login.company.com", PHOTOS = "https://photos.company.com", FILES = "http://127.0.0.1:4703";
 export const GALLERY = "https://gallery.company.com", SHOP = "https://shop.company.de";
@@ -157,7 +158,7 @@ export function browser(sites: Record<string, Handle>, kind: { drops?: boolean }
   return { send, post, jar, asks, joined, visit };
 }
 
-export async function world(options: { home?: string; more?: boolean; onChange?: (change: { kind: string; user: string }) => void } = { home: "/" }) {
+export async function world(options: { home?: string; more?: boolean; onChange?: (change: { kind: string; user: string }) => void; providers?: ReturnType<typeof standIn> } = { home: "/" }) {
   const dir = mkdtempSync(join(tmpdir(), "login-web-"));
   let at = Date.UTC(2026, 0, 1);
   const clock = { now: () => at, wait: (ms: number) => void (at += ms) };
@@ -174,7 +175,9 @@ export async function world(options: { home?: string; more?: boolean; onChange?:
       { name: "files", kind: "linux", returns: [`${FILES}/mail-link`] },
       ...(options.more ? [{ name: "gallery", kind: "web" as const, address: GALLERY, key: keys.gallery }, { name: "shop", kind: "web" as const, address: SHOP, key: keys.shop }] : []),
     ],
-  }, { sendMail: async (letter) => void mails.push(letter) }, { now: clock.now, timer: false, home: options.home });
+    providers: options.providers?.settings,
+  }, { sendMail: async (letter) => void mails.push(letter) }, { now: clock.now, timer: false, home: options.home, providers: options.providers && { fetch: options.providers.fetch } });
+  if (options.providers) options.providers.clock = clock.now;
   let login = await make();
   /** A backup, then later the server is stopped and that backup put back. */
   const restoreFrom = async (between: () => Promise<void> = async () => {}) => {

@@ -12,6 +12,7 @@ import * as web from "./web-calls";
 import * as browser from "./browser";
 import * as server from "./server";
 import * as signIn from "./sign-in";
+import * as outside from "./outside";
 import * as waysIn from "./ways-in";
 import type { App } from "./settings";
 import { parseCookies } from "./web/kit";
@@ -59,6 +60,12 @@ const calls: Record<string, Call> = {
   "/api/account/email": { needs: "session", run: ({ core, caller, body }) => waysIn.newAddress(core, caller, body) },
   "/api/account/email/code": { needs: "session", run: ({ core, caller, body }) => waysIn.newAddressCode(core, caller, body) },
   "/api/undo": { run: ({ core, body }) => waysIn.undo(core, body) },
+  "/api/provider/start": { run: ({ core, caller, body }) => outside.start(core, caller, body) },
+  "/api/provider/token": { mails: true, run: ({ core, caller, body }) => outside.token(core, caller, body) },
+  "/api/provider/return": { mails: true, run: ({ core, caller, body }) => outside.returned(core, caller, body) },
+  "/api/sign-in/email": { mails: true, run: ({ core, caller, body }) => outside.email(core, caller, body) },
+  "/api/account/provider/connect": { needs: "session", run: ({ core, caller, body }) => outside.connect(core, caller, body) },
+  "/api/account/provider/remove": { needs: "session", run: ({ core, caller, body }) => outside.remove(core, caller, body) },
   "/api/account/secure": { needs: "session", run: ({ core, caller }) => waysIn.secure(core, caller) },
   "/api/account/close": { needs: "session", run: ({ core, caller }) => waysIn.close(core, caller) },
   "/api/web/pass": { needs: "session", run: ({ core, caller, body }) => web.pass(core, caller, body) },
@@ -77,6 +84,7 @@ const pageCalls: Record<string, { from: "app" | "login"; run: (core: Core, page:
   "/api/web/browser/ask": { from: "app", run: web.ask },
   "/api/web/browser/set": { from: "app", run: web.set },
   "/api/web/trip/open": { from: "login", run: web.tripOpen },
+  "/api/provider/answer": { from: "login", run: (core, _, body) => outside.answer(core, body) },
 };
 
 // --- the contract's own shapes ----------------------------------------------

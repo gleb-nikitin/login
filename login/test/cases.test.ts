@@ -14,9 +14,11 @@ import * as passwords from "../passwords";
 import { usedApp } from "../sessions";
 import type { App, Settings } from "../settings";
 import { passkeyDevice } from "./passkey-device";
+import { standIn } from "./provider-stand";
+import { challengeOf } from "../providers";
 
 /** The phases that are built. */
-const built = [1, 3, 4];
+const built = [1, 3, 4, 5];
 
 type Given = { email: string; password?: string; confirmed?: boolean; signedIn?: boolean; deleted?: boolean; apps?: string[]; authenticator?: boolean; secondStep?: boolean };
 type Step = {
@@ -26,6 +28,7 @@ type Step = {
 };
 type Case = { id: string; phase: number; given: { accounts?: Given[]; apps?: string[]; settings?: Partial<Settings> }; steps: Step[] };
 
+const stand = standIn(), appReturn = "https://company.com/back", verifier = "v".repeat(43);
 const webKey = (name: string) => `${name}-`.padEnd(40, "k");
 let close: (() => Promise<void>) | undefined;
 afterEach(async () => {
@@ -40,12 +43,12 @@ async function world(given: Case["given"]) {
   let at = Date.UTC(2026, 0, 1);
   const clock = { now: () => at, wait: (ms: number) => void (at += ms) };
   const apps: App[] = [
-    { name: "phone", kind: "ios" },
+    { name: "phone", kind: "ios", returns: [appReturn] },
     ...(given.apps ?? ["web"]).map((name): App => ({ name, kind: "web", address: `https://${name}.company.com`, key: webKey(name) })),
   ];
   const settings: Settings = {
     company: "Company", contact: "help@company.com", domain: "company.com", loginHost: "login.company.com", proxy: "x-forwarded-for",
-    folder: join(dir, "data"), secretFile: secret, backupFolder: join(dir, "away"), backupMinutes: 1e9, apps, ...given.settings,
+    folder: join(dir, "data"), secretFile: secret, backupFolder: join(dir, "away"), backupMinutes: 1e9, apps, providers: stand.settings, ...given.settings,
   };
 
   // What exists before the case begins.
@@ -72,7 +75,8 @@ async function world(given: Case["given"]) {
   db.close();
 
   const mails: Letter[] = [];
-  const login: Login = await createLogin(settings, { sendMail: async (letter) => void mails.push(letter) }, { now: clock.now, timer: false });
+  stand.clock = clock.now;
+  const login: Login = await createLogin(settings, { sendMail: async (letter) => void mails.push(letter) }, { now: clock.now, timer: false, providers: { fetch: stand.fetch } });
   close = async () => {
     await login.stop();
     rmSync(dir, { recursive: true, force: true });
@@ -92,6 +96,8 @@ for (const c of (file.cases as unknown as Case[]).filter((c) => built.includes(c
       // Its one passkey, and the options the login sent last.
       const passkey = passkeyDevice();
       let options: Parameters<typeof passkey.sign>[0] | undefined;
+      // What the last start of a provider sign-in asked for.
+      let asked: { nonce?: string; url?: string } = {};
       const newest = (to: string) => {
         const found = w.mails.findLast((m) => m.to.toLowerCase() === to.toLowerCase());
         if (!found) throw new Error(`no mail to ${to}`);
@@ -104,10 +110,16 @@ for (const c of (file.cases as unknown as Case[]).filter((c) => built.includes(c
         if (name === "wrongcode") return String((Number(codeOf(newest(to!))) + 1) % 1e8).padStart(8, "0");
         if (name === "link") return newest(to!).text.match(/#(\S+)/)![1]!;
         if (name === "n") return String(n);
+        if (name === "google" && to) return stand.token("google", "phone.apps.google", asked.nonce!, to);
+        if (name === "return") return appReturn;
+        if (name === "verifier") return verifier;
+        if (name === "challenge") return challengeOf(verifier);
         return saved[name] ?? all;
       });
       const filled = <T>(value: T, n: number): T => JSON.parse(JSON.stringify(value ?? null), (_, v) => {
         // The case's own phone app signs as the company's domain.
+        const through = typeof v === "string" ? v.match(/^\{facebook:(.+)\}$/) : null;
+        if (through) return stand.back(asked.url!, through[1]!);
         if (v === "{passkey:new}") return passkey.create(options!, "https://company.com");
         if (v === "{passkey:sign}") return passkey.sign(options!, "https://company.com");
         if (v === "{passkey:id}") return passkey.id;
@@ -159,6 +171,8 @@ for (const c of (file.cases as unknown as Case[]).filter((c) => built.includes(c
           cookie = response!.headers.get("set-cookie")?.split(";")[0] ?? cookie;
           const made = (answer.done as { secret?: string } | undefined)?.secret;
           options = (answer.done as { options?: typeof options } | undefined)?.options ?? options;
+          const started = answer.done as { nonce?: string; url?: string } | undefined;
+          if (step.call!.includes("provider") && (started?.nonce || started?.url)) asked = started;
           if (made) for (const a of c.given.accounts ?? []) w.totps[a.email] = made;
           match(answer, filled(step.answer, n), `step ${index} ${step.call}: ${JSON.stringify(answer)}`);
           for (const [name, path] of Object.entries(step.save ?? {}))

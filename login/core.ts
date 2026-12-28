@@ -5,11 +5,16 @@ import type { LimitBook } from "./limits";
 import type { MailActions } from "./mail-actions";
 import type { Outbox } from "./mail";
 import type { Session, Sessions } from "./sessions";
+import type { Reach } from "./providers";
 import type { App, Checked, Hooks } from "./settings";
 
 export type Core = {
   db: Db; keys: Keys; settings: Checked; hooks: Hooks;
   sessions: Sessions; limits: LimitBook; mails: MailActions; outbox: Outbox;
+  /** How the providers are reached. */
+  reach: Reach;
+  /** A mail that the operators have to read, one of each kind an hour. */
+  warn: (letter: string, data?: Record<string, string>) => void;
 };
 
 export type Caller = {

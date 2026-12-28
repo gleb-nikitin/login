@@ -31,7 +31,7 @@ const say = (place, text, again) => {
   const back = document.createElement("a");
   back.className = "button back";
   // The login's own page knows the app's address; an app's page is already there.
-  back.href = `${document.querySelector("[data-jump]")?.dataset.home ?? ""}/sign-in`;
+  back.href = `${document.querySelector("[data-home]")?.dataset.home ?? ""}/sign-in`;
   back.textContent = "‹ Back to sign in";
   place.append(back);
 };
@@ -64,6 +64,18 @@ function question(place, from, to, answer) {
   place.className = "stack";
   place.append(heading, both);
 }
+
+// Back from Google, Apple or Facebook: the login takes the answer and sends the browser back to whoever asked.
+const provider = document.querySelector("[data-provider]");
+if (provider) {
+  history.replaceState(null, "", location.pathname);
+  json("/api/provider/answer", { params: JSON.parse(provider.dataset.params) }, "same-origin")
+    .then((answer) => (answer.done ? location.replace(answer.done.url) : say(provider, answer.say)))
+    .catch(() => say(provider, "Something went wrong. Go back and try again."));
+}
+
+// The web app's own page back from there: the code goes on as this page's form.
+document.querySelector("[data-send]")?.requestSubmit();
 
 // The login's own page on the way to another listed domain.
 const jump = document.querySelector("[data-jump]");
