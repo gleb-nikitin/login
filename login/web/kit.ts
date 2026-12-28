@@ -121,7 +121,7 @@ const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(
 const PAGES = new Set([
   "/sign-in", "/sign-up", "/create-account", "/forgot", "/check-mail", "/code", "/resend", "/waiting", "/continue", "/create", "/whose",
   "/earlier", "/new-password", "/mail-link", "/account", "/account/name", "/account/confirm", "/account/confirm/code", "/account/password",
-  "/account/devices/end", "/account/authenticator", "/second-step", "/authenticator", "/prove", "/sign-out", "/login-pass", "/login-join", "/login-trip", "/login-config",
+  "/account/devices/end", "/account/authenticator", "/account/passkey", "/passkey", "/second-step", "/authenticator", "/prove", "/sign-out", "/login-pass", "/login-join", "/login-trip", "/login-config",
 ]);
 
 /** The script and the style the pages use, all from this server. */
@@ -340,6 +340,8 @@ export function webPages(port: Port) {
       return json({ next: next === port.home ? "/sign-in" : `/sign-in?next=${encodeURIComponent(next)}` });
     }
 
+    const offersPasskey = (ways: Answer) => "done" in ways && (ways.done.ways as { id: string }[]).some((w) => w.id === "passkey");
+
     // --- the two forms ---
     // What the first visit brought wins, if the project kept it; else what this address carries.
     const sourceFrom = (params: URLSearchParams) => unpack<Record<string, string>>(jar[COOKIE.source]) ?? tagsOf(req, params, own);
@@ -353,7 +355,7 @@ export function webPages(port: Port) {
       // Named only when the form is shown, so that views are counted apart from a submit's lookups.
       const ways = await call("/api/ways", side ? { side } : {});
       return {
-        token: formToken, query: query(), source: sourceFrom(params),
+        token: formToken, query: query(), source: sourceFrom(params), passkey: offersPasskey(ways),
         signUp: "done" in ways ? ways.done.signUp !== false : true,
       };
     };
@@ -478,7 +480,7 @@ export function webPages(port: Port) {
     }
     if (path === "/earlier") {
       if (!step.signIn) return signInAgain();
-      const o = { token: formToken, email: step.email ?? "" };
+      const o = { token: formToken, email: step.email ?? "", passkey: offersPasskey(await call("/api/ways", {})) };
       if (get) return html(view.earlierWay(look, o));
       const answer = await call("/api/sign-in/password", { signIn: step.signIn, password: val("password") });
       const to = await lead(answer, step);
@@ -531,6 +533,42 @@ export function webPages(port: Port) {
       return html(view.byApp(look, { ...o, ...(no?.field === "email" ? { emailError: no.say } : { error: no?.say }) }), no?.no === "limit" ? 429 : 422);
     }
 
+    // --- passkeys: the script's requests, one to begin and one with what the system answered ---
+    if (path === "/passkey") {
+      if (get) return go(held ? "/account" : "/sign-in");
+      const what = val("do"), options = (answer: Answer) => ("done" in answer ? json({ options: answer.done.options as object }) : null);
+      const said = (answer: Answer) => json({ say: !("no" in answer) ? "Something went wrong. Try again." : answer.no === "link_over" ? "That took too long. Try again." : answer.say });
+      let credential: object | undefined;
+      try {
+        credential = val("credential") ? (JSON.parse(val("credential")) as object) : undefined;
+      } catch {
+        return said({ no: "invalid", say: "Something went wrong. Try again." });
+      }
+      if (what === "add-begin" || what === "add") {
+        // For the account the page showed, and only while it is the one signed in (R-SES-9).
+        if (!held || val("as") !== held.user) return json({ next: "/account" });
+        const answer = what === "add-begin" ? await call("/api/account/passkey/options", {}) : await call("/api/account/passkey/add", { credential: credential ?? {} });
+        if ("ask" in answer && answer.ask === "fresh_proof") return json({ next: "/prove" });
+        if (what === "add-begin") return options(answer) ?? said(answer);
+        if (!("done" in answer)) return said(answer);
+        say("Passkey added.");
+        return json({ next: "/account" });
+      }
+      if (what === "begin") {
+        const under = val("kind") === "step" ? step.signIn : undefined;
+        if (val("kind") === "step" && !under) return json({ next: "/sign-in" });
+        const answer = await call("/api/passkey/options", under ? { signIn: under } : {});
+        if (!("done" in answer)) return said(answer);
+        const next = safeNext(url.searchParams.get("next")) ?? step.next;
+        keepStep(under ? step : { signIn: answer.done.signIn as string, purpose: "sign-in", next });
+        return options(answer)!;
+      }
+      if (!step.signIn) return json({ next: "/sign-in" });
+      const answer = await call("/api/passkey/verify", { signIn: step.signIn, credential: credential ?? {} });
+      const to = await lead(answer, step);
+      return to ? json({ next: to }) : said(answer);
+    }
+
     // --- the account ---
     if (path === "/sign-out") {
       if (get) return go("/account");
@@ -562,7 +600,8 @@ export function webPages(port: Port) {
       const answer = await call("/api/account", {});
       // Only an ended sign-in leads back to the form. A login that can't be reached is said, with a way to try again.
       if (!("done" in answer)) return "no" in answer && ENDED.has(answer.no) ? signInAgain() : html(view.unavailable(look), 503);
-      return html(view.account(look, { token: formToken, a: answer.done.account as view.AccountView, home: port.home, notice: note, ...more }), status);
+      const passkeys = offersPasskey(await call("/api/ways", {}));
+      return html(view.account(look, { token: formToken, a: answer.done.account as view.AccountView, home: port.home, passkeys, notice: note, ...more }), status);
     };
 
     if (path === "/account") return account();
@@ -573,13 +612,13 @@ export function webPages(port: Port) {
         const answer = await call("/api/account/prove", {});
         if (!("done" in answer)) return null;
         const ways = answer.done.ways as { id: string }[];
-        return { signIn: answer.done.signIn as string, password: ways.some((w) => w.id === "password") };
+        return { signIn: answer.done.signIn as string, password: ways.some((w) => w.id === "password"), passkey: offersPasskey(answer) };
       };
       if (get) {
         const begun = await begin();
         if (!begun) return signInAgain();
         keepStep({ signIn: begun.signIn, purpose: "prove", email });
-        return html(view.prove(look, { ...o, password: begun.password }));
+        return html(view.prove(look, { ...o, password: begun.password, passkey: begun.passkey }));
       }
       if (!step.signIn || step.purpose !== "prove") return go("/prove");
       const answer = val("mail")
@@ -616,6 +655,12 @@ export function webPages(port: Port) {
       // The account screen may not open just now, so a failure is said on a page of its own.
       if (!("done" in answer)) return html(view.stillIn(look, refusalOf(answer)?.say ?? "Try again."), 503);
       say("Signed out on that device.");
+      return go("/account");
+    }
+    if (path === "/account/passkey") {
+      const answer = await call("/api/account/passkey/remove", { id: val("id") });
+      if ("ask" in answer && answer.ask === "fresh_proof") return go("/prove");
+      say("done" in answer ? "The passkey is removed." : refusalOf(answer)?.say ?? "Try again.");
       return go("/account");
     }
     if (path === "/account/authenticator") {

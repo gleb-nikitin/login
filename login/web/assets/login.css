@@ -48,8 +48,10 @@ a { color: var(--accent); }
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 /* The list of ways: one height, one alignment, the mark then the name. */
 .ways { display: flex; flex-direction: column; gap: .5rem; }
-.ways label { justify-content: flex-start; gap: var(--gap); position: relative; padding-inline: var(--gap); min-height: 3rem; }
+.ways label, .ways button { justify-content: flex-start; gap: var(--gap); position: relative; padding-inline: var(--gap); min-height: 3rem; }
 .ways small { font: inherit; }
+.ways .message { min-height: 0; }
+.ways .apart { margin-top: .5rem; }
 .ways span { min-width: 0; overflow-wrap: anywhere; text-align: left; }
 .icon, .reveal-button svg { flex: none; width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .ways input { position: absolute; right: var(--gap); margin: 0; }
@@ -69,7 +71,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 @media (max-width: 400px) {
   .wrap { padding-inline: .5rem; }
   .card { padding: 1rem .75rem; }
-  .ways label { gap: .5rem; padding-inline: .5rem; }
+  .ways label, .ways button { gap: .5rem; padding-inline: .5rem; }
 }
 [data-for] { display: none; }
 form:has([value=password]:checked) [data-for~=password], form:has([value=link]:checked) [data-for~=link] { display: block; }

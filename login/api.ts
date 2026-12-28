@@ -23,7 +23,7 @@ type Asks = { core: Core; caller: Caller; body: Body; withKey: boolean };
 type Call = { needs?: "key" | "session"; run: (a: Asks) => Answer | Promise<Answer>; mails?: boolean };
 
 const calls: Record<string, Call> = {
-  "/api/ways": { run: ({ core }) => signIn.ways(core) },
+  "/api/ways": { run: ({ core, caller }) => signIn.ways(core, caller) },
   "/api/sign-up": { mails: true, run: ({ core, caller, body }) => signIn.signUp(core, caller, body) },
   "/api/sign-in/password": { mails: true, run: ({ core, caller, body }) => signIn.password(core, caller, body) },
   "/api/sign-in/code": { mails: true, run: ({ core, caller, body }) => signIn.requestCode(core, caller, body) },
@@ -34,6 +34,8 @@ const calls: Record<string, Call> = {
   "/api/sign-in/second-step": { run: ({ core, caller, body }) => signIn.secondStep(core, caller, body) },
   "/api/authenticator/sign-in": { run: ({ core, caller, body }) => signIn.authenticatorSignIn(core, caller, body) },
   "/api/sign-in/new-password": { run: ({ core, caller, body }) => signIn.newPassword(core, caller, body) },
+  "/api/passkey/options": { run: ({ core, caller, body }) => signIn.passkeyOptions(core, caller, body) },
+  "/api/passkey/verify": { run: ({ core, caller, body }) => signIn.passkeyVerify(core, caller, body) },
   "/api/refresh": { run: ({ core, caller, body }) => signIn.refresh(core, caller, body) },
   "/api/sign-out": { run: ({ core, caller, body, withKey }) => server.signOut(core, caller, body, withKey) },
   "/api/who": { needs: "key", run: ({ core, body }) => server.who(core, body) },
@@ -50,6 +52,9 @@ const calls: Record<string, Call> = {
   "/api/account/authenticator/confirm": { needs: "session", run: ({ core, caller, body }) => waysIn.confirmApp(core, caller, body) },
   "/api/account/authenticator/second-step": { needs: "session", run: ({ core, caller, body }) => waysIn.secondStep(core, caller, body) },
   "/api/account/authenticator/remove": { needs: "session", run: ({ core, caller }) => waysIn.removeApp(core, caller) },
+  "/api/account/passkey/options": { needs: "session", run: ({ core, caller }) => waysIn.passkeyOptions(core, caller) },
+  "/api/account/passkey/add": { needs: "session", run: ({ core, caller, body }) => waysIn.addPasskey(core, caller, body) },
+  "/api/account/passkey/remove": { needs: "session", run: ({ core, caller, body }) => waysIn.removePasskey(core, caller, body) },
   "/api/web/pass": { needs: "session", run: ({ core, caller, body }) => web.pass(core, caller, body) },
   "/api/web/pass/take": { needs: "key", run: ({ core, caller, body }) => web.take(core, caller, body) },
   "/api/web/pass/answer": { needs: "key", run: ({ core, caller, body }) => web.answer(core, caller, body) },

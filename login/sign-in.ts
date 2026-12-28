@@ -6,6 +6,7 @@ import type { Core, Caller } from "./core";
 import type { Db } from "./db";
 import { randomToken } from "./db/keys";
 import { hints, warnings } from "./hints";
+import * as passkeys from "./passkeys";
 import * as passwords from "./passwords";
 import { limited, no, refusal, sentences, type Answer } from "./say";
 import type { Purpose } from "./mail-actions";
@@ -25,6 +26,8 @@ type Given = {
   password?: boolean; common?: boolean; mail?: boolean;
   /** A code of the authenticator app. */
   app?: boolean;
+  /** A passkey: since when the account has had it. */
+  passkey?: number;
   /** "It was me": an earlier way in is asked for too (R-NEW-3). */
   earlier?: boolean;
   /** A clean start: a new password may be set. */
@@ -121,7 +124,7 @@ function proceed(core: Core, caller: Caller, u: Under): Answer {
   // 3. An address nobody confirmed, and the mailbox is proved now, on a device not signed in to the account (R-NEW-3).
   if (account.confirmedAt === null && given.mail) {
     if (given.earlier) {
-      if (!given.password) return ask(core, caller, u, "earlier_way");
+      if (!given.password && !given.passkey) return ask(core, caller, u, "earlier_way");
     } else if (account.cleanOnProof) {
       accounts.startClean(db, account.id, "system");
       given.clean = true;
@@ -136,10 +139,10 @@ function proceed(core: Core, caller: Caller, u: Under): Answer {
 
   // 4. The second step, for whoever turned it on (R-IN-2). A mailed code always gets in without it.
   const app = authenticator.of(db, account.id);
-  if (app?.secondStep && given.password && !given.mail && !given.app) return ask(core, caller, u, "second_step");
+  if (app?.secondStep && given.password && !given.mail && !given.app && !given.passkey) return ask(core, caller, u, "second_step");
 
   // 5. A common password on an unknown device also needs a mailed code (R-IN-2).
-  if (given.password && given.common && !given.mail && !app?.secondStep && account.confirmedAt !== null && !core.limits.isKnown(row.device_id, account.id)) {
+  if (given.password && given.common && !given.mail && !given.passkey && !app?.secondStep && account.confirmedAt !== null && !core.limits.isKnown(row.device_id, account.id)) {
     const slow = mayMail(core, caller, account.email!);
     if (slow) return slow;
     sendCode(core, caller, u, account.email!, "sign-in", "common");
@@ -154,7 +157,7 @@ function proceed(core: Core, caller: Caller, u: Under): Answer {
 
   // 9. Done.
   const proof: Proof = {
-    ...(given.password ? { password: true } : {}), ...(given.mail ? { mail: true } : {}), ...(given.app && app ? { app: app.addedAt } : {}),
+    ...(given.password ? { password: true } : {}), ...(given.mail ? { mail: true } : {}), ...(given.app && app ? { app: app.addedAt } : {}), ...(given.passkey ? { passkey: given.passkey } : {}),
   };
   if (row.intent === "prove") {
     core.sessions.proved(row.session_id!, account.id, proof);
@@ -506,6 +509,50 @@ export async function authenticatorSignIn(core: Core, caller: Caller, body: { em
   });
 }
 
+// --- passkeys ----------------------------------------------------------------
+
+/** Begins a passkey sign-in, or a passkey step of a sign-in under way. */
+export async function passkeyOptions(core: Core, caller: Caller, body: { signIn?: string }): Promise<Answer> {
+  if (!passkeys.usable(caller.app)) return refusal("refused");
+  const options = await passkeys.signInOptions(core);
+  return core.db.tx(() => {
+    let u: Under | null;
+    if (body.signIn) {
+      u = find(core, caller, body.signIn);
+      if (!u || (u.row.intent === "prove" && caller.session?.id !== u.row.session_id)) return refusal("link_over");
+    } else {
+      // Whoever opens the sheet and walks away leaves a row; it goes as soon as it is over.
+      core.db.run("DELETE FROM sign_ins WHERE way = 'passkey' AND account_id IS NULL AND expires_at <= ?", core.db.now());
+      u = begin(core, caller, { intent: "sign-in", way: "passkey" });
+    }
+    if (caller.version < 1) return refused(core, u, refusal("update_app"));
+    passkeys.keep(core, options.challenge, { purpose: "sign-in", signIn: u.row.id });
+    return { done: { signIn: u.secret, options: options as unknown as Record<string, unknown> } };
+  });
+}
+
+export async function passkeyVerify(core: Core, caller: Caller, body: { signIn: string; credential: { id?: unknown } }): Promise<Answer> {
+  const before = find(core, caller, body.signIn);
+  if (!before || (before.row.intent === "prove" && caller.session?.id !== before.row.session_id)) return refusal("link_over");
+  const key = typeof body.credential.id === "string" ? passkeys.get(core.db, body.credential.id) : undefined;
+  if (!key) return no("wrong", sentences.passkey_unknown);
+  const challenge = core.db.tx(() => passkeys.take(core, body.credential, { purpose: "sign-in", signIn: before.row.id }));
+  const counter = challenge ? await passkeys.verifySigned(core, body.credential, challenge, key) : null;
+  if (counter === null) return no("wrong", sentences.passkey_failed);
+  return core.db.tx(() => {
+    // Read again: the sign-in may have ended and the passkey may be gone while it was being checked (R-SEC-5).
+    const u = find(core, caller, body.signIn), still = passkeys.get(core.db, key.id);
+    if (!u) return refusal("link_over");
+    if (!still || still.accountId !== key.accountId) return no("wrong", sentences.passkey_unknown);
+    // A sign-in that already knows whose it is takes only that account's passkey.
+    if (u.row.account_id && u.row.account_id !== still.accountId) return no("wrong", sentences.passkey_other);
+    u.row.account_id = still.accountId;
+    u.given.passkey = still.addedAt;
+    passkeys.used(core.db, still.id, counter);
+    return proceed(core, caller, u);
+  });
+}
+
 // --- stay in -----------------------------------------------------------------
 
 /** Why a token opens nothing: after a restore, one of ours that the database does not know says so (R-RST-2). */
@@ -537,7 +584,10 @@ export async function prove(core: Core, caller: Caller): Promise<Answer> {
   const s = caller.session!;
   return core.db.tx(() => {
     const u = begin(core, caller, { intent: "prove", way: "password", account: s.account, session: s.id });
-    const ways = [...(passwords.of(core.db, s.account) ? [{ id: "password", group: 1 }] : []), { id: "mail", group: 1 }];
+    const ways = [
+      ...(passwords.of(core.db, s.account) ? [{ id: "password", group: 1 }] : []), { id: "mail", group: 1 },
+      ...(passkeys.usable(caller.app) && passkeys.count(core.db, s.account) ? [{ id: "passkey", group: 2 }] : []),
+    ];
     return { done: { signIn: u.secret, ways } };
   });
 }
@@ -599,7 +649,7 @@ export async function changePassword(core: Core, caller: Caller, body: { passwor
   });
 }
 
-export async function ways(core: Core): Promise<Answer> {
-  const list = [{ id: "password", group: 1 }, { id: "mail", group: 1 }];
+export async function ways(core: Core, caller: Caller): Promise<Answer> {
+  const list = [{ id: "password", group: 1 }, { id: "mail", group: 1 }, ...(passkeys.usable(caller.app) ? [{ id: "passkey", group: 2 }] : [])];
   return { done: { ways: list, signUp: core.settings.signUp, hints: hints(), brand: core.settings.company } };
 }

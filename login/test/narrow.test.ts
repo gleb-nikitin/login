@@ -31,13 +31,13 @@ describe.skipIf(!chromium)("a screen 320 wide", () => {
       return new Set([...range.getClientRects()].filter((r) => r.width > 1).map((r) => Math.round(r.bottom / 8))).size; })`);
     for (const side of ["sign-in", "sign-up"]) {
       await b.go(`${at}/${side}`);
-      const ways = await lines(".ways label > span");
-      expect(ways, `the ways on ${side}`).toEqual([1, 1]);
+      const ways = await lines(".ways .button > span");
+      expect(ways, `the ways on ${side}`).toEqual([1, 1, 1]);
       expect(await lines(".switch .button")).toEqual([1, 1]);
     }
     const said = [
       "Easy to guess.", "Short, so easy to guess.", "This code expired.", "Try again in 15 minutes.", "Try again in 20 hours.", "Is this an email address?",
-      sentences.wrong_password, sentences.wrong_code, sentences.taken, sentences.email_long, sentences.codes_stopped,
+      sentences.wrong_password, sentences.wrong_code, "No passkey used.", "Passkeys don’t work here.", "This device has one already.", sentences.passkey_unknown, sentences.passkey_failed, sentences.passkey_other, "That took too long. Try again.", sentences.taken, sentences.email_long, sentences.codes_stopped,
     ];
     for (const sentence of said) {
       await b.run(`document.getElementById("email-note").textContent = ${JSON.stringify(sentence)}`);

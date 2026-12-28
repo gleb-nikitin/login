@@ -7,16 +7,17 @@ yours beside it: settings and hooks. The rules it follows are in `RULES.md`, the
 ## What is built
 
 Built: email and password, mailed code or link, forgotten password, sessions and refresh, sign-out here and everywhere,
-one sign-in for all your web apps (also on further domains), opening a web app signed in from an installed app,
+passkeys, one sign-in for all your web apps (also on further domains), opening a web app signed in from an installed app,
 the account screen (name, confirmation, password, devices, activity), the authenticator app (second step and way back), web forms, a kit for a second server, a kit for an
 app on the user's computer (Linux, Electron, Tauri), import from an older login, backup and restore, the request log.
 
-Not built yet, although `api.json` and `RULES.md` describe it: passkeys, changing the address, secure and close, providers (Google, Apple, Facebook),
+Not built yet, although `api.json` and `RULES.md` describe it: changing the address, secure and close, providers (Google, Apple, Facebook),
 operator pages and statistics, iPhone and Mac kit, release checks.
 
 ## Build it in
 
-`bun add uqr` (the QR picture of the authenticator set-up, drawn on your server). Then:
+`bun add uqr @simplewebauthn/server@14` (the QR picture of the authenticator set-up, drawn on your server, and the check of
+passkeys). Then:
 
 ```ts
 import { createLogin } from "./login";
@@ -113,6 +114,14 @@ It works by itself between the apps of your settings: a sign-in in one counts in
 - A content security policy of your own must let those pages connect to `https://<loginHost>`.
 - An installed app opens a web app already signed in: with its access token, `POST /api/web/pass` `{ app, path? }` answers an
   address. Open it in the browser; it works once, within 60 seconds.
+
+## Passkeys
+
+The buttons are on the forms and the account screen of web apps; nothing to set up beyond HTTPS. Passkeys belong to your
+`domain` for good: change it and everybody makes a new one. They work on addresses under it. For a further domain, browsers
+ask `https://<domain>/.well-known/webauthn`: `login.handle` answers it when your server gets that host, else publish
+`{ "origins": [...] }` there with your app addresses. An iPhone or Mac app makes and signs them with `/api/account/passkey/…`
+and `/api/passkey/…`. Linux, Windows and Android apps of their own show no passkey yet.
 
 ## An app on the user's computer
 

@@ -13,10 +13,11 @@ import type { Letter } from "../mail";
 import * as passwords from "../passwords";
 import { usedApp } from "../sessions";
 import type { App, Settings } from "../settings";
+import { passkeyDevice } from "./passkey-device";
 
 /** The phases that are built, and the cases of the phase being built. */
 const built = [1, 3];
-const also = ["authenticator-back", "authenticator-back-limit", "second-step", "authenticator-setup"];
+const also = ["authenticator-back", "authenticator-back-limit", "second-step", "authenticator-setup", "passkey"];
 
 type Given = { email: string; password?: string; confirmed?: boolean; signedIn?: boolean; deleted?: boolean; apps?: string[]; authenticator?: boolean; secondStep?: boolean };
 type Step = {
@@ -89,6 +90,9 @@ for (const c of (file.cases as unknown as Case[]).filter((c) => built.includes(c
       const saved: Record<string, string> = {}, devices: Record<string, string> = {};
       // The one browser of a case: it keeps the login's cookie.
       let cookie: string | undefined;
+      // Its one passkey, and the options the login sent last.
+      const passkey = passkeyDevice();
+      let options: Parameters<typeof passkey.sign>[0] | undefined;
       const newest = (to: string) => {
         const found = w.mails.findLast((m) => m.to.toLowerCase() === to.toLowerCase());
         if (!found) throw new Error(`no mail to ${to}`);
@@ -103,7 +107,13 @@ for (const c of (file.cases as unknown as Case[]).filter((c) => built.includes(c
         if (name === "n") return String(n);
         return saved[name] ?? all;
       });
-      const filled = <T>(value: T, n: number): T => JSON.parse(JSON.stringify(value ?? null), (_, v) => (typeof v === "string" ? fill(v, n) : v)) as T;
+      const filled = <T>(value: T, n: number): T => JSON.parse(JSON.stringify(value ?? null), (_, v) => {
+        // The case's own phone app signs as the company's domain.
+        if (v === "{passkey:new}") return passkey.create(options!, "https://company.com");
+        if (v === "{passkey:sign}") return passkey.sign(options!, "https://company.com");
+        if (v === "{passkey:id}") return passkey.id;
+        return typeof v === "string" ? fill(v, n) : v;
+      }) as T;
 
       const match = (actual: unknown, expected: unknown, path: string): void => {
         if (expected === "*") return expect(actual, path).toBeDefined();
@@ -149,6 +159,7 @@ for (const c of (file.cases as unknown as Case[]).filter((c) => built.includes(c
           devices[device] = response!.headers.get("x-device") ?? devices[device]!;
           cookie = response!.headers.get("set-cookie")?.split(";")[0] ?? cookie;
           const made = (answer.done as { secret?: string } | undefined)?.secret;
+          options = (answer.done as { options?: typeof options } | undefined)?.options ?? options;
           if (made) for (const a of c.given.accounts ?? []) w.totps[a.email] = made;
           match(answer, filled(step.answer, n), `step ${index} ${step.call}: ${JSON.stringify(answer)}`);
           for (const [name, path] of Object.entries(step.save ?? {}))

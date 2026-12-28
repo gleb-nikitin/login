@@ -6,6 +6,7 @@ import type { Db } from "./db";
 import type { Line } from "./db/import";
 import { forgetDevices } from "./limits";
 import { voidFor } from "./mail-actions";
+import * as passkeys from "./passkeys";
 import * as passwords from "./passwords";
 import { endAccountSessions } from "./sessions";
 import type { ListedUser } from "./web/restore-list";
@@ -72,6 +73,7 @@ export function rename(db: Db, id: string, name: string, by: activity.Line["by"]
 export function startClean(db: Db, id: string, by: activity.Line["by"]): void {
   passwords.remove(db, id);
   authenticator.remove(db, id);
+  passkeys.remove(db, id);
   voidFor(db, id);
   forgetDevices(db, id);
   endAccountSessions(db, id, "changed-hands");
@@ -84,6 +86,7 @@ export function startClean(db: Db, id: string, by: activity.Line["by"]): void {
 export function erase(db: Db, id: string): void {
   passwords.remove(db, id);
   authenticator.remove(db, id);
+  passkeys.remove(db, id);
   voidFor(db, id);
   forgetDevices(db, id);
   endAccountSessions(db, id, "deleted");
@@ -155,6 +158,7 @@ export function block(db: Db, id: string): boolean {
 export function removeAllSecrets(db: Db): void {
   passwords.removeAll(db);
   authenticator.removeAll(db);
+  passkeys.removeAll(db);
 }
 
 /** What the host is told of an account's sign-up (R-SRC-1). */

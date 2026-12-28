@@ -16,6 +16,7 @@ import { openKeys } from "./db/keys";
 import { compose } from "./letters";
 import { limitBook } from "./limits";
 import { openLog } from "./log";
+import * as passkeys from "./passkeys";
 import { mailActions } from "./mail-actions";
 import { outbox } from "./mail";
 import { sessions } from "./sessions";
@@ -120,6 +121,8 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
     /** First, before anything that reads or logs a request. null: this request is not for the login. */
     async handle(req: Request, server?: Server<unknown>): Promise<Response | null> {
       const url = new URL(req.url);
+      // Which other addresses of yours may use the company's passkeys, where a browser asks for it (R-WEB-3).
+      if (url.pathname === "/.well-known/webauthn" && url.hostname === settings.domain) return Response.json({ origins: passkeys.origins(core) });
       const answered = await calls.answer(req, server, url.pathname);
       if (answered) return answered;
       // The login's own host name shows only what a mail or a provider needs; the forms are on the host's address.

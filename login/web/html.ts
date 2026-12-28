@@ -29,6 +29,7 @@ export function page(look: Look, title: string, body: string, opts: { wide?: boo
 <link rel="icon" href="data:,">
 <script type="module" src="${ASSETS}enhance.js"></script>
 <script type="module" src="${ASSETS}sso.js"></script>
+<script type="module" src="${ASSETS}passkey.js"></script>
 </head>
 <body>
 <main class="wrap ${opts.wide ? "wide" : "narrow"}">

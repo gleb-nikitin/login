@@ -2,6 +2,8 @@
 import * as accounts from "./accounts";
 import * as activity from "./activity";
 import * as authenticator from "./authenticator";
+import * as passkeys from "./passkeys";
+import * as passwords from "./passwords";
 import type { Caller, Core } from "./core";
 import { no, refusal, sentences, type Answer } from "./say";
 import type { Session } from "./sessions";
@@ -63,10 +65,65 @@ export function secondStep(core: Core, caller: Caller, body: { on: boolean }): A
   });
 }
 
+/**
+ * Why one passkey or the app may not go, or null. An account without a confirmed address keeps a way in (R-ACC-3), and an
+ * admin's account keeps a strong proof (R-SEC-6).
+ */
+function needed(core: Core, account: accounts.Account, without: "passkey" | "app"): Answer | null {
+  const keys = passkeys.count(core.db, account.id) - (without === "passkey" ? 1 : 0);
+  const app = without !== "app" && !!authenticator.of(core.db, account.id);
+  if (account.guardedAt !== null && !keys && !app) return refusal("strong_needed");
+  if (account.confirmedAt === null && !keys && !app && !passwords.of(core.db, account.id)) return refusal("last_way");
+  return null;
+}
+
 export function removeApp(core: Core, caller: Caller): Answer {
   return change(core, caller, (account) => {
+    const kept = authenticator.of(core.db, account.id) ? needed(core, account, "app") : null;
+    if (kept) return kept;
     if (authenticator.of(core.db, account.id)) told(core, account, "app-removed", "The authenticator app was removed");
     authenticator.remove(core.db, account.id);
+    return { done: {} };
+  });
+}
+
+// --- passkeys (R-IN-2) -------------------------------------------------------
+
+export async function passkeyOptions(core: Core, caller: Caller): Promise<Answer> {
+  if (!passkeys.usable(caller.app)) return refusal("refused");
+  const may = change(core, caller, () => ({ done: {} }));
+  if (!("done" in may)) return may;
+  const options = await passkeys.registrationOptions(core, accounts.get(core.db, caller.session!.account)!);
+  return change(core, caller, (_, s) => {
+    passkeys.keep(core, options.challenge, { purpose: "enroll", session: s.id });
+    return { done: { options: options as unknown as Record<string, unknown> } };
+  });
+}
+
+export async function addPasskey(core: Core, caller: Caller, body: { credential: object; label?: string }): Promise<Answer> {
+  let challenge: string | null = null;
+  const may = change(core, caller, (_, s) => {
+    challenge = passkeys.take(core, body.credential, { purpose: "enroll", session: s.id });
+    return { done: {} };
+  });
+  if (!("done" in may)) return may;
+  const made = challenge ? await passkeys.verifyNew(core, body.credential, challenge) : null;
+  if (!made) return no("invalid", sentences.passkey_failed);
+  // Asked again after the check: a session that ended or switched in between stores nothing (R-SEC-5).
+  return change(core, caller, (account, s) => {
+    if (!passkeys.add(core.db, account.id, made, body.label?.trim() || s.label)) return no("invalid", sentences.passkey_failed);
+    told(core, account, "passkey-added", "A passkey was added");
+    return { done: {} };
+  });
+}
+
+export function removePasskey(core: Core, caller: Caller, body: { id: string }): Answer {
+  return change(core, caller, (account) => {
+    if (passkeys.get(core.db, body.id)?.accountId !== account.id) return { done: {} };
+    const kept = needed(core, account, "passkey");
+    if (kept) return kept;
+    passkeys.removeOne(core.db, account.id, body.id);
+    told(core, account, "passkey-removed", "A passkey was removed");
     return { done: {} };
   });
 }

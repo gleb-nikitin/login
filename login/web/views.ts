@@ -11,7 +11,13 @@ const svg = (d: string) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="t
 const icons: Record<string, string> = {
   password: svg('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'),
   link: svg('<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M4 8l8 6 8-6"/>'),
+  passkey: svg('<circle cx="9" cy="8" r="4"/><path d="M3 20a6 6 0 0 1 9-5.2"/><circle cx="17" cy="14" r="2.5"/><path d="M17 16.5V21l1.5-1.5"/>'),
 };
+
+/** A button its script shows where the browser has passkeys, with room for what went wrong. `kind`: a new sign-in or a step of one. */
+const passkeyButton = (f: Form, kind: "new" | "step" | "add", inner: string, cls = "", as = "") =>
+  `<button type="button" class="button${cls}" data-passkey="${kind}" data-form="${esc(f.token)}" data-said="passkey-said"${as ? ` data-as="${esc(as)}"` : ""} hidden>${inner}</button>`;
+const passkeySaid = '<p class="message" id="passkey-said" role="alert"></p>';
 const names: Record<string, string> = { password: "Password", link: "Email link" };
 
 export type Entry = Form & {
@@ -24,6 +30,8 @@ export type Entry = Form & {
   warnings?: Warning[];
   notice?: string;
   signUp: boolean;
+  /** This app can show a passkey sheet. */
+  passkey?: boolean;
   /** The page may sign itself in, if the browser already is at the login. */
   ask?: boolean;
 };
@@ -58,7 +66,7 @@ function entry(look: Look, up: boolean, o: Entry) {
   const body = `<h1 class="unseen">${up ? "Sign up" : "Sign in"}</h1>${o.ask ? "<span data-ask hidden></span>" : ""}
 ${status(o.notice)}
 ${form(o, up ? "/sign-up" : "/sign-in", `${source}${onEmail ? hidden("warned", o.email ?? "") : ""}
-<fieldset aria-label="Ways"><div class="ways">${ways}</div></fieldset>
+<fieldset aria-label="Ways"><div class="ways">${ways}${o.passkey ? passkeyButton(o, "new", `${icons.passkey}<span><small>${verb}</small> Passkey</span>`, " way apart") + passkeySaid : ""}</div></fieldset>
 <div class="chosen">
 <div data-for="password link">${emailField(o.email ?? "", {
     focus: !o.email || !!onEmail, invalid: !!o.emailError,
@@ -179,11 +187,12 @@ ${form(o, "/whose", `<button class="button main" name="mine" value="yes">It was 
 <p class="quiet">If you didn’t make it, its password and other ways in are removed and the account is yours.</p>
 ${form(o, "/whose", `<button class="button" name="mine" value="no">It was someone else</button>`)}`);
 
-export const earlierWay = (look: Look, o: Form & { email: string; error?: string }) =>
+export const earlierWay = (look: Look, o: Form & { email: string; error?: string; passkey?: boolean }) =>
   page(look, "It was me", `${back("/sign-in", "sign in")}${title("Type the password you set")}
 ${form(o, "/earlier", `<input type="email" autocomplete="username" value="${esc(o.email)}" hidden readonly>
 ${field({ name: "password", label: "Password", type: "password", autocomplete: "current-password", focus: true, maxlength: 512, invalid: !!o.error, note: esc(o.error ?? "") })}
-<button class="button main">It was me</button>`)}`);
+<button class="button main">It was me</button>`)}
+${o.passkey ? passkeyButton(o, "step", "Use a passkey") + passkeySaid : ""}`);
 
 export const newPassword = (look: Look, o: Form & { email: string; reset: boolean; error?: string; warning?: Warning; password?: string }) =>
   page(look, "Choose a new password", `${back("/sign-in", "sign in")}${title("Choose a new password")}
@@ -215,6 +224,7 @@ export const linkDone = (look: Look, text: string) => page(look, text, `${title(
 export type AccountView = {
   user: string; name?: string; email?: string; email_unconfirmed?: string; password: boolean; only_way?: string;
   authenticator: { on: boolean; second_step: boolean };
+  passkeys: { id: string; label: string; added: number }[];
   devices: { session: string; label: string; app: string; used: number; current: boolean }[];
   activity: { at: number; text: string }[];
 };
@@ -222,7 +232,7 @@ export type AccountView = {
 const when = (at: number) => `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
 export type AccountPage = Form & {
-  a: AccountView; home: string; notice?: string; nameError?: string; passwordError?: string; warning?: Warning; password?: string;
+  a: AccountView; home: string; passkeys?: boolean; notice?: string; nameError?: string; passwordError?: string; warning?: Warning; password?: string;
 };
 
 export function account(look: Look, o: AccountPage) {
@@ -235,6 +245,8 @@ export function account(look: Look, o: AccountPage) {
       : `<p class="quiet">No email address.</p>`;
   const devices = a.devices.map((d) => `<li class="item"><span><strong>${esc(d.label)}</strong><br><span class="quiet">${d.current ? "This browser" : `Last used ${when(d.used)}`}</span></span>${d.current ? ""
     : form(o, "/account/devices/end", `${as}${hidden("session", d.session)}<button class="button" aria-label="Sign out ${esc(d.label)}">Sign out</button>`)}</li>`).join("");
+  const keys = a.passkeys.map((k) => `<li class="item"><span><strong>${esc(k.label)}</strong><br><span class="quiet">Added ${when(k.added)}</span></span>${
+    form(o, "/account/passkey", `${as}${hidden("id", k.id)}<button class="button" aria-label="Remove the passkey of ${esc(k.label)}">Remove</button>`)}</li>`).join("");
   // What goes with a warning stands beside its choice, not at the end of the card.
   return page({ ...look, also: o.warning ? undefined : look.also }, "Your account", `<div hidden data-account="${esc(a.user)}"></div>${o.home === "/account" ? "" : back(o.home, look.company)}${title("Your account")}${status(o.notice)}${status(a.only_way)}
 <section class="stack" aria-label="Name">${form(o, "/account/name", `${as}${field({ name: "name", label: "Name", value: a.name ?? "", autocomplete: "name", maxlength: 64, note: esc(o.nameError ?? ""), invalid: !!o.nameError })}<button class="button">Save name</button>`)}</section>
@@ -245,6 +257,9 @@ ${field({ name: "password", label: a.password ? "New password" : "Password", typ
 ${o.warning
     ? `<button class="button main" name="choose" value="1">Choose another</button><button class="button" name="accept" value="${esc(o.warning.id)}">Continue anyway</button>${look.also ? `<p class="quiet also" role="status">${esc(look.also)}</p>` : ""}`
     : `<button class="button">${a.password ? "Change password" : "Set password"}</button>`}`)}</section>
+${o.passkeys || keys ? `<section class="stack" aria-label="Passkeys"><h2 class="heading">Passkeys</h2>
+${keys ? `<ul class="plain">${keys}</ul>` : '<p class="quiet">Sign in with your fingerprint, face or screen lock.</p>'}
+${o.passkeys ? passkeyButton(o, "add", "Add a passkey", "", a.user) + passkeySaid : ""}</section>` : ""}
 <section class="stack" aria-label="Authenticator app"><h2 class="heading">Authenticator app</h2>${a.authenticator.on
     ? `<p>${a.authenticator.second_step ? "On. A sign-in with your password also asks for its code." : "On. It gets you back in if you lose the other ways."}</p>
 ${form(o, "/account/authenticator", `${as}${hidden("do", "second-step")}${a.authenticator.second_step ? "" : hidden("on", "1")}<button class="button">${a.authenticator.second_step ? "Turn the second step off" : "Turn the second step on"}</button>`)}
@@ -263,13 +278,14 @@ ${form(o, "/sign-out", `${as}<input type="hidden" name="everywhere" value="1"><b
 }
 
 /** A fresh proof, before a change to the account (R-ACC-1). */
-export const prove = (look: Look, o: Form & { email: string; password: boolean; error?: string }) =>
+export const prove = (look: Look, o: Form & { email: string; password: boolean; passkey?: boolean; error?: string }) =>
   page(look, "Confirm it’s you", `${back("/account", "account")}${title("Confirm it’s you")}
 <p><strong>${esc(o.email)}</strong></p>
 ${o.password ? form(o, "/prove", `<input type="email" autocomplete="username" value="${esc(o.email)}" hidden readonly>
 ${field({ name: "password", label: "Password", type: "password", autocomplete: "current-password", focus: true, maxlength: 512, invalid: !!o.error, note: esc(o.error ?? "") })}
 <button class="button main">Confirm</button>`) : ""}
-${form(o, "/prove", `<button class="button" name="mail" value="1">Email me a code</button>`)}`);
+${form(o, "/prove", `<button class="button" name="mail" value="1">Email me a code</button>`)}
+${o.passkey ? passkeyButton(o, "step", "Use a passkey") + passkeySaid : ""}`);
 
 export const stillIn = (look: Look, why: string) =>
   page(look, "Still signed in", `${back("/account", "account")}${title("That device is still signed in.")}<p>${esc(why)}</p>`);

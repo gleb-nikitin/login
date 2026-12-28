@@ -100,6 +100,17 @@ const steps: string[] = [
     second_step INTEGER NOT NULL DEFAULT 0, used_step INTEGER, added_at INTEGER NOT NULL
   ) STRICT;
   `,
+  `
+  -- Passkeys (R-IN-2). A challenge is kept as a digest and taken once.
+  CREATE TABLE passkeys (
+    id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts (id), public_key TEXT NOT NULL, counter INTEGER NOT NULL,
+    transports TEXT NOT NULL, label TEXT NOT NULL, added_at INTEGER NOT NULL, used_at INTEGER
+  ) STRICT;
+  CREATE INDEX passkeys_account ON passkeys (account_id);
+  CREATE TABLE challenges (
+    digest TEXT PRIMARY KEY, purpose TEXT NOT NULL, sign_in_id TEXT, session_id TEXT, expires_at INTEGER NOT NULL, spent_at INTEGER
+  ) STRICT, WITHOUT ROWID;
+  `,
 ];
 
 type Handle = {

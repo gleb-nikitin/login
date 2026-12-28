@@ -31,6 +31,11 @@ export const sentences = {
   mail_full: "No more mail today.",
   existed: "This account already existed. You can set a password.",
   needs_email: "Add an email address first.",
+  passkey_unknown: "That passkey no longer works.",
+  passkey_failed: "Passkey failed. Try again.",
+  passkey_other: "Another account’s passkey.",
+  last_way: "That’s your only way in. Confirm your email or set a password first.",
+  strong_needed: "Admins need a passkey or an authenticator app. Add another first.",
   mailbox_still_opens: "Your mailbox still opens this account. Protect it well.",
 } as const;
 
