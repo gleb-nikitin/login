@@ -92,16 +92,11 @@ export type CheckMail = Form & {
   email: string;
   purpose: "sign-in" | "sign-up" | "reset" | "confirm" | "common" | "prove";
   error?: string; said?: string;
-  /** Where "Continue" leads, on the screen after a sign-up. */
-  onward?: string;
-  /** Right after a sign-up, the new user's id: going back to the form means signing out of it. */
-  leave?: string;
 };
 
 export function checkMail(look: Look, o: CheckMail) {
   const { purpose } = o, to = `<strong>${esc(o.email)}</strong>`;
-  const from = o.leave ? form(o, "/sign-out", `${hidden("as", o.leave)}${hidden("then", "sign-up")}<button class="button back"><span aria-hidden="true">‹</span> Back to sign up</button>`)
-    : purpose === "confirm" || purpose === "prove" ? back("/account", "account")
+  const from = purpose === "confirm" || purpose === "prove" ? back("/account", "account")
     : purpose === "sign-up" ? back("/sign-up", "sign up") : purpose === "reset" ? back("/forgot", "forgot password") : back("/sign-in", "sign in");
   const told = {
     common: `Many people use this password, so on a new device we also ask for a code. We sent it to ${to}, with a link. They work for 10 minutes.`,
@@ -111,7 +106,6 @@ export function checkMail(look: Look, o: CheckMail) {
     confirm: `We sent a link and a code to ${to}.`,
     prove: `We sent a link and a code to ${to}.`,
   }[purpose];
-  const onward = o.onward ? `<a class="button" href="${esc(o.onward)}">Continue</a>` : "";
   return page(look, "Check your mail", `${from}${title("Check your mail")}
 <p>${told}</p>
 ${status(o.said)}
@@ -119,7 +113,7 @@ ${status(o.said)}
 ${form(o, purpose === "confirm" ? "/account/confirm/code" : "/code", `${field({ name: "code", label: "Code", autocomplete: "one-time-code", focus: true, code: true, invalid: !!o.error, note: esc(o.error ?? "") })}
 <button class="button main">${purpose === "confirm" ? "Confirm email" : purpose === "sign-up" ? "Create account" : purpose === "reset" || purpose === "prove" ? "Continue" : "Sign in"}</button>`)}
 ${form(o, "/resend", `<button class="button">Send again</button>`)}
-${purpose === "common" ? `<a class="button" href="/sign-in?way=link">Use another way</a>` : ""}${onward}`);
+${purpose === "common" ? `<a class="button" href="/sign-in?way=link">Use another way</a>` : ""}`);
 }
 
 export const noAccount = (look: Look, o: Form & { email: string; error?: string }) =>

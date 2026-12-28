@@ -6,7 +6,8 @@ import { join } from "node:path";
 
 const browsers = ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable"];
 
-async function open(sandbox: boolean) {
+/** A headless browser with one page, driven over its own protocol. */
+export async function open(sandbox: boolean) {
   const program = process.env.CHROMIUM ?? browsers.map((name) => Bun.which(name)).find(Boolean);
   if (!program) throw new Error("No chromium found. Install one, or name it in CHROMIUM.");
   const profile = mkdtempSync(join(tmpdir(), "check-app-"));

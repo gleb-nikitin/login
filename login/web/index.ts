@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Answer } from "../say";
-import { webPages, sessionCookie, type Held, type Port, type Signed } from "./kit";
+import { ENDED, signOutAgain, webPages, sessionCookie, type Held, type Port, type Signed } from "./kit";
 import { restoreList, type RestoreList } from "./restore-list";
 import { openStore, type Listing, type Told } from "./store";
 
@@ -39,8 +39,6 @@ export type Who =
 
 const minute = 60_000;
 const unsure = "We can't check your sign-in right now. Nothing is lost.";
-/** The answers that say a sign-in is over for good; anything else may pass. */
-const GONE = new Set(["signed_out", "restored", "blocked"]);
 type Tokens = { access: string; refresh: string; accessUntil: number };
 
 export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeof fetch; now?: () => number; timer?: boolean } = {}) {
@@ -90,7 +88,7 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
       for (const user of ended)
         for (const s of store.ofUser(user)) {
           const token = await access(s.cookie_digest, {}, true);
-          if (typeof token !== "string" && "no" in token && !GONE.has(token.no)) return false;
+          if (typeof token !== "string" && "no" in token && !ENDED.has(token.no)) return false;
         }
       store.apply(list, sentAt);
       for (const change of list.changes) options.onChange?.(change);
@@ -129,7 +127,7 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
       running = (async () => {
         const { answer } = await ask("/api/refresh", { refresh: store.open(s.refresh_enc) }, person.device ? { "x-device": person.device } : {});
         if (!("done" in answer)) {
-          if ("no" in answer && GONE.has(answer.no)) store.end(digest);
+          if ("no" in answer && ENDED.has(answer.no)) store.end(digest);
           return answer;
         }
         const t = answer.done.session as Tokens;
@@ -161,7 +159,7 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
       const result = await ask(path, body, headers);
       if (result.device) device = result.device;
       // The login says this sign-in is over, whatever the stored one still says.
-      if (held && "no" in result.answer && GONE.has(result.answer.no)) store.end(held.ref as string);
+      if (held && "no" in result.answer && ENDED.has(result.answer.no)) store.end(held.ref as string);
       return result;
     },
     async held(cookie) {
@@ -200,10 +198,14 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
     },
     async signOut(_held, cookie, everywhere, person) {
       const s = store.find(cookie);
-      if (!s) return;
+      if (!s) return everywhere ? signOutAgain : undefined;
       // Noted first: from here the cookie opens nothing, whatever the network does (R-SES-7).
       store.signingOut(s.cookie_digest, everywhere ? "everywhere" : "here");
       const { answer } = await ask("/api/sign-out", { refresh: store.open(s.refresh_enc), everywhere }, person.device ? { "x-device": person.device } : {});
+      if ("no" in answer && ENDED.has(answer.no)) {
+        store.remove(s.cookie_digest);
+        return everywhere ? signOutAgain : undefined;
+      }
       if (!("done" in answer)) return `Signed out of this app only. The other apps follow when we are connected again.`;
       store.remove(s.cookie_digest);
     },

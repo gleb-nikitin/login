@@ -7,7 +7,7 @@ import * as signIn from "../sign-in";
 import type { Session } from "../sessions";
 import type { Log } from "../log";
 import type { App } from "../settings";
-import type { Port } from "./kit";
+import { signOutAgain, type Port } from "./kit";
 
 type HostApp = Extract<App, { kind: "host" }>;
 
@@ -48,7 +48,9 @@ export function hostPort(core: Core, calls: ReturnType<typeof api>, log: Log, ap
 
     async signOut(held, _cookie, everywhere, person) {
       // The login is in this process: it always knows who is here.
-      if (held) await this.call("/api/sign-out", { session: held.session, everywhere }, person, held);
+      if (!held) return;
+      const { answer } = await this.call("/api/sign-out", { session: held.session, everywhere }, person, held);
+      if (everywhere && "no" in answer) return signOutAgain;
     },
   };
 }

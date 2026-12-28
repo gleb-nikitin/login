@@ -205,7 +205,7 @@ function mayMail(core: Core, caller: Caller, email: string): Answer | null {
   const slow = core.limits.mail(email, from(core, caller, account?.id));
   if (slow) return limited(slow, "email");
   const daily = core.settings.mailsADay;
-  return daily !== undefined && core.outbox.today() >= daily ? no("limit", sentences.mail_full) : null;
+  return daily !== undefined && core.outbox.today() >= daily ? no("limit", sentences.mail_full, { also: "Use another way to sign in." }) : null;
 }
 
 export async function requestCode(

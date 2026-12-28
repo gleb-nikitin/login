@@ -182,12 +182,12 @@ A limit exists only where something runs out or security needs it. Limits of ses
 | Id | Limit | They read |
 |---|---|---|
 | R-LIM-1 | A mailed code and link: 10 minutes to sign in, 30 for a new password, 24 hours to confirm; 5 wrong tries | "This code no longer works. Send a new one." |
-| R-LIM-2 | 10 wrong mailed codes for one address in 24 hours, over all mails: typed codes stop for unknown devices, links still work | "Open the link from your mail on this device, or use another way." On another device the link's page: "Open this mail on the device where you are signing in." |
-| R-LIM-3 | 5 wrong passwords in a row for one address from one network: a pause of 15 minutes there. 20 an hour for one address from unknown devices, all networks together. A mailed code and known devices go on | "Too many tries. Wait N minutes or get a code by email." |
-| R-LIM-4 | 5 mails to one address in 15 minutes, 20 a day | "We just sent you several mails. Try again in N minutes." |
-| R-LIM-5 | 30 new accounts, 30 mail requests and 30 wrong sign-ins per network in 15 minutes | "Too many requests from here. Try again in N minutes." |
+| R-LIM-2 | 10 wrong mailed codes for one address in 24 hours, over all mails: typed codes stop for unknown devices, links still work | "Open the mailed link here." and, apart from it, "Or use another way." On another device the link's page: "Open this mail on the device where you are signing in." |
+| R-LIM-3 | 5 wrong passwords in a row for one address from one network: a pause of 15 minutes there. 20 an hour for one address from unknown devices, all networks together. A mailed code and known devices go on | "Try again in N minutes." Apart from it: "Or get a code by email." |
+| R-LIM-4 | 5 mails to one address in 15 minutes, 20 a day | "Try again in N minutes." Apart from it: "We just sent you several mails." |
+| R-LIM-5 | 30 new accounts, 30 mail requests and 30 wrong sign-ins per network in 15 minutes | "Try again in N minutes." Apart from it: "Too many requests from here." |
 | R-LIM-6 | The company's daily number of mails | "Our mail is full today. Use another way to sign in." |
-| R-LIM-7 | Wrong authenticator codes for one address in 24 hours: 5 where the app is the only proof; 5 on top of another proof, in a count of their own, so that a stranger cannot stop the second step. Codes stop, other ways go on. A wrong one is mailed to the user, once in 24 hours (R-ACC-5), so that four a day do not stay unseen. Known devices are counted apart | "Too many wrong codes. Use another way to sign in, or try again in N hours." |
+| R-LIM-7 | Wrong authenticator codes for one address in 24 hours: 5 where the app is the only proof; 5 on top of another proof, in a count of their own, so that a stranger cannot stop the second step. Codes stop, other ways go on. A wrong one is mailed to the user, once in 24 hours (R-ACC-5), so that four a day do not stay unseen. Known devices are counted apart | "Try again in N hours." Apart from it: "Or use another way to sign in." |
 | R-LIM-8 | A setup link: once, within 30 minutes, because one left lying around would open admin pages | "This link no longer works. Run the command on the server again." |
 | R-LIM-9 | "Undo this change": once, within 7 days | "This link no longer works. Contact us." |
 

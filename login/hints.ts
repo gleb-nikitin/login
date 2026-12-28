@@ -3,8 +3,9 @@ import { isCommon, mostUsed } from "./passwords";
 
 const shortBelow = 10;
 // Each fits one line under its field on a 320 px screen.
+const moreCommon = "If you continue, a new device will also need a code by email.";
 const sayShort = "Short, so easy to guess.";
-const sayCommon = "Common: we may mail a code.";
+const sayCommon = "Easy to guess.";
 const sayShape = "Is this an email address?";
 const saySlip = "Did you mean {domain}?";
 const slips: Record<string, string> = {
@@ -19,7 +20,7 @@ export const hints = () => ({
   password: { short_below: shortBelow, say_short: sayShort, common: mostUsed(), say_common: sayCommon },
 });
 
-export type Warning = { id: "short_password" | "common_password" | "doubtful_email"; say: string; field: "email" | "password"; use?: string };
+export type Warning = { id: "short_password" | "common_password" | "doubtful_email"; say: string; field: "email" | "password"; use?: string; /** What "Continue anyway" leads to. */ more?: string };
 
 /** Those not yet accepted with "Continue anyway". */
 export function warnings(email: string | undefined, password: string | undefined, accepted: string[] = []): Warning[] {
@@ -31,8 +32,8 @@ export function warnings(email: string | undefined, password: string | undefined
   }
   if (password !== undefined) {
     const length = [...password.normalize("NFC")].length;
-    if (length <= 4) found.push({ id: "short_password", field: "password", say: sayCommon }); // counts as common (R-BACK-2)
-    else if (isCommon(password)) found.push({ id: "common_password", field: "password", say: sayCommon });
+    if (length <= 4) found.push({ id: "short_password", field: "password", say: sayCommon, more: moreCommon }); // counts as common (R-BACK-2)
+    else if (isCommon(password)) found.push({ id: "common_password", field: "password", say: sayCommon, more: moreCommon });
     else if (length < shortBelow) found.push({ id: "short_password", field: "password", say: sayShort });
   }
   return found.filter((w) => !accepted.includes(w.id));

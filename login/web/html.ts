@@ -7,6 +7,8 @@ export type Look = {
   company: string;
   /** The same list beside the form in one line per button, if the project sets it. */
   oneLine?: boolean;
+  /** What else can be done, under the answer of this one page. */
+  also?: string;
 };
 
 export const ASSETS = "/login-assets/";
@@ -27,6 +29,7 @@ export function page(look: Look, title: string, body: string, opts: { wide?: boo
 ${opts.before ?? ""}
 <div class="card">
 ${body}
+${look.also ? `<p class="quiet also" role="status">${esc(look.also)}</p>` : ""}
 </div>
 ${opts.after ?? ""}
 </main>

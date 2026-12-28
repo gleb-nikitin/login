@@ -43,6 +43,7 @@ function fault(line: unknown, apps: Set<string>): string | null {
   if ("deleted" in a) return a.deleted === true && Object.keys(a).length === 2 ? null : "of a deleted account only the id and \"deleted\": true";
   for (const field of ["email", "name", "password"] as const)
     if (a[field] !== undefined && typeof a[field] !== "string") return `${field} is not text`;
+  if (a.name !== undefined && [...a.name].length > 64) return "a name over 64 characters";
   for (const field of ["confirmed", "blocked"] as const)
     if (a[field] !== undefined && typeof a[field] !== "boolean") return `${field} is not true or false`;
   if (a.source !== undefined) {

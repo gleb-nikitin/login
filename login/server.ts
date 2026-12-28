@@ -10,6 +10,8 @@ export function signOut(core: Core, caller: Caller, body: { refresh?: string; se
   if (!id) return refusal("signed_out");
   return core.db.tx(() => {
     const found = core.sessions.find(id);
+    // A sign-in that has ended can't end the others: only "done" says that all devices are signed out.
+    if (!found && body.everywhere) return refusal("signed_out");
     if (!found || (body.refresh === undefined && found.app !== caller.app.name)) return { done: {} };
     if (body.everywhere) core.sessions.endAccount(found.account, "signed-out");
     else core.sessions.end(found.id, "signed-out");

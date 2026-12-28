@@ -53,6 +53,14 @@ describe("import (R-IMP-1)", () => {
     expect(bad).toThrow(/Line 1: confirmed[\s\S]*Line 2: blocked[\s\S]*Line 3: sessions[\s\S]*Line 4: a session/);
     expect(accounts.all(w.db)).toEqual([]);
   });
+
+  test("a name over 64 characters rejects the file, and no name is lost (R-ACC-7)", () => {
+    const { w, run } = setup();
+    run(rita);
+    expect(() => run({ ...rita, name: "x".repeat(65) }, { id: "old-9", email: "tom@company.com" })).toThrow(/Line 1: a name over 64 characters/);
+    expect(accounts.get(w.db, "old-1")!.name).toBe("Rita");
+    expect(accounts.get(w.db, "old-9")).toBeUndefined();
+  });
 });
 
 test("a restore makes the database folder of a replacement disk", async () => {
@@ -111,7 +119,7 @@ test("on a developer's machine the login's own link has the scheme and port the 
 
 describe("warnings", () => {
   test("a password of up to 4 characters says that a new device needs a code (R-IN-4, R-BACK-2)", () => {
-    expect(warnings(undefined, "a")[0]!.say).toBe("Common: we may mail a code.");
+    expect(warnings(undefined, "a")[0]).toMatchObject({ say: "Easy to guess.", more: "If you continue, a new device will also need a code by email." });
   });
 
   test("one common password is one way in, and the account says so (R-BACK-2)", async () => {

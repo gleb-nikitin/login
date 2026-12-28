@@ -102,13 +102,14 @@ export function openStore(path: string, key: string, now: () => number = Date.no
           // Sessions started before the question was asked are over; users are read again.
           db.query("INSERT OR REPLACE INTO ended SELECT cookie_digest, refresh_enc, ? FROM sessions WHERE checked_at < ? AND sign_out IS NULL").run(sentAt, sentAt);
           db.query("DELETE FROM sessions WHERE checked_at < ? AND sign_out IS NULL").run(sentAt);
-          db.query("DELETE FROM ended WHERE at <= ?").run(sentAt - 30 * 24 * 60 * 60_000);
           // Whom the login does not name any more is suspended, never erased.
           db.query("UPDATE users SET blocked = 1 WHERE deleted = 0").run();
           for (const u of answer.users ?? [])
             put({ id: u.user, name: u.name, email: u.email, confirmed: +u.confirmed, changed_hands_at: u.changed_hands ?? null, closed: +u.closed, blocked: +u.blocked, deleted: 0 });
           for (const c of answer.changes) learn(c);
         } else for (const c of answer.changes) learn(c);
+        // A browser that never comes back must not leave a token here for good.
+        db.query("DELETE FROM ended WHERE at <= ?").run(sentAt - 30 * 24 * 60 * 60_000);
         db.query("INSERT INTO cursor VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET number = excluded.number, complete_at = excluded.complete_at")
           .run(answer.number, sentAt);
       }).immediate();

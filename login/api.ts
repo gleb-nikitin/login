@@ -95,6 +95,8 @@ export function api(core: Core, log: Log) {
     const result = "no" in given ? `no:${given.no}` : "ask" in given ? `ask:${given.ask}` : "done";
     log.record({ app, name, result, ms: performance.now() - started, requestId: fault?.id, fault: fault?.kind, place: fault?.place });
   }
+  /** A form that says its name when it is shown is counted as a view of it, apart from the lookups at a submit (R-LOG-1). */
+  const named = (path: string, body: unknown) => (path === "/api/ways" && (body as { side?: string }).side ? `${path} ${(body as { side: string }).side}` : path);
   /** A call that failed: what and where goes to the server's output, never what was sent. */
   function failed(error: unknown, id: string) {
     if (error instanceof Busy) return { answer: no("limit", sentences.busy, { wait: 5 }) };
@@ -115,7 +117,7 @@ export function api(core: Core, log: Log) {
     } catch (error) {
       ({ answer: given, fault } = failed(error, core.db.newId("req")));
     }
-    record(caller.app.name, path, given, started, fault);
+    record(caller.app.name, named(path, body), given, started, fault);
     return given;
   }
 
@@ -124,9 +126,9 @@ export function api(core: Core, log: Log) {
     if (!call) return null;
     const started = performance.now(), requestId = core.db.newId("req");
     const headers = new Headers({ "cache-control": "no-store", "referrer-policy": "no-referrer", "content-type": "application/json" });
-    let appName = "", fault: ReturnType<typeof failed>["fault"];
+    let appName = "", name = path, fault: ReturnType<typeof failed>["fault"];
     const send = (given: Answer): Response => {
-      record(appName, path, given, started, fault);
+      record(appName, name, given, started, fault);
       const body = "no" in given ? { ...given, request: requestId } : given;
       return new Response(JSON.stringify(body), { status: "no" in given ? status[given.no] ?? 400 : 200, headers });
     };
@@ -148,6 +150,7 @@ export function api(core: Core, log: Log) {
       if (length > 64 * 1024) return send(refusal("invalid"));
       const body: unknown = await req.json().catch(() => undefined);
       if (!fits(body, document.paths[path]!.post.requestBody.content["application/json"].schema)) return send(refusal("invalid"));
+      name = named(path, body);
 
       const device = core.limits.device(req.headers.get("x-device") ?? undefined);
       if (device.token) headers.set("x-device", device.token);

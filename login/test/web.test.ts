@@ -12,6 +12,7 @@ import { createLogin } from "../index";
 import type { Letter } from "../mail";
 import { command } from "../command";
 import { createWebKit, rememberSource } from "../web";
+import { openStore } from "../web/store";
 import { day, hour, minute } from "./support";
 
 const HOST = "https://app.company.com", LOGIN = "https://login.company.com", PHOTOS = "https://photos.company.com", FILES = "http://127.0.0.1:4703";
@@ -152,7 +153,8 @@ describe("in the host", () => {
     const form = { way: "password", email: "rita@company.com", password: "password123" };
     const warned = await b.post(`${HOST}/sign-up`, form);
     expect(warned.status).toBe(200);
-    expect(warned.text).toContain("Common: we may mail a code.");
+    expect(warned.text).toContain("Easy to guess.");
+    expect(warned.text).toContain("If you continue, a new device will also need a code by email.");
     expect(warned.text).toContain("Continue anyway");
     const accept = warned.text.match(/name="accept" value="([^"]+)"/)![1]!;
     expect((await b.post(`${HOST}/sign-up`, { ...form, accept })).to).toBe("/check-mail");
@@ -472,16 +474,14 @@ describe("what a second server keeps in step", () => {
 });
 
 describe("after a sign-up", () => {
-  test("the way back says sign up and goes there", async () => {
+  test("the way back says account, leads there and signs nobody out; nothing else does the same", async () => {
     const w = await world(), b = browser(w.sites);
     await w.signUp(b);
     const page = await b.send(`${HOST}/check-mail`);
-    expect(page.text).toContain("Back to sign up");
-    expect(page.text).not.toContain("Back to account");
-    const user = page.text.match(/name="as" value="([^"]+)"/)![1]!;
-    const back = await b.post(`${HOST}/sign-out`, { as: user, then: "sign-up" }, `${HOST}/check-mail`);
-    expect(back.to).toBe("/sign-up");
-    expect((await b.send(`${HOST}/sign-up`)).text).toContain("Your new account is kept.");
+    expect(page.text).toContain('class="button back" href="/account"');
+    expect(page.text).not.toContain("Back to sign up");
+    expect(page.text).not.toContain(">Continue<");
+    expect(w.login.who(w.request(HOST, b))).toMatchObject({ emailUnconfirmed: "rita@company.com" });
   });
 
   test("an unconfirmed account says what that means; the code field has no length limit (R-NEW-1, R-MAIL-5)", async () => {
@@ -496,5 +496,86 @@ describe("after a sign-up", () => {
     await w.confirmed(b);
     expect((await b.send(`${HOST}/sign-in`)).to).toBe("/");
     expect((await b.send(`${HOST}/account`)).text).toContain('class="button back" href="/"');
+  });
+});
+
+describe("what a page claims", () => {
+  const AGAIN = "Sign in again to sign out everywhere.";
+  /** The token and user id of an account page opened while still signed in. */
+  const formOf = async (b: ReturnType<typeof browser>, site: string) => {
+    const page = (await b.send(`${site}/account`)).text;
+    return { form: page.match(/name="form" value="([^"]+)"/)![1]!, as: page.match(/name="as" value="([^"]+)"/)![1]! };
+  };
+
+  for (const [stale, other] of [[HOST, PHOTOS], [PHOTOS, HOST]] as const)
+    test(`"Sign out on all devices" from a sign-in already ended claims nothing (${new URL(stale).hostname})`, async () => {
+      const w = await world(), { b } = await inBoth(w);
+      const held = await formOf(b, stale);
+      // The other app ends the first one's line in the device list.
+      const page = (await b.send(`${other}/account`)).text;
+      const session = [...page.matchAll(/name="session" value="([^"]+)"/g)].map((m) => m[1]!);
+      expect(session).toHaveLength(1);
+      await b.post(`${other}/account/devices/end`, { as: held.as, session: session[0]! }, `${other}/account`);
+      await b.send(`${stale}/sign-out`, { form: { ...held, everywhere: "1" } });
+      expect((await b.send(`${stale}/sign-in`)).text).toContain(AGAIN);
+      await w.photos.tick();
+      const survivor = other === HOST ? w.login.who(w.request(HOST, b)) : w.photos.who(w.request(PHOTOS, b));
+      expect(survivor).toMatchObject({ user: held.as });
+    });
+
+  test("the restore notice waits for the sign-in form, past the tab's check and the account page (R-RST-2)", async () => {
+    const w = await world(), { b } = await inBoth(w);
+    await w.restoreFrom();
+    await w.photos.tick();
+    for (const site of [HOST, PHOTOS]) {
+      expect((await b.send(`${site}/waiting?for=account`)).text).toBe("ended");
+      expect((await b.send(`${site}/account`)).to).toStartWith("/sign-in");
+      expect((await b.send(`${site}/sign-in`)).text).toContain("We restored a backup from 00:00");
+      expect((await b.send(`${site}/sign-in`)).text).not.toContain("We restored a backup");
+    }
+  });
+
+  test("the account page says so while the login can't be reached, and comes back", async () => {
+    const w = await world(), { b } = await inBoth(w);
+    w.cut(true);
+    const page = await b.send(`${PHOTOS}/account`);
+    expect(page.status).toBe(503);
+    expect(page.text).toContain("check your sign-in right now");
+    expect(page.text).toContain("Try again");
+    w.cut(false);
+    expect((await b.send(`${PHOTOS}/account`)).status).toBe(200);
+  });
+
+  test("a limit says how long in one short line, and what else to do apart from it", async () => {
+    const w = await world(), b = browser(w.sites);
+    await w.signUp(b);
+    const c = browser(w.sites);
+    let page = "";
+    for (let i = 0; i < 6; i++) page = (await c.post(`${HOST}/sign-in`, { way: "password", email: "rita@company.com", password: "not it at all" })).text;
+    expect(page).toContain('id="password-note" aria-live="polite">Try again in 15 minutes.</div>');
+    expect(page).toContain('<p class="quiet also" role="status">Or get a code by email.</p>');
+  });
+
+  test("a view of a form is counted by name, apart from the lookups a submit makes (R-LOG-1)", async () => {
+    const w = await world(), b = browser(w.sites);
+    for (const path of ["/sign-in", "/sign-up", "/forgot"]) await b.send(`${PHOTOS}${path}`);
+    await b.post(`${PHOTOS}/sign-in`, { way: "password", email: "nobody@company.com", password: "not it at all" });
+    await w.login.tick();
+    const rows = new Database(join(w.dir, "data", "log.db")).query("SELECT name, count(*) n FROM rows WHERE app = 'photos' AND name LIKE '/api/ways%' GROUP BY name ORDER BY name").all();
+    expect(rows).toEqual([
+      { name: "/api/ways", n: 1 }, { name: "/api/ways forgot", n: 1 }, { name: "/api/ways sign-in", n: 2 }, { name: "/api/ways sign-up", n: 1 },
+    ]);
+  });
+
+  test("an ended sign-in whose browser never returns leaves no row for good", () => {
+    let at = Date.UTC(2026, 0, 1);
+    const store = openStore(":memory:", "k".repeat(40), () => at);
+    open.push(async () => store.close());
+    store.add("cookie", { session: "ses_1", user: "usr_1", access: "a", refresh: "r", until: at, confirmed: false });
+    store.end(store.digest("cookie"));
+    store.apply({ number: "0.1", changes: [] }, at + 29 * day);
+    expect(store.ended("cookie")).toBeTruthy();
+    store.apply({ number: "0.1", changes: [] }, at + 31 * day);
+    expect(store.ended("cookie")).toBeNull();
   });
 });

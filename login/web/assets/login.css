@@ -37,6 +37,7 @@ a { color: var(--accent); }
 .message { min-height: 1.6em; line-height: 1.6; font-size: .875rem; color: var(--alarm); }
 .message .as-link { text-align: left; }
 .quiet { color: var(--soft); }
+.also { font-size: .875rem; text-align: center; }
 .notice { padding: .5rem .75rem; border-left: 3px solid var(--accent); border-radius: var(--round); background: var(--tint); }
 .kept .usual, .kept.stale .anyway { display: none; }
 .kept.stale .usual { display: contents; }
@@ -64,6 +65,12 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
   [data-ways="one-line"] .wide .picker small { display: inline; font-size: inherit; }
 }
 @media (max-width: 639px) { .picker .chosen { margin-top: 1rem; } }
+/* On the narrowest phones the padding gives way, so that each way stays on one line. */
+@media (max-width: 400px) {
+  .wrap { padding-inline: .5rem; }
+  .card { padding: 1rem .75rem; }
+  .ways label { gap: .5rem; padding-inline: .5rem; }
+}
 [data-for] { display: none; }
 form:has([value=password]:checked) [data-for~=password], form:has([value=link]:checked) [data-for~=link] { display: block; }
 form:has([value=link]:checked) p[data-for~=link] { text-align: center; }

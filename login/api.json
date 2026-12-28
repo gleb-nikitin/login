@@ -33,9 +33,11 @@
         "properties": {
          "side": {
           "type": "string",
+          "description": "Name the form when it is shown, not when it is looked up again: it is what counts as a view.",
           "enum": [
            "sign-in",
-           "sign-up"
+           "sign-up",
+           "forgot"
           ]
          }
         },
@@ -6803,6 +6805,10 @@
       "type": "string",
       "description": "A ready sentence for the user. {time} stands for `at` in the user's own zone."
      },
+     "also": {
+      "type": "string",
+      "description": "What else the user can do, shown apart from `say`."
+     },
      "field": {
       "type": "string",
       "description": "The field the sentence belongs under.",
@@ -6893,6 +6899,10 @@
         "use": {
          "type": "string",
          "description": "A corrected address to offer."
+        },
+        "more": {
+         "type": "string",
+         "description": "What \"Continue anyway\" leads to, shown by that choice."
         }
        },
        "additionalProperties": false,
