@@ -26,7 +26,8 @@ afterEach(async () => {
 type Handle = (req: Request) => Promise<Response | null>;
 
 /** A browser: it keeps cookies per host, and sends the page's own origin with a form. */
-export function browser(sites: Record<string, Handle>) {
+export function browser(sites: Record<string, Handle>, kind: { drops?: boolean } = {}) {
+  // What WebKit does on a first visit: a cookie set by a page's request to the login is not kept.
   const jars = new Map<string, Map<string, string>>();
   const jar = (origin: string) => jars.get(origin) ?? jars.set(origin, new Map()).get(origin)!;
   async function send(url: string, init: { form?: Record<string, string>; origin?: string | null; referer?: string } = {}) {
@@ -69,7 +70,7 @@ export function browser(sites: Record<string, Handle>) {
     })))!;
     for (const line of response.headers.getSetCookie()) {
       const [, name, value] = line.match(/^([^=]+)=([^;]*)/)!;
-      cookies.set(name!, value!);
+      if (!kind.drops || cookies.has(name!) || from === login) cookies.set(name!, value!);
     }
     return (await response.json()) as any;
   }
@@ -79,7 +80,11 @@ export function browser(sites: Record<string, Handle>) {
     if (page.to) return page.to;
     const data = (name: string) => page.text.match(new RegExp(`data-${name}="([^"]*)"`))![1]!.replaceAll("&amp;", "&");
     await asks(new URL(url).origin, data("login"), "/api/web/browser/set", { app: data("app"), pass: data("pass") });
-    return data("next");
+    return goOn(new URL(url).origin, data("login"), data("app"), data("next"));
+  }
+  async function goOn(origin: string, login: string, app: string, next: string): Promise<string> {
+    const seen = await asks(origin, login, "/api/web/browser/ask", { app });
+    return seen.done?.pass ? next : `/login-join?top=1&next=${encodeURIComponent(next)}`;
   }
   async function submit(url: string, form: Record<string, string>, from?: string, more: { origin?: string | null } = {}) {
     const page = await send(from ?? url);
@@ -90,7 +95,7 @@ export function browser(sites: Record<string, Handle>) {
    * Opens an address and does what the pages' script does there, until a page stays. `go` answers "Switch from A to B?";
    * without it the question is returned.
    */
-  async function visit(url: string, go?: boolean): Promise<{ url: string; text: string; question?: string; said?: string }> {
+  async function visit(url: string, go?: boolean | ((question: string) => Promise<boolean>)): Promise<{ url: string; text: string; question?: string; said?: string }> {
     for (let hops = 0; hops < 8; hops++) {
       const page = await send(url), at = new URL(url);
       const goTo = (next: string) => void (url = new URL(next, url).href);
@@ -101,17 +106,19 @@ export function browser(sites: Record<string, Handle>) {
       const data = (name: string) => page.text.match(new RegExp(`data-${name}="([^"]*)"`))?.[1]?.replaceAll("&amp;", "&") ?? "";
       const own = async (path: string, fields: Record<string, string>) => JSON.parse((await send(at.origin + path, { form: fields })).text) as any;
       const question = (from: string, to: string) => ({ url, text: page.text, question: `Switch from ${from} to ${to}?` });
+      /** The user's answer; a function acts while the question is open. */
+      const reply = async (q: { from: string; to: string }) => (typeof go === "function" ? go(`Switch from ${q.from} to ${q.to}?`) : go!);
       const said = (say: string) => ({ url, text: page.text, said: say });
       let taken: any;
       if (page.text.includes("<div data-join ")) {
         goTo(await joined(url));
         continue;
       }
-      if (page.text.includes("<div data-jump>")) {
+      if (page.text.includes("<div data-jump ")) {
         const trip = at.hash.slice(1);
         let answer = await asks(at.origin, at.origin, "/api/web/trip/open", { trip });
         if (answer.ask && go === undefined) return question(answer.from, answer.to);
-        if (answer.ask) answer = await asks(at.origin, at.origin, "/api/web/trip/open", { trip, go });
+        if (answer.ask) answer = await asks(at.origin, at.origin, "/api/web/trip/open", { trip, go: await reply(answer) });
         if (!answer.done) return said(answer.say);
         goTo(answer.done.url);
         continue;
@@ -123,10 +130,13 @@ export function browser(sites: Record<string, Handle>) {
         else {
           const asked = await asks(at.origin, data("login"), "/api/web/browser/ask", { app: data("app"), pass });
           if (asked.no) return said(asked.say);
+          if (!asked.done?.pass && !asked.ask) return said("We can't check who is signed in here.");
           if (asked.ask && go === undefined) return question(asked.from, asked.to);
-          taken = await take(asked.ask ? { switch: asked.switch, go: go ? "1" : "" } : { pass });
+          let said_go = true;
+          taken = await take(asked.ask ? { switch: asked.switch, go: (said_go = await reply(asked)) ? "1" : "" } : { pass });
           if (taken.ask && go === undefined) return question(taken.ask.from, taken.ask.to);
-          if (taken.ask) taken = await take({ switch: taken.ask.switch, go: go ? "1" : "" });
+          if (taken.ask) taken = await take({ switch: taken.ask.switch, go: (said_go = await reply(taken.ask)) ? "1" : "" });
+          if (taken.next && said_go) taken.next = await goOn(at.origin, data("login"), data("app"), taken.next);
         }
       } else if (page.text.includes("<div data-return=")) {
         taken = await own("/login-trip", { form: data("return"), code: at.searchParams.get("code") ?? "" });
@@ -147,7 +157,7 @@ export function browser(sites: Record<string, Handle>) {
   return { send, post, jar, asks, joined, visit };
 }
 
-export async function world(options: { home?: string; more?: boolean } = { home: "/" }) {
+export async function world(options: { home?: string; more?: boolean; onChange?: (change: { kind: string; user: string }) => void } = { home: "/" }) {
   const dir = mkdtempSync(join(tmpdir(), "login-web-"));
   let at = Date.UTC(2026, 0, 1);
   const clock = { now: () => at, wait: (ms: number) => void (at += ms) };
@@ -183,7 +193,7 @@ export async function world(options: { home?: string; more?: boolean } = { home:
     return (await login.handle(new Request(url as string, init)))!;
   };
   const photos = await createWebKit(
-    { address: LOGIN, app: "photos", key, origin: PHOTOS, company: "Company", file: join(dir, "photos", "web.db"), proxy: "x-forwarded-for", home: "/" },
+    { address: LOGIN, app: "photos", key, origin: PHOTOS, company: "Company", file: join(dir, "photos", "web.db"), proxy: "x-forwarded-for", home: "/", onChange: options.onChange },
     { fetch: network as typeof fetch, now: clock.now, timer: false });
   const files = await createWebKit(
     { address: LOGIN, app: "files", origin: FILES, company: "Company", file: ":memory:", proxy: "none", home: "/" },

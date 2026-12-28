@@ -125,6 +125,8 @@ export function sessions(db: Db, keys: Keys, limits: Limits) {
       const r = live("s.id = ?", id)[0];
       return r ? session(r) : null;
     },
+    /** Whose a session was, ended or not. */
+    accountOf: (id: string) => db.get<{ account_id: string }>("SELECT account_id FROM sessions WHERE id = ?", id)?.account_id ?? null,
     /** A request that names sessions counts as their use. */
     touch: (ids: string[], app: string): void => {
       for (const id of ids) db.run("UPDATE sessions SET used_at = ? WHERE id = ? AND app = ? AND ended_at IS NULL", db.now(), id, app);
@@ -161,10 +163,10 @@ export function sessions(db: Db, keys: Keys, limits: Limits) {
     /** Each of these inside the caller's transaction; repeating one changes nothing. */
     end,
     /** Every web app of one browser, of one account or of all but one (R-SES-3, R-SES-8). */
-    endInBrowser: (browser: string, reason: string, of: { account: string } | { but: string }): void =>
+    endInBrowser: (browser: string, reason: string, of: { account: string } | { but: string }, signedInBy = Number.MAX_SAFE_INTEGER): void =>
       told(db.all<{ id: string; account_id: string }>(
         `UPDATE sessions SET ended_at = ?, "end" = ? WHERE browser_id = ? AND account_id ${"account" in of ? "=" : "<>"} ? AND ended_at IS NULL
-         RETURNING id, account_id`, db.now(), reason, browser, "account" in of ? of.account : of.but)),
+         AND signed_in_at <= ? RETURNING id, account_id`, db.now(), reason, browser, "account" in of ? of.account : of.but, signedInBy)),
     /** The sessions open in one browser, the latest used first. */
     inBrowser: (browser: string): Session[] => live("s.browser_id = ?", browser).map(session),
     /** This session is in that browser. Inside the caller's transaction. */

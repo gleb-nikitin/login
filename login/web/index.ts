@@ -72,7 +72,8 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
     if (!server)
       for (const s of store.signedIn()) if (now() - s.checked_at >= 5 * minute) await access(s.cookie_digest, { device }, true);
     for (const s of store.waiting()) {
-      const { answer } = await ask("/api/sign-out", { refresh: store.open(s.refresh_enc), everywhere: false });
+      const ago = Math.max(0, now() - Number(s.sign_out));
+      const { answer } = await ask("/api/sign-out", { refresh: store.open(s.refresh_enc), everywhere: false, ago });
       if ("done" in answer || ("no" in answer && (answer.no === "signed_out" || answer.no === "restored"))) store.remove(s.cookie_digest);
     }
     // Only a server hears of its users' changes.
@@ -90,8 +91,11 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
           const token = await access(s.cookie_digest, {}, true);
           if (typeof token !== "string" && "no" in token && !ENDED.has(token.no)) return false;
         }
+      // A rebuild names who changed hands on the user, not as a change: what is newer than we knew is told the same way.
+      const changedHands = (list.users ?? []).flatMap((u) => u.changed_hands !== undefined && u.changed_hands > (store.user(u.user)?.changed_hands_at ?? 0)
+        ? [{ kind: "changed_hands", user: u.user, at: u.changed_hands }] : []);
       store.apply(list, sentAt);
-      for (const change of list.changes) options.onChange?.(change);
+      for (const change of [...list.changes, ...changedHands]) options.onChange?.(change);
       if (!list.more) break;
     }
     return true;

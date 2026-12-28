@@ -46,6 +46,12 @@ const sessions = (w: World) => {
   return rows;
 };
 
+/** The name and value of the form token and the account on an account page, as its buttons send them. */
+const accountForm = async (b: Browser, site: string) => {
+  const page = (await b.send(`${site}/account`)).text;
+  return { form: page.match(/name="form" value="([^"]+)"/)![1]!, as: page.match(/name="as" value="([^"]+)"/)![1]! };
+};
+
 describe("one sign-in for the web apps (R-WEB-1)", () => {
   test("after one sign-in by form, another app of the domain opens signed in; a public page asks meanwhile", async () => {
     const w = await people(), b = browser(w.sites);
@@ -251,4 +257,118 @@ describe("what others may not do (R-SEC-3)", () => {
     // Both are still good.
     expect((await browser(w.sites).visit(url)).url).toBe(`${PHOTOS}/`);
   });
+});
+
+describe("the question holds for whom it named (review of 004bee8)", () => {
+  const signOut = async (b: Browser, site: string) => void (await b.send(`${site}/sign-out`, { form: await accountForm(b, site) }));
+
+  for (const [name, target] of [["photos", PHOTOS], ["shop", SHOP]] as const) {
+    test(`Tom signs out while asked: "Stay" never opens Rita (${name})`, async () => {
+      const w = await people(), b = browser(w.sites), app = await installed(w);
+      await signIn(b, GALLERY, TOM);
+      let asked = false;
+      await b.visit(await app.open(name), async () => {
+        asked = true;
+        await signOut(b, GALLERY);
+        return false;
+      });
+      expect(asked).toBe(true);
+      expect(who(w, b, target)).toBeNull();
+    });
+
+    test(`somebody else signed in while asked: "Switch" does not sign them out (${name})`, async () => {
+      const w = await people(), b = browser(w.sites), app = await installed(w), CY = "cy@company.com";
+      await browser(w.sites).post(`${HOST}/sign-up`, { way: "password", email: CY, password: PASSWORD });
+      await signIn(b, GALLERY, TOM);
+      const at = await b.visit(await app.open(name), async (question) => {
+        expect(question).toBe(`Switch from ${TOM} to ${RITA}?`);
+        await signIn(b, GALLERY, CY);
+        await b.visit(`${GALLERY}/`);
+        return true;
+      });
+      expect(at.said).toBeDefined();
+      expect(who(w, b, target)).toBeNull();
+      await w.gallery!.tick();
+      expect(who(w, b, GALLERY)).toBe(CY);
+    });
+  }
+
+  test("asked by the app itself, about its own session: somebody else there since is not switched away", async () => {
+    const w = await people(), b = browser(w.sites), app = await installed(w), CY = "cy@company.com";
+    await browser(w.sites).post(`${HOST}/sign-up`, { way: "password", email: CY, password: PASSWORD });
+    await signIn(b, PHOTOS, TOM);
+    const page = await b.send(await app.open("photos"));
+    const form = page.text.match(/data-form="([^"]+)"/)![1]!;
+    const url = await app.open("photos");
+    const take = async (fields: Record<string, string>) => JSON.parse((await b.send(`${PHOTOS}/login-pass`, { form: { form, next: "/", ...fields } })).text);
+    const first = await take({ pass: new URL(url).hash.slice(1) });
+    expect(first.ask.from).toBe(TOM);
+    await signIn(b, PHOTOS, CY);
+    expect((await take({ switch: first.ask.switch, go: "1" })).say).toBeDefined();
+    expect(who(w, b, PHOTOS)).toBe(CY);
+  });
+});
+
+describe("a browser that drops the cookie a page's request set (R-WEB-1, review of 004bee8)", () => {
+  test("after a sign-in by form, and after a pass, the browser goes to the login itself: the question and sign-out work", async () => {
+    const w = await people(), app = await installed(w);
+    for (const first of ["form", "pass"] as const) {
+      const b = browser(w.sites, { drops: true });
+      if (first === "form") {
+        const done = await signIn(b, GALLERY, TOM);
+        await b.visit(new URL(done.to!, GALLERY).href);
+      } else {
+        const tom = await call(w, "/api/sign-in/password", { email: TOM, password: PASSWORD }, { "x-app": "files" });
+        const made = await call(w, "/api/web/pass", { app: "gallery" }, { "x-app": "files", authorization: `Bearer ${tom.done.session.access}` });
+        await b.visit(made.done.url);
+      }
+      expect(who(w, b, GALLERY)).toBe(TOM);
+      expect(b.jar(LOGIN).size).toBeGreaterThan(0);
+      expect((await b.visit(await app.open("photos"))).question).toBe(`Switch from ${TOM} to ${RITA}?`);
+    }
+  });
+});
+
+describe("a sign-out that arrives late (R-SES-7, review of 004bee8)", () => {
+  test("it ends what was signed in before it was pressed, and nothing signed in after", async () => {
+    const w = await people(), b = browser(w.sites);
+    await signIn(b, PHOTOS);
+    await b.visit(`${GALLERY}/sign-in`);
+    const form = await accountForm(b, PHOTOS);
+    w.clock.wait(1000);
+    w.cut(true);
+    await b.send(`${PHOTOS}/sign-out`, { form });
+    w.cut(false);
+    w.clock.wait(1000);
+    const done = await signIn(b, PHOTOS);
+    await b.visit(new URL(done.to ?? "/", PHOTOS).href);
+    await w.photos.tick();
+    w.clock.wait(minute);
+    await w.photos.tick();
+    await w.gallery!.tick();
+    expect(who(w, b, PHOTOS)).toBe(RITA);
+    // The other app's session came from the sign-in that was signed out.
+    expect(who(w, b, GALLERY)).toBeNull();
+  });
+});
+
+describe("what the other server's hook hears (R-APP-3, review of 004bee8)", () => {
+  for (const days of [0, 31])
+    test(`an account that changed hands is told once, also after ${days} days away`, async () => {
+      const told: string[] = [];
+      const w = await world({ home: "/", onChange: (c) => void (c.kind === "changed_hands" && told.push(c.user)) });
+      const earlier = browser(w.sites);
+      await w.signUp(earlier, PHOTOS);
+      const user = (w.photos.who(w.request(PHOTOS, earlier)) as { user: string }).user;
+      await w.photos.tick();
+      // The mailbox's owner comes, and it was someone else who made the account.
+      const owner = browser(w.sites);
+      await owner.post(`${HOST}/sign-in`, { way: "link", email: RITA });
+      await owner.post(`${HOST}/code`, { code: (await w.mail()).code }, `${HOST}/check-mail`);
+      await owner.post(`${HOST}/whose`, { mine: "no" });
+      w.clock.wait(days * 24 * 60 * minute + minute);
+      await w.photos.tick();
+      await w.photos.tick();
+      expect(told).toEqual([user]);
+    });
 });

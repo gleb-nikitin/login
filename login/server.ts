@@ -5,7 +5,7 @@ import type { Caller, Core } from "./core";
 import { refusal, type Answer } from "./say";
 
 /** "Sign out" here or everywhere. Sending it again changes nothing, and a repeat ends nothing newer (R-SES-7). */
-export function signOut(core: Core, caller: Caller, body: { refresh?: string; session?: string; everywhere?: boolean }, withKey: boolean): Answer {
+export function signOut(core: Core, caller: Caller, body: { refresh?: string; session?: string; everywhere?: boolean; ago?: number }, withKey: boolean): Answer {
   const id = body.refresh !== undefined && core.sessions.ours(body.refresh) ? body.refresh.split(".")[0]! : withKey ? body.session : undefined;
   if (!id) return refusal("signed_out");
   return core.db.tx(() => {
@@ -15,7 +15,8 @@ export function signOut(core: Core, caller: Caller, body: { refresh?: string; se
     if (!found || (body.refresh === undefined && found.app !== caller.app.name)) return { done: {} };
     if (body.everywhere) core.sessions.endAccount(found.account, "signed-out");
     // In a browser, "Sign out" is for every web app there (R-SES-3).
-    else if (found.browser) core.sessions.endInBrowser(found.browser, "signed-out", { account: found.account });
+    // One that arrives late spares what was signed in after it was pressed (R-SES-7).
+    else if (found.browser) core.sessions.endInBrowser(found.browser, "signed-out", { account: found.account }, core.db.now() - Math.max(0, body.ago ?? 0));
     else core.sessions.end(found.id, "signed-out");
     return { done: {} };
   });

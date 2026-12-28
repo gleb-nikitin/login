@@ -8,13 +8,38 @@ const json = async (url, body, credentials) => {
 /** A form post to this app's own server, with the token its page was given. */
 const own = async (path, fields) => (await fetch(path, { method: "POST", body: new URLSearchParams(fields) })).json();
 
-const say = (place, text) => {
+/** What stops here: the sentence, a way to try again if there is one, and always a way back. */
+const say = (place, text, again) => {
   place.textContent = "";
+  place.className = "stack";
   const note = document.createElement("p");
   note.className = "notice";
   note.setAttribute("role", "alert");
   note.textContent = text;
   place.append(note);
+  if (again) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button main";
+    button.textContent = "Try again";
+    button.onclick = () => {
+      button.disabled = true;
+      again();
+    };
+    place.append(button);
+  }
+  const back = document.createElement("a");
+  back.className = "button back";
+  // The login's own page knows the app's address; an app's page is already there.
+  back.href = `${document.querySelector("[data-jump]")?.dataset.home ?? ""}/sign-in`;
+  back.textContent = "‹ Back to sign in";
+  place.append(back);
+};
+
+/** The login is asked whether this browser kept its cookie; WebKit drops one that a page's request set on a first visit. */
+const goOn = async (login, app, next) => {
+  const seen = await json(`${login}/api/web/browser/ask`, { app }, "include").catch(() => null);
+  location.replace(seen?.done?.pass ? next : `/login-join?top=1&next=${encodeURIComponent(next)}`);
 };
 
 function question(place, from, to, answer) {
@@ -58,7 +83,7 @@ if (jump) {
 const join = document.querySelector("[data-join]");
 if (join) {
   const { login, app, pass, next } = join.dataset;
-  json(`${login}/api/web/browser/set`, { app, pass }, "include").catch(() => {}).then(() => location.replace(next));
+  json(`${login}/api/web/browser/set`, { app, pass }, "include").catch(() => {}).then(() => goOn(login, app, next));
 }
 
 // A pass that an app, or the login, sent this browser here with.
@@ -69,7 +94,8 @@ if (arrival) {
   history.replaceState(null, "", location.pathname);
   const take = async (fields) => {
     const answer = await own("/login-pass", { form, next, ...fields });
-    if (answer.next) return location.replace(answer.next);
+    // "Stay" and another domain's redirect set nothing here.
+    if (answer.next) return same && fields.go !== "" && !fields.trip ? goOn(login, app, answer.next) : location.replace(answer.next);
     if (answer.ask) return question(arrival, answer.ask.from, answer.ask.to, (go) => take({ switch: answer.ask.switch, go: go ? "1" : "" }));
     say(arrival, answer.say);
   };
@@ -79,9 +105,12 @@ if (arrival) {
     const answer = await json(`${login}/api/web/browser/ask`, { app, pass }, "include").catch(() => null);
     if (answer?.ask === "switch") return question(arrival, answer.from, answer.to, (go) => take({ switch: answer.switch, go: go ? "1" : "" }));
     if (answer?.no) return say(arrival, answer.say);
+    // No answer is not permission: nothing opens until the login has said who else is here.
+    if (!answer?.done?.pass) return say(arrival, "We can't check who is signed in here.", () => start().catch(failed));
     return take({ pass });
   };
-  start().catch(() => say(arrival, "Something went wrong. Open the link again."));
+  const failed = () => say(arrival, "Something went wrong. Open the link again.");
+  start().catch(failed);
 }
 
 // Back from the login's page on another domain.

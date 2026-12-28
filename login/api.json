@@ -2920,6 +2920,10 @@
          },
          "everywhere": {
           "type": "boolean"
+         },
+         "ago": {
+          "type": "integer",
+          "description": "Sent again later: how many milliseconds ago it was pressed. Sessions signed in since then are kept."
          }
         },
         "additionalProperties": false
@@ -5953,6 +5957,10 @@
          },
          "go": {
           "type": "boolean"
+         },
+         "session": {
+          "type": "string",
+          "description": "The session this browser has open at this web app, if any."
          }
         },
         "additionalProperties": false,

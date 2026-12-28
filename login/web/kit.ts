@@ -287,7 +287,8 @@ export function webPages(port: Port) {
     if (web && path === "/login-join") {
       const next = safeNext(url.searchParams.get("next")) ?? port.home;
       if (!held) return go(next);
-      if (!web.sameDomain) return go((await startTrip({ purpose: "set", session: held.session }, next)) ?? next);
+      // `top`: the browser did not keep the cookie that a page's request set, so it goes to the login itself (R-WEB-1).
+      if (!web.sameDomain || url.searchParams.has("top")) return go((await startTrip({ purpose: "set", session: held.session }, next)) ?? next);
       const answer = await call("/api/web/pass", { app: web.app });
       return "done" in answer ? html(view.join(port.look, { login, app: web.app, pass: answer.done.pass as string, next })) : go(next);
     }
@@ -296,7 +297,7 @@ export function webPages(port: Port) {
       if (get) return html(view.arrival(port.look, { login, app: web.app, form: formToken, next, same: web.sameDomain ? "1" : "" }));
       let code: string | undefined;
       if (val("switch")) {
-        const answer = await call("/api/web/pass/answer", { switch: val("switch"), go: !!val("go") }, null);
+        const answer = await call("/api/web/pass/answer", { switch: val("switch"), go: !!val("go"), ...(held ? { session: held.session } : {}) }, null);
         if (!("done" in answer)) return sorry(answer);
         code = answer.done.code as string | undefined;
         // "Stay": the app opens as before.

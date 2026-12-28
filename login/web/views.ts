@@ -80,7 +80,7 @@ ${buttons}
 const passing = (look: Look, name: string, data: Record<string, string>) =>
   page(look, "One moment", `<div ${name}${Object.entries(data).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("")}>${title("One moment")}<p class="quiet" role="status">Signing you in…</p>
 <noscript><p class="notice" role="alert">This page needs scripts.</p></noscript></div>`);
-export const jump = (look: Look) => passing(look, "data-jump", {});
+export const jump = (look: Look, home: string) => passing(look, "data-jump", { home });
 export const join = (look: Look, o: { login: string; app: string; pass: string; next: string }) =>
   page(look, "One moment", `<div data-join ${Object.entries(o).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("")}>${title("One moment")}
 <p class="quiet" role="status">Signing you in…</p><a class="button main" href="${esc(o.next)}">Continue</a></div>`);

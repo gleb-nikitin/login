@@ -29,6 +29,11 @@ function openIn(core: Core, id: string | null): Session | null {
   const account = id && browser.accountOf(core.db, id);
   return account ? core.sessions.inBrowser(id!).find((s) => s.account === account) ?? null : null;
 }
+/** "Switch" answers the question that was asked: whoever else has opened there since was not named in it. */
+function unnamed(core: Core, p: passes.Pass, open: Session | null): boolean {
+  if (!open || open.account === p.account) return false;
+  return !p.overSession || open.account !== core.sessions.accountOf(p.overSession);
+}
 /** The pass is good only while the sign-in it came from is (R-WEB-2). */
 const source = (core: Core, p: passes.Pass) => core.sessions.live(p.account, p.fromSession);
 
@@ -74,7 +79,7 @@ export function take(core: Core, caller: Caller, body: { pass: string; session?:
   });
 }
 
-export function answer(core: Core, caller: Caller, body: { switch: string; go: boolean }): Answer {
+export function answer(core: Core, caller: Caller, body: { switch: string; go: boolean; session?: string }): Answer {
   return core.db.tx(() => {
     const p = passes.bySwitch(core.db, core.keys, body.switch);
     if (!p || p.app !== caller.app.name || !passes.open(core.db, p)) return passOver();
@@ -83,7 +88,10 @@ export function answer(core: Core, caller: Caller, body: { switch: string; go: b
       return { done: {} };
     }
     if (!source(core, p)) return passOver();
-    const over = p.overSession ? core.sessions.find(p.overSession) : null;
+    const here = body.session ? core.sessions.find(body.session) : null;
+    const mine = here?.app === caller.app.name ? here : null;
+    if (unnamed(core, p, mine) || unnamed(core, p, openIn(core, p.browser))) return passOver();
+    const over = mine ?? (p.overSession ? core.sessions.find(p.overSession) : null);
     if (over && over.account !== p.account) {
       if (over.browser) core.sessions.endInBrowser(over.browser, "switched", { account: over.account });
       else core.sessions.end(over.id, "switched");
@@ -140,7 +148,7 @@ export function ask(core: Core, page: Page, body: { app: string; pass?: string }
     if (p && p.app === body.app && p.takenAt !== null) return spoil(core, p);
     if (!p || p.app !== body.app || !passes.open(core.db, p) || p.heldUntil !== null || !source(core, p)) return passOver();
     if (here && here.account !== p.account)
-      return question(core, here.account, p.account, { switch: passes.hold(core.db, core.keys, p.id, { browser: here.browser! }) });
+      return question(core, here.account, p.account, { switch: passes.hold(core.db, core.keys, p.id, { browser: here.browser!, session: here.id }) });
     passes.bind(core.db, p.id, remember(core, page));
     return { done: { pass: body.pass } };
   });
@@ -193,19 +201,20 @@ export function tripOpen(core: Core, page: Page, body: { trip: string; go?: bool
 
     if (t.pass) {
       const p = passes.byId(core.db, t.pass);
-      if (!p || !passes.open(core.db, p) || !source(core, p)) return passOver();
-      if (here && here.account !== p.account) {
-        if (body.go === undefined) {
-          browser.wait(core.db, t.id);
-          passes.hold(core.db, core.keys, p.id, { browser: here.browser! });
-          return { ...question(core, here.account, p.account, {}), app: app.name };
-        }
-        if (!body.go) {
-          passes.kill(core.db, p.id);
-          browser.spend(core.db, core.keys, t.id, null);
-          return { done: { url: `${home}${t.path ?? "/"}` }, app: app.name };
-        }
+      if (!p || !passes.open(core.db, p)) return passOver();
+      // "Stay" throws the pass away, whoever is still signed in by now.
+      if (body.go === false) {
+        passes.kill(core.db, p.id);
+        browser.spend(core.db, core.keys, t.id, null);
+        return { done: { url: `${home}${t.path ?? "/"}` }, app: app.name };
       }
+      if (!source(core, p)) return passOver();
+      if (here && here.account !== p.account && body.go === undefined) {
+        browser.wait(core.db, t.id);
+        passes.hold(core.db, core.keys, p.id, { browser: here.browser!, session: here.id });
+        return { ...question(core, here.account, p.account, {}), app: app.name };
+      }
+      if (unnamed(core, p, here)) return passOver();
       const id = remember(core, page);
       takeOver(core, id, p.account);
       passes.bind(core.db, p.id, id);
