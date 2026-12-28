@@ -39,6 +39,8 @@ describe("nothing outside holds the login up", () => {
     const slowMail = await host({ send: () => never, settings: { backupFolder: undefined, backupMinutes: 1 }, hooks: {
       backups: { put: async (name) => { backups++; stored.push(name); }, list: async () => stored, fetch: async () => {}, delete: async () => {} },
     } });
+    // Their work never ends, so they are not stopped: only their folders go.
+    closing.push(async () => slowMail.remove());
     await slowMail.call("/api/sign-in/code", { email: "rita@company.com" });
     void slowMail.login.tick();
     expect(await until(() => backups === 1)).toBe(true);
@@ -47,6 +49,7 @@ describe("nothing outside holds the login up", () => {
     const hanging = await host({ settings: { backupFolder: undefined, backupMinutes: 1 }, hooks: {
       backups: { put: () => never, list: async () => (listed++ ? never : []), fetch: () => never, delete: () => never },
     } });
+    closing.push(async () => hanging.remove());
     void hanging.login.tick();
     await until(() => listed > 1);
     hanging.at.now += minute;

@@ -33,7 +33,8 @@ describe.skipIf(!chromium)("a screen 320 wide", () => {
     for (const side of ["sign-in", "sign-up"]) {
       await b.go(`${at}/${side}`);
       const ways = await lines(".ways .button > span");
-      expect(ways, `the ways on ${side}`).toEqual([1, 1, 1]);
+      // Sign-up offers no passkey.
+      expect(ways, `the ways on ${side}`).toEqual(side === "sign-in" ? [1, 1, 1] : [1, 1]);
       expect(await lines(".switch .button")).toEqual([1, 1]);
     }
     const said = [
