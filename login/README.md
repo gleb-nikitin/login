@@ -14,7 +14,7 @@ Facebook (tried against stand-ins, not yet against the providers themselves), we
 app on the user's computer (Linux, Electron, Tauri), import from an older login, backup and restore, the request log, the
 operator pages with statistics, admin accounts.
 
-Not built yet, although `api.json` and `RULES.md` describe it: iPhone and Mac kit, release checks.
+Not built yet, although `api.json` and `RULES.md` describe it: iPhone and Mac kit.
 
 ## Build it in
 
@@ -69,13 +69,38 @@ Then:
 `login.stop()` closes it. `login.live({ user, session })` asks without a request, `login.changes(after)` lists what happened to
 users, `login.rename(user, name)` sets the name.
 
-`login.changes(after)` gives `{ number, changes }`, or with `rebuild` also every user in `users`: the first time, after a
-restore or a long gap. Keep `number` and send it next time. A user and a `new` line carry name, address, confirmed and `source`
-(where the sign-up came from).
+`login.changes(after)` gives `{ number, changes, more? }`, or with `rebuild: true` also every user in `users`: the first time
+(`after` is `null`), after a restore or a long gap. Keep `number` and send it next time; with `more`, ask again at once.
+
+- A user in `users`: `{ user, name, email, confirmed, closed, blocked, changed_hands?, source? }`; name and address are `""`
+  where there is none, `changed_hands` is a time in milliseconds.
+- A line in `changes`: `{ kind, user, at, session?, name?, email?, confirmed?, source? }`. `kind` is `new`, `renamed`,
+  `address` (these three carry name, address and confirmed; `new` also `source`), `session_ended`, `user_ended`,
+  `changed_hands`, `blocked`, `unblocked`, `closed`, `reopened` or `deleted`.
 
 **A host with pages and a cookie of its own** gives the host app a `key`, calls `login.handle` with requests it makes itself
 (headers `x-app`, `x-app-key`, `x-client-address` with the user's network address, `x-version: 1`, `content-type: application/json`)
 and keeps the tokens of the answer.
+
+## Updates
+
+Copy the folder from a release, read it, then pin it and commit both:
+
+```sh
+bun login/update.ts --pin          # writes login.pin beside the folder
+```
+
+Run `bun login/update.ts` every day in your project's checks, and keep the folder out of your formatter. It asks GitHub
+(no account needed) and ends with an error when:
+
+- a security fix concerns your copy: your version is affected and you have a file the fix changes, or your `bun.lock`
+  still has a library version the fix replaces;
+- the folder differs from the pinned release, because the next update would wipe that edit out;
+- GitHub does not answer. That never counts as "no fix".
+
+`bun login/update.ts --propose` commits the newest release on a branch such as `login-1.0.1` and leaves your files and
+other branches alone. It runs nothing it downloads and never merges. Read the change, merge it, raise the libraries it
+names, run your tests. `release.json` lists the version, every file with its hash and the libraries.
 
 ## Forms
 
@@ -131,7 +156,7 @@ providers: {
 
 At each provider register `https://<loginHost>/provider/return/google` (`/apple`, `/facebook`) as the only return
 address; `login.handle` serves it. Each asks for your privacy policy before real users may sign in. For mail to
-Apple's hidden addresses, register your sending address with Apple too. The logos in `web/assets` belong to Google,
+Apple's hidden addresses, register your sending address with Apple too. The logos in `web/assets` (`google.svg`, `apple.svg`, `facebook.svg`) belong to Google,
 Apple and Meta and are not under this folder's licence; follow each provider's button rules.
 
 ## Passkeys
@@ -199,7 +224,9 @@ A backup is made every five minutes to the other machine. `bun login/command.ts 
 shows what would change; add `--yes` to do it, with the server stopped. The **lists** are what your apps know of their users
 that the backup does not, so keep for each user: id, name, address, confirmed, when the account changed hands, closed, and of a
 deleted one the id. Your host makes its list with `restoreList(app, number, users, deleted)` from `./login/web`, where `number` is
-that of the last `changes` answer it took in; a server with the web kit with `bun login/command.ts list web.db photos`.
+that of the last `changes` answer it took in, `deleted` is the ids of deleted users, and each of `users` is
+`{ id, name, email, confirmed, changedHands, closed, source? }` (`id` is `user` above, `changedHands` is `changed_hands` or
+`null`). Write the answer as JSON to the file you give `--lists`; a server with the web kit with `bun login/command.ts list web.db photos`.
 
 After a restore, an app where somebody first signed in after the backup suspends their data until they sign in there again,
 and may miss a later deletion of that account.
@@ -231,4 +258,5 @@ Check this for the countries you serve.
 
 ## Check
 
+`login.css` and `common-passwords.txt` are read at run time; `cases.json` holds the contract's cases.
 `bun test ./login/test` runs the contract's cases and the attacks against a real database.

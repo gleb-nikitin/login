@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 const source = `utm_source TEXT, utm_medium TEXT, utm_campaign TEXT, utm_term TEXT, utm_content TEXT,
   referrer TEXT, signup_app TEXT, signup_way TEXT`;
 
-const steps: string[] = [
+export const steps: string[] = [
   `
   CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
 

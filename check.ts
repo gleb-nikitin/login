@@ -1,0 +1,106 @@
+// The check every change passes: `bun run check`. Also writes a release's list of files: `bun check.ts release 1.0.1`.
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { filesIn, sha, type Release } from "./login/update";
+
+const root = import.meta.dir;
+const read = (path: string) => readFileSync(join(root, path), "utf8");
+function git(...args: string[]): string | null {
+  const run = Bun.spawnSync(["git", ...args], { cwd: root });
+  return run.exitCode === 0 ? run.stdout.toString().trim() : null;
+}
+const libraries = (): Record<string, string> => {
+  const lock = read("bun.lock");
+  return Object.fromEntries(Object.keys(JSON.parse(read("package.json")).dependencies).map((name) => {
+    const found = lock.split(`["${name}@`)[1]?.split('"')[0];
+    if (!found) throw new Error(`bun.lock has no ${name}: run bun install.`);
+    return [name, found];
+  }));
+};
+const manifest = (version: string): Release => ({
+  version, libraries: libraries(),
+  files: Object.fromEntries(filesIn(join(root, "login")).map((path) => [path, sha(readFileSync(join(root, "login", path)))])),
+});
+
+/** What of the old contract is gone or changed. A description may change; anything may be added, a required input may not. */
+export function broken(old: unknown, now: unknown, at = "", sent = false): string[] {
+  if (Array.isArray(old)) {
+    if (!Array.isArray(now)) return [at];
+    // Each old item is still there in some form.
+    return old.flatMap((item, i) => (now.some((other) => !broken(item, other, at, sent).length) ? [] : [`${at}/${i}`]));
+  }
+  if (old && typeof old === "object") {
+    if (!now || typeof now !== "object") return [at];
+    const before = old as Record<string, unknown>, after = now as Record<string, unknown>;
+    const asked = (of: Record<string, unknown>) => (Array.isArray(of.required) ? (of.required as string[]) : []);
+    // What a caller sends may ask for less, what an answer holds may promise more.
+    const required = sent ? asked(after).filter((name) => !asked(before).includes(name)) : asked(before).filter((name) => !asked(after).includes(name));
+    return [
+      ...required.map((name) => `${at}/required ${name}`),
+      ...Object.keys(before).filter((key) => !["description", "summary", "required"].includes(key))
+        .flatMap((key) => broken(before[key], after[key], `${at}/${key}`, sent || key === "requestBody")),
+    ];
+  }
+  return old === now ? [] : [at];
+}
+
+/** Text that must never be in a public repository. */
+const secrets = [/-----BEGIN [A-Z ]*PRIVATE KEY-----\s*[A-Za-z0-9+/=]{40}/, /\bgh[pousr]_[A-Za-z0-9]{36}/, /\bgithub_pat_[A-Za-z0-9_]{40}/,
+  /\bAKIA[0-9A-Z]{16}\b/, /\bAIza[0-9A-Za-z_-]{35}\b/, /\bsk-[A-Za-z0-9_-]{32,}/, /\bxox[baprs]-[0-9A-Za-z-]{20,}/];
+
+async function faults(): Promise<string[]> {
+  const found: string[] = [];
+  const listed = git("ls-files", "--cached", "--others", "--exclude-standard");
+  if (listed === null) return ["This is not a git repository."];
+  const files = listed.split("\n").filter((path) => existsSync(join(root, path)));
+  const readmes = files.filter((path) => basename(path) === "README.md").map(read).join("\n");
+  for (const path of files) {
+    const text = read(path);
+    // Two looks: a source file says what it is for, and a README lists the rest.
+    if (/\.(ts|js|css)$/.test(path)) {
+      if (!/^(\/\/|\/\*)/.test(text)) found.push(`${path}: its first line must say what it is for.`);
+    } else if (basename(path) !== "README.md" && !readmes.includes(basename(path))) found.push(`${path}: no README lists it.`);
+    if (/(^|\/)\.env($|\.)|\.(pem|key|secret)$/.test(path) || secrets.some((s) => s.test(text))) found.push(`${path}: looks like it holds a secret.`);
+  }
+
+  const last = git("describe", "--tags", "--match", "v*", "--abbrev=0");
+  if (last) {
+    const api = git("show", `${last}:login/api.json`);
+    if (api) for (const at of broken(JSON.parse(api), JSON.parse(read("login/api.json")))) found.push(`The contract of ${last} is only added to, but changed at ${at}`);
+    const migrations = git("show", `${last}:login/db/migrations.ts`);
+    if (migrations) {
+      const folder = mkdtempSync(join(tmpdir(), "check-"));
+      writeFileSync(join(folder, "old.ts"), migrations);
+      const before: string[] = (await import(join(folder, "old.ts"))).steps, now: string[] = (await import("./login/db/migrations")).steps;
+      rmSync(folder, { recursive: true, force: true });
+      before.forEach((step, i) => step !== now[i] && found.push(`Database step ${i + 1} of ${last} was changed: a released step never does.`));
+    }
+  }
+
+  // A release's list must be true: on its tag, and as long as nothing has been released.
+  const tag = git("tag", "--points-at", "HEAD", "--list", "v*");
+  if (tag || !git("tag", "--list", "v*")) {
+    const written = existsSync(join(root, "login/release.json")) ? read("login/release.json") : "";
+    const version: string = written ? JSON.parse(written).version : "";
+    if (!written || written !== text(manifest(version))) found.push("login/release.json differs from the files: bun check.ts release <version>");
+    else if (tag && !tag.split("\n").includes(`v${version}`)) found.push(`The tag ${tag} is not release.json's version ${version}.`);
+  }
+  return found;
+}
+const text = (release: Release) => JSON.stringify(release, null, 1) + "\n";
+
+if (import.meta.main) {
+  const [command, version] = process.argv.slice(2);
+  if (command === "release") {
+    if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) throw new Error("bun check.ts release <version such as 1.0.1>");
+    writeFileSync(join(root, "login/release.json"), text(manifest(version!)));
+    console.log(`Written: login/release.json ${version}. Commit it, then tag v${version}.`);
+  } else {
+    const found = await faults();
+    for (const line of found) console.log(line);
+    const tests = command === "--no-tests" ? 0 : await Bun.spawn(["bun", "test", "./login/test"], { cwd: root, stdout: "inherit", stderr: "inherit" }).exited;
+    if (found.length || tests !== 0) process.exit(1);
+    console.log("check passed");
+  }
+}

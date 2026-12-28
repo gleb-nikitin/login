@@ -1,3 +1,4 @@
+// A missing or wrong setting stops the start and is named.
 import { describe, expect, test } from "bun:test";
 import { check, type App, type Hooks, type Settings } from "../settings";
 

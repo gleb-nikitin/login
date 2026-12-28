@@ -1,3 +1,4 @@
+// Restoring a backup: what comes back and what never does (R-RST).
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";

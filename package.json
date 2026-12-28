@@ -1,0 +1,14 @@
+{
+  "name": "login",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "start": "bun example/start.ts",
+    "check": "bun check.ts"
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "14.2.1",
+    "uqr": "^0.1.3"
+  }
+}

@@ -1,0 +1,21 @@
+# Sending a change
+
+Projects that use this code send their changes back here. A copy is never edited: what settings and hooks do not offer
+is added here.
+
+A pull request:
+
+- brings one change and names the rule it touches (`login/RULES.md`);
+- has a test that fails without it;
+- brings pictures, at a narrow and a wide width, if it changes a form;
+- only adds to the contract (`login/api.json`) and to the database: a released step never changes;
+- passes `bun run check`, which needs no secret.
+
+It comes under the same licence (Apache-2.0). It is public and shows who uses this code: do not name your product in it.
+A hole in security is never a pull request: see `SECURITY.md`.
+
+## Releases, for the maintainer
+
+`bun check.ts release <version>` writes `login/release.json`; commit it, `bun run check`, tag `v<version>`, publish a
+release that says what changed, whether it is a security fix, whom it concerns and what to do. Within version 1, calls,
+fields and tables are only added, so any release goes over any older one.

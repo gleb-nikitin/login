@@ -1,5 +1,7 @@
 // The operator pages: find a user, what happened to their account, new account, status and statistics. They show what
 // operator.ts gives and ask for the strong proof first (R-SEC-6).
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as operator from "../operator";
 import type { Core } from "../core";
 import type { Log } from "../log";
@@ -11,6 +13,11 @@ export type Ask = {
   session: Session; path: string; get: boolean; params: URLSearchParams; data: URLSearchParams; look: Look;
   /** The form token and the account the page was shown to, carried by every form. */
   token: string; as: string;
+};
+/** Of the folder that runs, from its list of files; a folder that was never released has none. */
+const version = (): string => {
+  const file = join(import.meta.dir, "../release.json");
+  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { version: string }).version : "not released";
 };
 export type Shown = { html: string; status?: number } | { go: string };
 
@@ -131,9 +138,10 @@ ${warned.length
     return show(a.look, "Status", "/operator/status", `${back("/operator", "users")}${title("Status")}
 ${section("Backups", `<p>${s.backupAt ? `The last one arrived ${date(s.backupAt)}.` : "None has arrived yet."}</p>${s.restoredFrom ? `<p class="quiet">Restored from the backup of ${date(s.restoredFrom)}.</p>` : ""}`)}
 ${section("Mail", `<p>${s.mails.waiting} waiting, ${s.mails.failing} of them failed at least once.</p>`)}
+${section("Version", `<p>${esc(version())}</p>`)}
 ${section("Database", `<p>Migration ${s.migration}.</p>`)}
 ${section("Closed accounts a restore left", list(s.waiting.map((w) => `<li>${link(w.id, nameOf(w))}<br><span class="quiet">Open it or delete it.</span></li>`), "None."))}
-${section("Moves to a new address", list(s.recoveries.map((r) => `<li>${link(r.account, r.account)}<br><span class="quiet">${date(r.due)}</span></li>`), "None."))}
+${section("Moves to a new address", list(s.recoveries.map((r) => `<li>${link(r.account, r.email)}<br><span class="quiet">${date(r.due)}</span></li>`), "None."))}
 ${section("Operators", list(s.operators.map((o) => `<li>${link(o.id, nameOf(o))}<br><span class="quiet">since ${day(o.operatorAt!)}</span></li>`), "None."))}`);
   }
 

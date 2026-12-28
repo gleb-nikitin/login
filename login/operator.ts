@@ -205,6 +205,8 @@ export function userPage(core: Core, id: string) {
 }
 export type UserPage = NonNullable<ReturnType<typeof userPage>>;
 
+const nameOfAccount = (core: Core, id: string) => accounts.get(core.db, id)?.email ?? id;
+
 export function statusPage(core: Core) {
   const number = (key: string) => Number(core.db.meta(key) ?? 0);
   return {
@@ -214,7 +216,7 @@ export function statusPage(core: Core) {
     mails: core.outbox.state(),
     operators: accounts.operators(core.db),
     waiting: accounts.waitingForOperator(core.db),
-    recoveries: waitingRecoveries(core.db).map((r) => ({ account: r.account, due: r.dueAt })),
+    recoveries: waitingRecoveries(core.db).map((r) => ({ account: r.account, email: nameOfAccount(core, r.account), due: r.dueAt })),
   };
 }
 export type StatusPage = ReturnType<typeof statusPage>;

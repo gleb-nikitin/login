@@ -5,7 +5,17 @@ a project copies the `login/` folder into its code base and starts it inside its
 
 | Here | What it is |
 |---|---|
-| `login/` | the folder a project copies. Start at `login/README.md` |
+| `login/` | the folder a project copies, from a release. Start at `login/README.md` |
 | `example/` | a host to start and try, a second web app and a Linux app: `bun example/start.ts` |
+| `check.ts` | `bun run check`, what every change passes; `bun check.ts release <version>` |
+| `.github/workflows/check.yml` | runs that check on GitHub |
+| `package.json`, `bun.lock` | the libraries, pinned |
+| `SECURITY.md` | how to report a hole, how fixes are announced |
+| `CONTRIBUTING.md` | how to send a change |
+| `LICENSE`, `NOTICE` | Apache-2.0; what is not under it |
+| `.gitignore`, `example/.gitignore` | what stays out of git |
 
-Licence: Apache-2.0 (`LICENSE`).
+## Releases
+
+A release is a tag such as `v1.0.0`; its notes say what changed and whether it is a security fix. A project copies
+`login/` from a release, keeps it unedited, and checks every day whether a fix concerns it (`login/README.md`, "Updates").
