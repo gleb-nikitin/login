@@ -1,11 +1,11 @@
 // The screens of the web kit, as HTML. They show what an answer asks for and know no rules.
 import type { Warning } from "../hints";
-import { alert, ASSETS, back, emailField, esc, field, hidden, page, status, title, type Look } from "./html";
+import { alert, ASSETS, back, emailField, entered, esc, field, hidden, page, status, title, type Look } from "./html";
 
 /** What a form carries along: the hidden fields every post needs. */
 export type Form = { token: string };
 const form = (f: Form, action: string, inner: string, attrs = "") =>
-  `<form method="post" action="${action}"${attrs}>${hidden("form", f.token)}${inner}</form>`;
+  `<form method="post" action="${action}"${attrs}>${hidden("form", f.token)}${entered(inner)}</form>`;
 
 const svg = (d: string) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const icons: Record<string, string> = {

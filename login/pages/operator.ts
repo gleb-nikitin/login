@@ -5,7 +5,7 @@ import type { Core } from "../core";
 import type { Log } from "../log";
 import { said } from "../screen";
 import type { Session } from "../sessions";
-import { back, day, emailField, esc, field, hidden, page, status, alert, title, type Look } from "../web/html";
+import { back, day, emailField, entered, esc, field, hidden, page, status, alert, title, type Look } from "../web/html";
 
 export type Ask = {
   session: Session; path: string; get: boolean; params: URLSearchParams; data: URLSearchParams; look: Look;
@@ -24,7 +24,7 @@ const date = (at: number) => `${day(at)}, ${new Date(at).toISOString().slice(11,
 const nav = (on: string) =>
   `<nav class="switch" aria-label="Operator pages">${[["/operator", "Users"], ["/operator/new", "New account"], ["/operator/statistics", "Statistics"], ["/operator/status", "Status"]]
     .map(([href, label]) => `<a class="button${href === on ? " selected" : ""}" href="${href}"${href === on ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</nav>`;
-const form = (a: Ask, action: string, inner: string) => `<form method="post" action="${action}">${hidden("form", a.token)}${hidden("as", a.as)}${inner}</form>`;
+const form = (a: Ask, action: string, inner: string) => `<form method="post" action="${action}">${hidden("form", a.token)}${hidden("as", a.as)}${entered(inner)}</form>`;
 const show = (look: Look, name: string, on: string, body: string, status = 200): Shown =>
   ({ html: page(look, name, body, { wide: true, before: nav(on) }), status });
 const list = (items: string[], none: string) => (items.length ? `<ul class="plain">${items.join("")}</ul>` : `<p class="quiet">${esc(none)}</p>`);

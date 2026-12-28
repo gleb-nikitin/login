@@ -56,6 +56,13 @@ export async function open(sandbox: boolean) {
   }
   return {
     errors, run, settle,
+    /** The Enter key, as a person presses it in the focused field. */
+    async enter() {
+      const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 };
+      await send("Input.dispatchKeyEvent", { type: "keyDown", ...key, text: "\r" });
+      await send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+      await settle();
+    },
     width: (width: number) => send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: width < 500 }),
     async go(url: string) {
       await send("Page.navigate", { url });
@@ -78,6 +85,10 @@ export async function checkApp(app: string, say: (line: string) => void): Promis
     if (!ok) failed++;
   };
   const path = () => b.run<string>("location.pathname");
+  const pressEnter = async (values: Record<string, string>) => {
+    await b.run(`(() => { for (const [id, value] of Object.entries(${JSON.stringify(values)})) { const e = document.getElementById(id); e.value = value; e.focus(); } })()`);
+    await b.enter();
+  };
   const selected = () => b.run<string>(`document.querySelector('nav.switch [aria-current="page"]')?.textContent ?? ""`);
   const submit = async (selector: string, values: Record<string, string> = {}) => {
     await b.run(`(() => { for (const [id, value] of Object.entries(${JSON.stringify(values)})) document.getElementById(id).value = value;
@@ -103,8 +114,8 @@ export async function checkApp(app: string, say: (line: string) => void): Promis
     await b.go(`${at}/sign-in`);
     await submit("form.picker .button.main", { email, password: "not the password" });
     check((await b.run<string>(`document.getElementById("password-note")?.textContent ?? ""`)) !== "", "a wrong password is said under the field");
-    await submit("form.picker .button.main", { email, password });
-    check((await path()) !== "/sign-in", "signing in with the password goes on");
+    await pressEnter({ email, password });
+    check((await path()) !== "/sign-in", "signing in with the password and Enter goes on");
     await b.go(`${at}/account`);
     await submit(signOut);
     for (const address of ["/sign-in", "/sign-up", "/forgot"]) {

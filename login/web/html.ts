@@ -55,6 +55,17 @@ export const back = (href: string, where: string) => `<a class="button back" hre
 export const status = (text?: string) => (text ? `<p class="notice" role="status">${esc(text)}</p>` : "");
 export const alert = (text?: string) => (text ? `<p class="notice" role="alert">${esc(text)}</p>` : "");
 export const hidden = (name: string, value: string) => `<input type="hidden" name="${esc(name)}" value="${esc(value)}">`;
+/**
+ * Enter in a field presses a form's first submit button. Where that would not be the main one (a provider's, a fix for a typo),
+ * a copy of the main one, out of sight and out of the tab order, goes first.
+ */
+export function entered(inner: string): string {
+  const submits = [...inner.matchAll(/<button(?![^>]*type="button")([^>]*)>/g)].map((m) => m[1]!);
+  const main = submits.find((a) => /class="[^"]*\bmain\b/.test(a)) ?? submits.find((a) => !a.includes("formnovalidate"));
+  if (main === undefined || main === submits[0]) return inner;
+  const carried = main.match(/ (name|value)="[^"]*"/g)?.join("") ?? "";
+  return `<button class="unseen" tabindex="-1" aria-hidden="true"${carried}></button>${inner}`;
+}
 export const title = (text: string) => `<h1 class="heading">${esc(text)}</h1>`;
 
 type FieldOptions = {
