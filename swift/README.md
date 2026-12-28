@@ -14,6 +14,21 @@ edit it. iOS 17 and macOS 14 or later, Swift 6. No third-party library.
 
 So: build it, run the tests, and try every way in on a device before you ship. Please send back what you had to change.
 
+## Not ready for production
+
+A review on Linux found these faults in the kit. They are not fixed. Fix them in your copy, or live with them knowingly:
+
+1. If the device's key store loses a write while "Sign out on all devices" fails, the sign-in form shows no warning,
+   and other devices stay signed in.
+2. If the server cannot be reached while a password change asks for a fresh proof, nothing is shown, and the new
+   password stays in the app's memory.
+3. After a mailed link is opened while the account screen is up, that screen is stale. Close and reopen it before
+   changing anything (pulling to refresh is not enough): "Secure my account" can say a password will keep working
+   and then remove it.
+4. At start the app shows the remembered name and ID until the server answers, even if the sign-in was ended
+   elsewhere, and offline they stay. Never show anything private on the strength of them. The sample offers no
+   sign-out when it starts offline.
+
 ## Build it in
 
 1. Copy this folder to your project, such as `Vendor/Login`, and add it in Xcode: File, Add Package Dependencies, Add Local.

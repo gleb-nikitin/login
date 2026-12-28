@@ -4,7 +4,7 @@
  "advisories": "https://github.com/gleb-nikitin/login/security/advisories",
  "files": {
   "Package.swift": "6f98a9a07bc84b12040994d02eb87a0e522c9e97fbeae3b35a5942e0d51fbd03",
-  "README.md": "324fab137dd640f6198310d10db515d2ca3ace986e901c254a012fadddd72abe",
+  "README.md": "894c0a9cbaa37e1622f01939a9891fd0c5ae92ec462b741deefe26ad41289028",
   "Sources/LoginKit/AccountModel.swift": "750e421bd4587494d4c40bf7be26fa3e7f90423e08e6c449ce56be21a7fdfd5d",
   "Sources/LoginKit/Answer.swift": "941ead50ddbf70c9827dcf1bf99157b7bf5f03be25c84a23b81ab3d800bac7ea",
   "Sources/LoginKit/Client.swift": "6ac18139603f36d2b58467fb4508b2026cbf84eb37b847a29fd57cbb3ad37b4d",
