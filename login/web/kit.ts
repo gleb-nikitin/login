@@ -44,7 +44,9 @@ export type Port = {
   /** The operator pages, in the host only (R-SEC-6). */
   operator?: {
     is(held: Held): boolean;
-    page(ask: { held: Held; path: string; get: boolean; params: URLSearchParams; data: URLSearchParams; look: Look; token: string }): { html: string; status?: number } | { go: string };
+    /** Where they are: they answer on the login's own host name alone, so that no script of the app's pages reaches them. */
+    at: string;
+    page?(ask: { held: Held; path: string; get: boolean; params: URLSearchParams; data: URLSearchParams; look: Look; token: string }): { html: string; status?: number } | { go: string };
   };
   /** One row in the log for a page or a form of the login, by a fixed name (R-LOG-1). Only the host can write it. */
   seen?(name: string, status: number, ms: number): void;
@@ -96,6 +98,11 @@ export function parseCookies(req: Request): Record<string, string> {
 /** Whether `host` is the domain or under it. */
 export const onDomain = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`);
 export const sessionCookie = (req: Request) => parseCookies(req)[COOKIE.session];
+/**
+ * R-SEC-3 for your own routes: on a change the cookie counts only from the app's own page. A browser sends it from every
+ * address of the company's domain.
+ */
+export const fromOwnPage = (req: Request, origin: string) => req.method === "GET" || req.method === "HEAD" || req.headers.get("origin") === origin;
 
 const SOURCE = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "referrer"] as const;
 /** The tags of this address and where the visitor came from, or nothing. */
@@ -689,7 +696,7 @@ export function webPages(port: Port) {
     }
     if (unsure) return html(view.unavailable(look), 503);
     const forOperators = path === "/operator" || path.startsWith("/operator/");
-    if (forOperators && !port.operator) return plain("Not found", 404);
+    if (forOperators && !port.operator?.page) return plain("Not found", 404);
     if (!held) {
       if (forOperators) return go(`/sign-in?next=${encodeURIComponent(get ? `${path}${url.search}` : "/operator")}`);
       // The account screen and closing have addresses to link to: they ask for a sign-in and come back (R-ACC-6).
@@ -702,11 +709,11 @@ export function webPages(port: Port) {
       // Only an ended sign-in leads back to the form. A login that can't be reached is said, with a way to try again.
       if (!("done" in answer)) return "no" in answer && ENDED.has(answer.no) ? signInAgain() : html(view.unavailable(look), 503);
       const ways = await call("/api/ways", {}), passkeys = offersPasskey(ways), providers = offersProviders(ways);
-      return html(view.account(look, { token: formToken, a: answer.done.account as view.AccountView, home: port.home, passkeys, providers, notice: note, operator: port.operator?.is(held!), ...more }), status);
+      return html(view.account(look, { token: formToken, a: answer.done.account as view.AccountView, home: port.home, passkeys, providers, notice: note, operator: port.operator?.is(held!) ? port.operator.at : undefined, ...more }), status);
     };
 
     if (forOperators) {
-      const shown = port.operator!.page({ held, path, get, params: url.searchParams, data, look, token: formToken });
+      const shown = port.operator!.page!({ held, path, get, params: url.searchParams, data, look, token: formToken });
       return "go" in shown ? go(shown.go) : html(shown.html, shown.status);
     }
     if (path === "/account") return account();
@@ -769,7 +776,8 @@ export function webPages(port: Port) {
       const after = "done" in answer ? (answer.done.account as view.AccountView) : undefined;
       if (after?.password && !after.email) return html(view.oldPasswordWorks(look, { token: formToken, as: held.user, email: after.email_unconfirmed ?? "" }));
       say(after ? "Everything else is signed out. Set a new password, then check your ways in." : refusalOf(answer)?.say ?? "Try again.");
-      return go("/account");
+      // No older copy of the login's cookie opens anything now: the browser in use gets a new one.
+      return go(after ? arrive("/account") : "/account");
     }
     if (path === "/account/close") {
       if (get) return html(view.closeAccount(look, { token: formToken, as: held.user }));
@@ -864,7 +872,7 @@ export function webPages(port: Port) {
       // Every session of the account ended, this one too; the answer carries this browser's new one.
       put(COOKIE.session, await port.keep(answer.done.session as Signed, person), 180 * 24 * 60 * minute);
       say("Password saved.");
-      return go("/account");
+      return go(arrive("/account"));
     }
     return account({ passwordError: refusalOf(answer)?.say }, 422);
   }

@@ -28,7 +28,8 @@ describe("the code", () => {
   });
 
   test("only sign-in.ts starts a session, and the import (R-IN-1)", () => {
-    const starting = sources.filter(({ text }) => /sessions\.start\(/.test(text)).map((s) => s.file).sort();
+    // By whatever name the sessions are held: a start takes the account it is for.
+    const starting = sources.filter(({ text }) => /sessions\.start\b|\.start\(\s*\{\s*account\b/.test(text)).map((s) => s.file).sort();
     expect(starting).toEqual(["db/import.ts", "sign-in.ts"]);
   });
 

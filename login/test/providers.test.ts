@@ -2,6 +2,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { stepOf, totp } from "../authenticator";
 import { challengeOf } from "../providers";
 import type { Hooks } from "../settings";
 import { standIn } from "./provider-stand";
@@ -375,4 +376,77 @@ describe("after the phase 5 review", () => {
     await w.login.tick();
     expect(w.mails.findLast((m) => m.subject === "Your account is closed")!.text).toContain("Apple Account");
   }), 30_000);
+});
+
+// A proof counts for the address and the account it was made for (R-IN-5, R-MAIL-1).
+describe("a sign-in whose address changes after the mailbox was proved", () => {
+  const VICTIM = "victim@company.com";
+  type Stand = Awaited<ReturnType<typeof withStand>>;
+  /** The victim, with the authenticator app as second step or as an admin. */
+  async function victim(w: Stand, kind: "second step" | "admin") {
+    const rita = await w.account(VICTIM);
+    const begun = await w.call("/api/account/authenticator/start", {}, rita.access);
+    await w.call("/api/account/authenticator/confirm", { code: totp(begun.done.secret, stepOf(w.at.now) - 1) }, rita.access);
+    if (kind === "admin") w.login.guard(rita.user, true);
+    else await w.call("/api/account/authenticator/second-step", { on: true }, rita.access);
+    w.elsewhere();
+    return rita;
+  }
+  /** A provider's answer on a sign-in that is under way already, by the sheet or through the browser. */
+  async function again(w: Stand, way: "sheet" | "browser", signIn: string | undefined, email: string) {
+    if (way === "sheet") {
+      const begun = (await w.call("/api/provider/start", { provider: "google", ...(signIn ? { signIn } : {}) })).done;
+      const token = stand.token("google", "phone.apps.google", begun.nonce, email);
+      return { signIn: begun.signIn as string, answer: await w.call("/api/provider/token", { signIn: begun.signIn, token }) };
+    }
+    const begun = (await w.call("/api/provider/start", { provider: "google", challenge: challengeOf(verifier), return: BACK, ...(signIn ? { signIn } : {}) })).done;
+    const handed = await w.call("/api/provider/answer", { params: stand.back(begun.url, email) });
+    const code = new URL(handed.done.url).searchParams.get("code")!;
+    return { signIn: begun.signIn as string, answer: await w.call("/api/provider/return", { signIn: begun.signIn, code, verifier }) };
+  }
+
+  for (const way of ["sheet", "browser"] as const)
+    for (const proof of ["code", "link"] as const)
+      for (const kind of ["second step", "admin"] as const)
+        test(`the proof of the first opens nothing for the second: ${way}, typed ${proof}, ${kind}`, () => using(async (w) => {
+          const rita = await victim(w, kind);
+          const first = await again(w, way, undefined, "eve@gmail.com");
+          await w.call("/api/sign-in/code", { signIn: first.signIn });
+          await w.login.tick();
+          const code = w.code("eve@gmail.com"), token = w.mails.findLast((m) => m.to === "eve@gmail.com")!.text.match(/#(\S+)/)![1]!;
+          await again(w, way, first.signIn, "eve@gmail.com");
+          await w.call("/api/sign-in/email", { signIn: first.signIn, email: VICTIM });
+          const done = proof === "code" ? await w.call("/api/code", { signIn: first.signIn, code }) : await w.call("/api/link", { token, signIn: first.signIn });
+          expect(done.done?.session?.user).not.toBe(rita.user);
+          expect(done.done?.session).toBeUndefined();
+        }), 60_000);
+
+  test("her own code still finishes her own sign-in", () => using(async (w) => {
+    const first = await again(w, "sheet", undefined, "eve@gmail.com");
+    await w.call("/api/sign-in/code", { signIn: first.signIn });
+    await w.login.tick();
+    expect((await w.call("/api/code", { signIn: first.signIn, code: w.code("eve@gmail.com") })).done.session).toMatchObject({ email: "eve@gmail.com" });
+  }), 30_000);
+
+  test("an authenticator code typed for one account does not count for the next one", () => using(async (w) => {
+    const make = async (email: string) => {
+      const made = await w.account(email);
+      w.elsewhere();
+      await again(w, "sheet", undefined, email);
+      const session = (await again(w, "sheet", undefined, email)).answer.done.session;
+      const secret = (await w.call("/api/account/authenticator/start", {}, session.access)).done.secret as string;
+      await w.call("/api/account/authenticator/confirm", { code: totp(secret, stepOf(w.at.now) - 1) }, session.access);
+      await w.call("/api/account/authenticator/second-step", { on: true }, session.access);
+      return { ...made, access: session.access as string, secret };
+    };
+    const rita = await make("rita@gmail.com"), eve = await make("eve@gmail.com");
+    await w.call("/api/account/close", {}, eve.access);
+    w.at.now += minute;
+    w.elsewhere();
+    const first = await again(w, "sheet", undefined, "eve@gmail.com");
+    expect((await w.call("/api/sign-in/second-step", { signIn: first.signIn, code: totp(eve.secret, stepOf(w.at.now)) })).ask).toBe("keep");
+    const third = await again(w, "sheet", first.signIn, "rita@gmail.com");
+    expect(third.answer.done?.session?.user).not.toBe(rita.user);
+    expect(third.answer.ask).toBe("second_step");
+  }), 60_000);
 });

@@ -95,6 +95,10 @@ export function mailActions(db: Db, keys: Keys, limits: Limits) {
     },
 
     voidFor: (account: string): void => voidFor(db, account),
+    /** A sign-in whose address or account changed: what was mailed for it opens nothing. */
+    voidSignIn(signIn: string): void {
+      db.run("UPDATE mail_actions SET void_at = ? WHERE sign_in_id = ? AND spent_at IS NULL AND void_at IS NULL", db.now(), signIn);
+    },
     prune(): void {
       db.run("DELETE FROM mail_actions WHERE expires_at <= ?", db.now() - 30 * 24 * 60 * 60_000);
     },

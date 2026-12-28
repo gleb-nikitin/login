@@ -16,10 +16,13 @@ type HostApp = Extract<App, { kind: "host" }>;
 /** `alone`: the operator pages on the login's own host name, where that is another one than the host's. */
 export function hostPort(core: Core, calls: ReturnType<typeof api>, log: Log, app: HostApp, look: { oneLine?: boolean; home?: string; alone?: string }): Port {
   const operators = operatorPages(core, log, app.name);
+  // The operator pages answer where the address is the login's own host name, and nowhere else (R-SEC-7).
+  const theirs = !!look.alone || new URL(app.address).hostname === core.settings.loginHost;
   return {
     operator: {
       is: (held) => operators.is(held.ref as Session),
-      page: ({ held, ...ask }) => operators.page({ ...ask, session: held.ref as Session, as: held.user }),
+      at: theirs ? "/operator" : `${loginOrigin(core)}/operator`,
+      page: theirs ? ({ held, ...ask }) => operators.page({ ...ask, session: held.ref as Session, as: held.user }) : undefined,
     },
     seen: (name, status, ms) => log.record({ app: app.name, name, result: String(status), ms }),
     look: { company: core.settings.company, stylesheet: core.settings.stylesheet, oneLine: look.oneLine, ...(look.alone ? { solo: true } : {}) },

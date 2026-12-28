@@ -140,8 +140,10 @@ describe("the strong proof (R-SEC-6)", () => {
   test("a user without the right sees that the pages are for operators", async () => {
     const w = await world(), rita = browser(w.sites);
     await w.confirmed(rita);
-    const page = await rita.send(`${HOST}/operator`);
-    // The pages are on the login's own host name; the host's address has none for a user either.
+    // The pages are on the login's own host name; the host's address has none.
+    expect((await rita.send(`${HOST}/operator`)).status).toBe(404);
+    await rita.post(`${LOGIN}/sign-in`, { way: "password", email: "rita@company.com", password: PASSWORD });
+    const page = await rita.send(`${LOGIN}/operator`);
     expect(page.status).toBe(403);
     expect(page.text).toContain("This page is for operators");
     expect((await rita.send(`${HOST}/account`)).text).not.toContain("Operator pages");
@@ -163,8 +165,23 @@ describe("the strong proof (R-SEC-6)", () => {
     const who = w.login.who(w.request(HOST, rita));
     expect(who).toHaveProperty("strong", true);
     expect(who).not.toHaveProperty("operator");
-    expect((await rita.send(`${HOST}/operator`)).status).toBe(403);
+    await rita.post(`${LOGIN}/sign-in`, { way: "password", email: "rita@company.com", password: PASSWORD });
+    expect((await rita.send(`${LOGIN}/operator`)).status).toBe(403);
     expect(w.login.guard(id, false)).toEqual({ ok: true });
+  });
+});
+
+describe("the operator pages (review F22)", () => {
+  test("answer on the login's host name alone: an operator signed in to the app has a link there and no page at home", async () => {
+    const { w, boss } = await operatorWorld();
+    await boss.send(`${HOST}/prove`);
+    const inApp = browser(w.sites);
+    await inApp.post(`${HOST}/sign-in`, { way: "mail", email: BOSS });
+    await inApp.post(`${HOST}/code`, { code: (await w.mail(BOSS)).code }, `${HOST}/check-mail`);
+    expect((await inApp.send(`${HOST}/account`)).text).toContain(`href="${LOGIN}/operator"`);
+    for (const path of ["/operator", "/operator/status", "/operator/user?id=usr_x"]) expect((await inApp.send(`${HOST}${path}`)).status).toBe(404);
+    expect((await inApp.post(`${HOST}/operator/user`, { id: "usr_x", do: "block" }, `${HOST}/account`)).status).toBe(404);
+    expect((await boss.send(`${LOGIN}/operator`)).status).toBe(200);
   });
 });
 

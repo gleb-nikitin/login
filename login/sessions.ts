@@ -1,6 +1,7 @@
 // Sessions: the only file that writes them. One account in one app on one device (R-SES-1 to R-SES-4).
 import { timingSafeEqual } from "node:crypto";
 import * as accounts from "./accounts";
+import { revoke } from "./browser";
 import * as changes from "./changes";
 import type { Db } from "./db";
 import { randomToken, type Keys } from "./db/keys";
@@ -40,6 +41,7 @@ const session = (r: Row): Session => ({
 
 /** Everything of this account. Other servers are told even if nothing was left to end here. */
 export function endAccountSessions(db: Db, account: string, reason: string): void {
+  revoke(db, account);
   db.run(`UPDATE sessions SET ended_at = ?, "end" = ? WHERE account_id = ? AND ended_at IS NULL`, db.now(), reason, account);
   changes.add(db, { kind: "user-ended", account });
 }
@@ -127,9 +129,12 @@ export function sessions(db: Db, keys: Keys, limits: Limits) {
     proved: (id: string, account: string, proof: Proof): void =>
       void db.run("UPDATE sessions SET proved_at = ?, proved_by = ?, strong_at = coalesce(?, strong_at) WHERE id = ? AND account_id = ?",
         db.now(), JSON.stringify(proof), strong(proof) ? db.now() : null, id, account),
-    /** A session that replaces another keeps the day of the real sign-in (R-SES-2) and when the strong proof was (R-SEC-6). */
-    carry: (id: string, signedInAt: number, strongAt: number | null = null): void =>
-      void db.run("UPDATE sessions SET signed_in_at = ?, strong_at = ? WHERE id = ?", signedInAt, strongAt, id),
+    /**
+     * A session that replaces another keeps the day of the real sign-in (R-SES-2), when the strong proof was (R-SEC-6) and,
+     * where it says, when the last fresh one was: changing the password makes no new proof (R-ACC-1).
+     */
+    carry: (id: string, signedInAt: number, strongAt: number | null = null, provedAt: number | null = null): void =>
+      void db.run("UPDATE sessions SET signed_in_at = ?, strong_at = ?, proved_at = coalesce(?, proved_at) WHERE id = ?", signedInAt, strongAt, provedAt, id),
     /** A live session by its id alone, for a sign-out and a server's own end. */
     find: (id: string): Session | null => {
       const r = live("s.id = ?", id)[0];
@@ -183,10 +188,12 @@ export function sessions(db: Db, keys: Keys, limits: Limits) {
     tie: (id: string, browser: string): void => void db.run("UPDATE sessions SET browser_id = ? WHERE id = ?", browser, id),
     endAccount: (account: string, reason: string): void => endAccountSessions(db, account, reason),
     /** "Secure my account": every session but this one, the other web apps of this browser included (R-SES-1, R-ACC-4). */
-    endOthers: (account: string, keep: string, reason: string): void =>
+    endOthers: (account: string, keep: string, reason: string): void => {
+      revoke(db, account);
       told(db.all<{ id: string; account_id: string }>(
         `UPDATE sessions SET ended_at = ?, "end" = ? WHERE account_id = ? AND id <> ? AND ended_at IS NULL RETURNING id, account_id`,
-        db.now(), reason, account, keep)),
+        db.now(), reason, account, keep));
+    },
     prune(): void {
       const before = db.now() - 30 * 24 * 60 * 60_000;
       db.run("DELETE FROM sessions WHERE ended_at <= ? OR used_at <= ?", before, before - limits.sessionIdle);

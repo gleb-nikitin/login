@@ -270,7 +270,6 @@ export function fromPass(core: Core, caller: Caller, source: Session, browser: s
   });
   // The day of the real sign-in stays (R-SES-2).
   core.sessions.carry(made.id, source.signedInAt);
-  core.limits.markKnown(caller.device, account.id);
   activity.write(core.db, { account: account.id, kind: "signed-in", by: "user", session: made.id });
   return { session: made.id, answer: { done: { session: sessionAnswer(account, made.id, source.way, made) } } };
 }
@@ -334,6 +333,10 @@ export async function submitCode(core: Core, caller: Caller, body: { signIn: str
   const taken = core.limits.take("code", email, from(core, caller, u.row.account_id ?? undefined));
   if ("limit" in taken) return taken.limit === "R-LIM-2" ? refusal("codes_stopped", "code") : limited(taken, "code");
   return core.db.tx(() => {
+    // Read again: a provider's answer may have changed whose sign-in this is while this one waited.
+    const now = find(core, caller, body.signIn);
+    if (!now || emailOf(core, now.row) !== email) return refusal("link_over", "code");
+    Object.assign(u, { row: { ...now.row, account_id: now.row.account_id ?? u.row.account_id }, given: now.given });
     const used = core.mails.useCode({ signIn: u.row.id }, body.code);
     if (!used.ok) {
       if (used.none) {
@@ -528,6 +531,7 @@ export async function newPassword(
     if (hashed) {
       passwords.set(core.db, account.id, hashed, passwords.isCommon(body.password!));
       if (u.row.intent === "reset") core.sessions.endAccount(account.id, "password-changed");
+      core.limits.forget(account.id, u.row.device_id);
       told(core, account, "password-changed");
     }
     u.given.newPassword = true;
@@ -627,7 +631,7 @@ export async function passkeyVerify(core: Core, caller: Caller, body: { signIn: 
     if (!still || still.accountId !== key.accountId) return no("wrong", sentences.passkey_unknown);
     // A sign-in that already knows whose it is takes only that account's passkey.
     if (u.row.account_id && u.row.account_id !== still.accountId) return no("wrong", sentences.passkey_other);
-    u.row.account_id = still.accountId;
+    if (!u.row.account_id) setEmail(core, u, null, still.accountId);
     u.given.passkey = still.addedAt;
     passkeys.used(core.db, still.id, counter);
     return proceed(core, caller, u);
@@ -721,6 +725,7 @@ export async function changePassword(core: Core, caller: Caller, body: { passwor
     const account = accounts.get(core.db, s.account)!;
     passwords.set(core.db, account.id, hashed, passwords.isCommon(body.password));
     core.sessions.endAccount(account.id, "password-changed");
+    core.limits.forget(account.id, now.device);
     told(core, account, "password-changed");
     // Every session ends, this one too, and this device gets a new one of the same sign-in.
     const made = core.sessions.start({
@@ -728,7 +733,7 @@ export async function changePassword(core: Core, caller: Caller, body: { passwor
       label: now.label, way: now.way, proof: now.provedBy,
       version: caller.version,
     });
-    core.sessions.carry(made.id, now.signedInAt, now.strongAt);
+    core.sessions.carry(made.id, now.signedInAt, now.strongAt, now.provedAt);
     return { done: { session: sessionAnswer(account, made.id, now.way, made) } };
   });
 }
@@ -751,7 +756,23 @@ export const spendNonce = (core: Core, id: string): boolean => core.db.run("UPDA
 export const waiting = (core: Core, id: string) =>
   core.db.get<Row & { provider: string | null; nonce_digest: string | null; challenge: string | null; return_to: string | null }>(
     "SELECT * FROM sign_ins WHERE id = ? AND ended_at IS NULL AND expires_at > ?", id, core.db.now());
-export const setEmail = (core: Core, u: Under, email: string | null): void => {
+/**
+ * The only change of whose sign-in this is, by address or by account. A proof counts for the one it was made for: a change
+ * drops every proof made before and cancels the mails still open (R-MAIL-1). Inside the caller's transaction.
+ */
+export const setEmail = (core: Core, u: Under, email: string | null, account: string | null = u.row.account_id): void => {
+  const whose = () => {
+    const address = emailOf(core, u.row);
+    return { account: u.row.account_id, address: address && accounts.normalEmail(address) };
+  };
+  const before = whose();
+  u.row.account_id = account;
   u.row.email_enc = email === null ? null : core.keys.seal("sign-in", email);
-  core.db.run("UPDATE sign_ins SET email_enc = ? WHERE id = ?", u.row.email_enc, u.row.id);
+  const after = whose();
+  if ((before.account && before.account !== after.account) || (before.address && before.address !== after.address)) {
+    u.given = { ...u.given, password: undefined, common: undefined, mail: undefined, app: undefined, passkey: undefined, earlier: undefined };
+    core.mails.voidSignIn(u.row.id);
+  }
+  core.db.run("UPDATE sign_ins SET email_enc = ?, account_id = ?, given = ? WHERE id = ?",
+    u.row.email_enc, u.row.account_id, JSON.stringify(u.given), u.row.id);
 };

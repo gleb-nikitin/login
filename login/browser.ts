@@ -26,6 +26,16 @@ export function create(db: Db, keys: Keys): { id: string; cookie: string } {
 export const accountOf = (db: Db, id: string) => db.get<{ account_id: string | null }>("SELECT account_id FROM browsers WHERE id = ?", id)?.account_id ?? null;
 export const setAccount = (db: Db, id: string, account: string): void => void db.run("UPDATE browsers SET account_id = ? WHERE id = ?", account, id);
 
+/** A new cookie value for this browser: a copy of the old one opens nothing. */
+export function renew(db: Db, keys: Keys, id: string): string {
+  const cookie = randomToken();
+  db.run("UPDATE browsers SET cookie_digest = ? WHERE id = ?", keys.digest("browser", cookie), id);
+  return cookie;
+}
+/** Every session of the account ends: no browser's cookie opens it again, a copy included. Inside the caller's transaction. */
+export const revoke = (db: Db, account: string): void =>
+  void db.run("UPDATE browsers SET cookie_digest = 'revoked ' || id, account_id = NULL WHERE account_id = ?", account);
+
 // --- the trip ----------------------------------------------------------------
 
 export type Trip = {

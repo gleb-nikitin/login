@@ -18,11 +18,12 @@ const path = (p: string | undefined) => (p && /^\/(?![/\\])[^\\\s#]*$/.test(p) ?
 /** A pass is a link: what is said of it names the link, not a code. */
 const passOver = () => no("link_over", sentences.pass_over);
 
-const said = (core: Core, account: string) => {
+const named = (core: Core, account: string, confirmedOnly: boolean) => {
   const a = accounts.get(core.db, account)!;
-  return a.email ?? a.name ?? "another account";
+  return ((confirmedOnly ? a.confirmedAt !== null : true) && a.email) || (confirmedOnly ? "another account" : a.name ?? "another account");
 };
-const question = (core: Core, from: string, to: string, more: object) => ({ ask: "switch", from: said(core, from), to: said(core, to), ...more });
+/** The account offered is somebody's that may not be the user: only an address its owner confirmed names it. */
+const question = (core: Core, from: string, to: string, more: object) => ({ ask: "switch", from: named(core, from, false), to: named(core, to, true), ...more });
 
 /** The account signed in in a browser, with one of its sessions there; null when there is none. */
 function openIn(core: Core, id: string | null): Session | null {
@@ -58,6 +59,9 @@ export function pass(core: Core, caller: Caller, body: { app: string; path?: str
   return core.db.tx(() => {
     const s = core.sessions.live(caller.session!.account, caller.session!.id);
     if (!s) return refusal("signed_out");
+    // A web app's session opens its own app and no other, so that its server reaches nothing but its own users (R-APP-5).
+    // The session says which app it is of: the caller's name anyone can claim for an installed one.
+    if ((s.kind === "web" || s.kind === "host") && s.app !== target.name) return refusal("refused");
     const to = path(body.path);
     const made = passes.make(core.db, core.keys, { account: s.account, fromSession: s.id, app: target.name, path: to });
     const url = `${target.address.replace(/\/$/, "")}/login-pass${to ? `?next=${encodeURIComponent(to)}` : ""}#${made.token}`;
@@ -135,6 +139,12 @@ function remember(core: Core, page: Page): string {
   return made.id;
 }
 
+/** A browser that takes an account it has not open gets a new cookie value, so that an older copy opens nothing. */
+function renew(core: Core, page: Page, id: string, account: string): string {
+  if (!page.setCookie && openIn(core, id)?.account !== account) page.setCookie = page.cookie = browser.renew(core.db, core.keys, id);
+  return id;
+}
+
 export function ask(core: Core, page: Page, body: { app: string; pass?: string }): Answer {
   return core.db.tx(() => {
     const here = openIn(core, browser.find(core.db, core.keys, page.cookie));
@@ -149,7 +159,7 @@ export function ask(core: Core, page: Page, body: { app: string; pass?: string }
     if (!p || p.app !== body.app || !passes.open(core.db, p) || p.heldUntil !== null || !source(core, p)) return passOver();
     if (here && here.account !== p.account)
       return question(core, here.account, p.account, { switch: passes.hold(core.db, core.keys, p.id, { browser: here.browser!, session: here.id }) });
-    passes.bind(core.db, p.id, remember(core, page));
+    passes.bind(core.db, p.id, renew(core, page, remember(core, page), p.account));
     return { done: { pass: body.pass } };
   });
 }
@@ -159,7 +169,7 @@ export function set(core: Core, page: Page, body: { app: string; pass: string })
   return core.db.tx(() => {
     const p = passes.byToken(core.db, core.keys, body.pass);
     if (!p || p.app !== body.app || !passes.open(core.db, p) || p.heldUntil !== null || !source(core, p)) return refusal("refused");
-    const id = remember(core, page);
+    const id = renew(core, page, remember(core, page), p.account);
     takeOver(core, id, p.account);
     core.sessions.tie(p.fromSession, id);
     passes.kill(core.db, p.id);
@@ -175,6 +185,7 @@ export function trip(
 ): Answer {
   const app = webApp(core, caller.app.name);
   if (!app) return refusal("refused");
+  if (body.session !== undefined && body.pass !== undefined) return refusal("refused");
   return core.db.tx(() => {
     const s = body.session !== undefined ? core.sessions.find(body.session) : null;
     if (body.session !== undefined && s?.app !== app.name) return refusal("refused");
@@ -215,20 +226,18 @@ export function tripOpen(core: Core, page: Page, body: { trip: string; go?: bool
         return { ...question(core, here.account, p.account, {}), app: app.name };
       }
       if (unnamed(core, p, here)) return passOver();
-      const id = remember(core, page);
-      takeOver(core, id, p.account);
-      passes.bind(core.db, p.id, id);
+      passes.bind(core.db, p.id, renew(core, page, remember(core, page), p.account));
       passes.take(core.db, core.keys, p.id);
       return back(p.id);
     }
+    // Opening an address sets no browser's account: that waits for the trade, which only the server that began the trip can
+    // make, with the value it left in its own browser. An address handed to somebody else changes nothing there (R-WEB-1).
     if (t.session) {
-      // The app has just signed the user in by its form: that account is now the browser's.
+      // The app has just signed the user in by its form: this browser is to have that account.
       const s = core.sessions.find(t.session);
       if (!s) return passOver();
-      const id = remember(core, page);
-      takeOver(core, id, s.account);
-      core.sessions.tie(s.id, id);
-      return back(null);
+      const made = passes.make(core.db, core.keys, { account: s.account, fromSession: s.id, app: app.name, browser: renew(core, page, remember(core, page), s.account) });
+      return back(made.id);
     }
     if (!here || t.purpose !== "ask") return back(null);
     const made = passes.make(core.db, core.keys, { account: here.account, fromSession: here.id, app: app.name, browser: here.browser! });
@@ -244,6 +253,14 @@ export function tripTrade(core: Core, caller: Caller, body: { code: string; stat
     if (!t.pass) return { done: { signedOut: t.session === null } };
     const p = passes.byId(core.db, t.pass);
     if (!p || p.deadAt !== null || p.session) return passOver();
+    if (t.session) {
+      // The sign-in by form: now the browser holds it.
+      if (!source(core, p) || !p.browser) return passOver();
+      takeOver(core, p.browser, p.account);
+      core.sessions.tie(p.fromSession, p.browser);
+      passes.kill(core.db, p.id);
+      return { done: { signedOut: false } };
+    }
     return open(core, caller, p);
   });
 }

@@ -83,6 +83,61 @@ describe("one sign-in for the web apps (R-WEB-1)", () => {
     expect(at.text).toContain('name="password"');
   });
 
+  test("a redirect address handed to another browser changes no account there; in its own it does (review F2)", async () => {
+    const w = await people(), rita = browser(w.sites), tom = browser(w.sites), nobody = browser(w.sites);
+    for (const site of [HOST, PHOTOS, GALLERY]) await signIn(rita, site);
+    await signIn(tom, GALLERY, TOM);
+    // Tom's browser is handed the address that puts his sign-in into a browser; Rita's and an empty one open it.
+    for (const other of [rita, nobody]) {
+      const trip = (await tom.send(`${GALLERY}/login-join?top=1`)).to!;
+      const seen = await other.visit(trip);
+      expect(seen.question).toBeUndefined();
+    }
+    for (const site of [HOST, PHOTOS, GALLERY]) expect(who(w, rita, site)).toBe(RITA);
+    for (const site of [PHOTOS, GALLERY]) expect(who(w, nobody, site)).toBeNull();
+    await rita.visit(`${PHOTOS}/account`);
+    expect(who(w, rita, PHOTOS)).toBe(RITA);
+    await nobody.visit(`${PHOTOS}/sign-in`);
+    expect(who(w, nobody, PHOTOS)).toBeNull();
+    // Tom's own browser finishes its own trip, and his other apps follow.
+    await tom.visit(`${GALLERY}/login-join?top=1`);
+    await tom.visit(`${PHOTOS}/account`);
+    expect(who(w, tom, PHOTOS)).toBe(TOM);
+  });
+
+  for (const [what, end] of [
+    ["Sign out on all devices", async (w: World, b: Browser) => void (await b.post(`${HOST}/sign-out`, { everywhere: "1", ...(await accountForm(b, HOST)) }, `${HOST}/account`))],
+    ["Secure my account", async (w: World, b: Browser) => void (await b.post(`${HOST}/account/secure`, await accountForm(b, HOST), `${HOST}/account/secure`))],
+  ] as const)
+    test(`a copy of the login's cookie opens nothing after "${what}", also once the user is signed in again (review F9)`, async () => {
+      const w = await people(), rita = browser(w.sites), copy = browser(w.sites);
+      for (const site of [HOST, GALLERY]) await signIn(rita, site);
+      const take = () => {
+        copy.jar(LOGIN).clear();
+        for (const [name, value] of rita.jar(LOGIN)) copy.jar(LOGIN).set(name, value);
+      };
+      take();
+      await end(w, rita);
+      await copy.visit(`${GALLERY}/account`);
+      expect(who(w, copy, GALLERY)).toBeNull();
+      await signIn(rita, HOST);
+      await copy.visit(`${GALLERY}/account`);
+      expect(who(w, copy, GALLERY)).toBeNull();
+      // Rita's own browser goes on as before.
+      await rita.visit(`${GALLERY}/account`);
+      expect(who(w, rita, GALLERY)).toBe(RITA);
+    });
+
+  test("a sign-in into an empty browser gives its cookie a new value", async () => {
+    const w = await people(), rita = browser(w.sites);
+    await signIn(rita, HOST);
+    const before = [...rita.jar(LOGIN).values()];
+    expect(before).toHaveLength(1);
+    await rita.post(`${HOST}/sign-out`, await accountForm(rita, HOST), `${HOST}/account`);
+    await signIn(rita, HOST);
+    expect([...rita.jar(LOGIN).values()]).not.toEqual(before);
+  });
+
   test("the redirect works once, and only in the browser that began it", async () => {
     const w = await people(), b = browser(w.sites), stranger = browser(w.sites);
     await signIn(b, HOST);

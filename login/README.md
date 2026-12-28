@@ -41,6 +41,10 @@ Bun.serve({
 });
 ```
 
+The browser sends your cookie from every address of the company's domain, so on a change (anything but GET or HEAD) `who`
+takes it only when the request's `Origin` is your app's own address; from anywhere else it answers signed out. A bearer
+token counts from anywhere.
+
 `who` gives `{ signedOut: true }` or:
 
 | Field | Is |
@@ -253,8 +257,9 @@ The first operator: with the server running, `bun login/command.ts setup-link bo
 that works once, for 30 minutes, and opens a page where they add a passkey or an authenticator app. Give it to that person
 alone. It makes the account if there is none. The same command without `--operator` is for an admin who has lost both.
 
-The operator pages are at `/operator` on the login's host name: find a user, block, sign out everywhere, close and open,
-a new account, a move to a new address for somebody who lost everything, the status, and statistics. They open only with a
+The operator pages are at `/operator` on the login's host name and nowhere else (the account screen links there): find a
+user, block, sign out everywhere, close and open, a new account, a move to a new address for somebody who lost everything,
+the status, and statistics. They open only with a
 passkey or an authenticator code used within the last hour. Every block is mailed to all operators: keep those mails, a
 restore asks for the ids.
 

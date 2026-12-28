@@ -26,7 +26,8 @@ export function network(address: string): string {
 }
 
 /** A clean start or a deletion: no device of the account counts as the user's own any more. */
-export const forgetDevices = (db: Db, account: string): void => void db.run("DELETE FROM known WHERE account_id = ?", account);
+export const forgetDevices = (db: Db, account: string, inUse: string | null = null): void =>
+  void db.run("DELETE FROM known WHERE account_id = ? AND device_id IS NOT ?", account, inUse);
 
 export function limitBook(db: Db, keys: Keys, limits: Limits) {
   const digest = (text: string) => keys.digest("tries", text);
@@ -135,7 +136,8 @@ export function limitBook(db: Db, keys: Keys, limits: Limits) {
     markKnown(device: string, account: string): void {
       db.run("INSERT OR IGNORE INTO known (device_id, account_id, since) VALUES (?, ?, ?)", device, account, db.now());
     },
-    forget: (account: string): void => forgetDevices(db, account),
+    /** Every known device of the account but the one in use (R-ACC-4, R-SES-3). Inside the caller's transaction. */
+    forget: (account: string, inUse: string | null): void => forgetDevices(db, account, inUse),
 
     /** Counts older than the longest window, and devices unused for a year. */
     prune(): void {

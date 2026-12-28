@@ -487,3 +487,22 @@ describe("what a page claims", () => {
     expect(store.ended("cookie")).toBeNull();
   });
 });
+
+// The guide's own routes decide by `who` alone, so `who` keeps R-SEC-3 for them.
+describe("a change sent with the cookie from another address of the domain (review F11)", () => {
+  test("is from nobody, for the host and for a second server; the app's own page and a plain visit are still the user", async () => {
+    const w = await world(), b = browser(w.sites);
+    await w.signUp(b);
+    await b.post(`${PHOTOS}/sign-in`, { way: "password", email: "rita@company.com", password: PASSWORD });
+    for (const [site, who] of [[HOST, (r: Request) => w.login.who(r)], [PHOTOS, (r: Request) => w.photos.who(r)]] as const) {
+      const cookie = [...b.jar(site)].map(([k, v]) => `${k}=${v}`).join("; ");
+      const ask = (method: string, origin?: string) => who(new Request(`${site}/notes`, { method, headers: { cookie, ...(origin ? { origin } : {}) } }));
+      for (const method of ["POST", "PUT", "DELETE"]) {
+        expect(ask(method, "https://people.company.com")).toEqual({ signedOut: true });
+        expect(ask(method)).toEqual({ signedOut: true });
+        expect(ask(method, site)).toMatchObject({ emailUnconfirmed: "rita@company.com" });
+      }
+      expect(ask("GET")).toMatchObject({ emailUnconfirmed: "rita@company.com" });
+    }
+  });
+});

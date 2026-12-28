@@ -181,3 +181,21 @@ describe("passkeys", () => {
     expect((await h.call("/api/passkey/options", {}, { app: "desk" })).no).toBe("refused");
   });
 });
+
+// A passkey proves its own account and nothing about an address: a mailbox proved on the same sign-in for another one
+// must not come along (R-NEW-3).
+test("a mail proof of one address does not confirm the passkey's account", async () => {
+  const h = await host();
+  closing.push(async () => { await h.login.stop(); h.remove(); });
+  const made = await h.call("/api/sign-up", { email: "victim@company.com", password: PASSWORD }, { device: "eve" });
+  const as = { token: made.done.session.access as string, device: "eve" }, key = passkeyDevice();
+  const begun = await h.call("/api/account/passkey/options", {}, as);
+  expect((await h.call("/api/account/passkey/add", { credential: key.create(begun.done.options, PHONE) }, as)).done).toEqual({});
+
+  const own = await h.call("/api/sign-in/code", { email: "eve@example.org" }, { device: "eve2" });
+  await h.login.tick();
+  expect((await h.call("/api/code", { signIn: own.done?.signIn ?? own.signIn, code: h.code("eve@example.org") }, { device: "eve2" })).ask).toBe("create");
+  const options = await h.call("/api/passkey/options", { signIn: own.signIn }, { device: "eve2" });
+  const answer = await h.call("/api/passkey/verify", { signIn: own.signIn, credential: key.sign(options.done.options, PHONE) }, { device: "eve2" });
+  expect(answer.done.session.email_unconfirmed).toBe("victim@company.com");
+}, 60_000);

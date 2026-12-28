@@ -276,8 +276,8 @@ const when = (at: number) => `${new Date(at).toISOString().slice(0, 16).replace(
 
 export type AccountPage = Form & {
   a: AccountView; home: string; passkeys?: boolean; providers?: string[]; notice?: string; nameError?: string; passwordError?: string; warning?: Warning; password?: string;
-  /** An operator's account: the way to the operator pages. */
-  operator?: boolean;
+  /** An operator's account: the address of the operator pages. */
+  operator?: string;
 };
 
 export function account(look: Look, o: AccountPage) {
@@ -323,7 +323,7 @@ ${tied ? `<ul class="plain">${tied}</ul>` : ""}${connect}</section>` : ""}
 <section class="stack" aria-label="Recent activity"><h2 class="heading">Recent activity</h2>
 <ul class="plain">${a.activity.slice(0, 20).map((e) => `<li>${esc(e.text)}<br><span class="quiet">${when(e.at)}</span></li>`).join("")}</ul></section>
 <div class="stack">
-${o.operator ? '<a class="button" href="/operator">Operator pages</a>' : ""}
+${o.operator ? `<a class="button" href="${esc(o.operator)}">Operator pages</a>` : ""}
 ${form(o, "/sign-out", `${as}<input type="hidden" name="then" value="sign-in"><button class="button">Use another account</button>`)}
 ${form(o, "/sign-out", `${as}<button class="button">Sign out</button>`)}
 ${form(o, "/sign-out", `${as}<input type="hidden" name="everywhere" value="1"><button class="button">Sign out on all devices</button>`)}

@@ -28,7 +28,7 @@ import { check, type Hooks, type Settings } from "./settings";
 import { addresses, appleRevoke, type Addresses, type Fetch } from "./providers";
 import { loginPages } from "./pages";
 import { hostPort } from "./web/host";
-import { asset, webPages } from "./web/kit";
+import { fromOwnPage, asset, webPages } from "./web/kit";
 import { ASSETS } from "./web/html";
 import { mailLink } from "./pages/mail-link";
 
@@ -201,7 +201,7 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
     who(req: Request): Who {
       const token = req.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
       const cookie = req.headers.get("cookie")?.match(/(?:^|;\s*)__Host-login=([^;]+)/)?.[1];
-      const found = token ? core.sessions.byAccess(token) : cookie && hostApp ? core.sessions.byCookie(cookie) : null;
+      const found = token ? core.sessions.byAccess(token) : cookie && host && fromOwnPage(req, new URL(host.address).origin) ? core.sessions.byCookie(cookie) : null;
       return found ? who(found) : { signedOut: true };
     },
     /** Whether a pair `who` gave still holds (R-SEC-5). Starts nothing. */

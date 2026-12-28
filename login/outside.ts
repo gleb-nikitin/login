@@ -117,8 +117,7 @@ async function arrived(core: Core, caller: Caller, secret: string, name: Name, p
       if (!tie || tie.account !== u.row.account_id) return no("wrong", `That ${title[name]} account isn't connected to this account.`);
     } else {
       // By the provider's permanent id first; only a new one is placed by its address (R-IN-5).
-      u.row.account_id = tie?.account ?? null;
-      signIn.setEmail(core, u, tie ? null : profile.email ?? null);
+      signIn.setEmail(core, u, tie ? null : profile.email ?? null, tie?.account ?? null);
     }
     u.row.way = name;
     u.given.tie = {

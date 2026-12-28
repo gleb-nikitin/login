@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Answer } from "../say";
-import { ENDED, onDomain, signOutAgain, webPages, sessionCookie, type Held, type Port, type Signed } from "./kit";
+import { ENDED, onDomain, signOutAgain, webPages, sessionCookie, fromOwnPage, type Held, type Port, type Signed } from "./kit";
 import { restoreList, type RestoreList } from "./restore-list";
 import { openStore, type Listing, type Told } from "./store";
 
@@ -112,7 +112,7 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
   const isFresh = (checkedAt: number) => now() - Math.max(checkedAt, (server && store.cursor()?.complete_at) || 0) < 60 * minute;
 
   function who(req: Request): Who {
-    const cookie = sessionCookie(req);
+    const cookie = fromOwnPage(req, new URL(options.origin).origin) ? sessionCookie(req) : undefined;
     const s = cookie ? store.find(cookie) : null;
     if (!s || s.sign_out) return { signedOut: true };
     if (!isFresh(s.checked_at)) return { noAnswer: true, say: options.words ? say(options.words, unsure) : unsure };

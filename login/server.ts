@@ -14,7 +14,10 @@ export function signOut(core: Core, caller: Caller, body: { refresh?: string; se
     // A sign-in that has ended can't end the others: only "done" says that all devices are signed out.
     if (!found && body.everywhere) return refusal("signed_out");
     if (!found || (body.refresh === undefined && found.app !== caller.app.name)) return { done: {} };
-    if (body.everywhere) core.sessions.endAccount(found.account, "signed-out");
+    if (body.everywhere) {
+      core.sessions.endAccount(found.account, "signed-out");
+      core.limits.forget(found.account, found.device);
+    }
     // In a browser, "Sign out" is for every web app there (R-SES-3).
     // One that arrives late spares what was signed in after it was pressed (R-SES-7).
     else if (found.browser) core.sessions.endInBrowser(found.browser, "signed-out", { account: found.account }, core.db.now() - Math.max(0, body.ago ?? 0));

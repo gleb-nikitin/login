@@ -245,6 +245,7 @@ export function undo(core: Core, body: { token: string }): Answer {
 export function secure(core: Core, caller: Caller): Answer {
   return change(core, caller, (account, s) => {
     core.sessions.endOthers(account.id, s.id, "secured");
+    core.limits.forget(account.id, s.device);
     endFor(core.db, account.id);
     voidFor(core.db, account.id);
     // Without a confirmed address the password may be the only way in: it works until a new one is set.
