@@ -20,7 +20,9 @@ export const addresses = {
     keys: "https://appleid.apple.com/auth/keys", issuers: ["https://appleid.apple.com"], revoke: "https://appleid.apple.com/auth/revoke",
   },
   facebook: {
-    authorize: "https://www.facebook.com/dialog/oauth", token: "https://graph.facebook.com/oauth/access_token", me: "https://graph.facebook.com/me",
+    // The version is named: without one Facebook answers with its oldest, and retires that on its own day.
+    authorize: "https://www.facebook.com/v27.0/dialog/oauth", token: "https://graph.facebook.com/v27.0/oauth/access_token",
+    me: "https://graph.facebook.com/v27.0/me",
   },
 };
 export type Addresses = typeof addresses;
@@ -60,9 +62,15 @@ function complete(p: ProviderSettings, name: Name): boolean {
 export function ownId(p: ProviderSettings, name: Name, app: App): string | null {
   if (!complete(p, name)) return null;
   if (name === "apple" && (app.kind === "ios" || app.kind === "macos")) return p.apple!.apps?.[app.name] || null;
-  if (name === "google" && (app.kind === "android" || app.kind === "ios")) return p.google!.apps?.[app.name] || null;
+  if (name === "google" && (app.kind === "android" || app.kind === "ios")) return [p.google!.apps?.[app.name]].flat()[0] || null;
   return null;
 }
+/** What Google's token from this app's own sheet has to say: an Android app's asks for the web client's and names the app. */
+export function googleWants(p: ProviderSettings, app: App, client: string): { clients: string[]; azp?: string[] } {
+  if (app.kind !== "android") return { clients: [client] };
+  return { clients: [p.google!.clientId], azp: [p.google!.apps![app.name]!].flat() };
+}
+
 /** The system browser's road: it needs somewhere of the app's to come back to. */
 export const hasBrowser = (p: ProviderSettings, name: Name, app: App): boolean =>
   complete(p, name) && (app.kind === "host" || app.kind === "web" || !!app.returns?.length);
@@ -111,7 +119,10 @@ async function keyOf(reach: Reach, url: string, kid: string) {
   const all = kept.get(reach) ?? kept.set(reach, new Map()).get(reach)!;
   let found = all.get(url);
   if (!found || reach.now() - found.at > 60 * 60_000 || (!found.keys.some((k) => k.kid === kid) && reach.now() - found.at > 60_000)) {
-    found = { at: reach.now(), keys: ((await ask(reach, url)) as { keys: (JsonWebKey & { kid: string })[] }).keys };
+    const got = (await ask(reach, url)) as { keys?: unknown };
+    // Only an answer with a list of keys is kept: a broken one would switch the provider off for an hour.
+    if (!Array.isArray(got.keys)) throw new Error("The provider's key address answered without keys.");
+    found = { at: reach.now(), keys: got.keys as (JsonWebKey & { kid: string })[] };
     all.set(url, found);
   }
   return found.keys.find((k) => k.kid === kid);
@@ -121,7 +132,7 @@ async function keyOf(reach: Reach, url: string, kid: string) {
  * The claims of a signed token that counts: the provider's signature, one of our client ids, in date, and the nonce this
  * very request got (R-IN-6). Anything else throws.
  */
-async function claims(reach: Reach, name: "google" | "apple", token: string, want: { clients: string[]; nonce: string }) {
+async function claims(reach: Reach, name: "google" | "apple", token: string, want: { clients: string[]; nonce: string; azp?: string[] }) {
   const [head, body, signature, more] = token.split(".");
   if (!head || !body || !signature || more !== undefined) throw new Invalid();
   let header: { alg?: string; kid?: string }, claim: Record<string, unknown>;
@@ -141,13 +152,15 @@ async function claims(reach: Reach, name: "google" | "apple", token: string, wan
   if (!reach.at[name].issuers.includes(claim.iss as string) || !want.clients.includes(claim.aud as string)) throw new Invalid();
   if (typeof claim.exp !== "number" || claim.exp < now - 60 || claim.nonce !== want.nonce) throw new Invalid();
   if (typeof claim.sub !== "string" || !claim.sub) throw new Invalid();
+  // Who asked for the token: on Android Google names the company's web client as the audience and the app here.
+  if (want.azp && !want.azp.includes(claim.azp as string)) throw new Invalid();
   return claim as Record<string, unknown> & { sub: string; aud: string };
 }
 
 const appleDomains = ["icloud.com", "me.com", "mac.com", "privaterelay.appleid.com", "private.icloud.com"];
 
 /** Whom a Google or Apple token names. */
-export async function fromToken(reach: Reach, name: "google" | "apple", token: string, want: { clients: string[]; nonce: string }): Promise<Profile & { client: string }> {
+export async function fromToken(reach: Reach, name: "google" | "apple", token: string, want: { clients: string[]; nonce: string; azp?: string[] }): Promise<Profile & { client: string }> {
   const claim = await claims(reach, name, token, want);
   const email = typeof claim.email === "string" && claim.email.includes("@") ? claim.email : undefined;
   const domain = email?.slice(email.lastIndexOf("@") + 1).toLowerCase() ?? "";
@@ -189,10 +202,9 @@ export async function fromCode(p: ProviderSettings, reach: Reach, name: Name, wa
     return { ...profile, ...(got.revoke ? { revoke: got.revoke } : {}) };
   }
   // Facebook: the code for a token, the id and the address with it, and the token is dropped.
-  const exchange = new URL(reach.at.facebook.token);
-  Object.entries({ client_id: p.facebook!.appId, client_secret: p.facebook!.secret, redirect_uri: want.redirect, code: want.code })
-    .forEach(([k, v]) => exchange.searchParams.set(k, v));
-  const token = String((await ask(reach, exchange.href)).access_token ?? "");
+  // Posted, so that the app's secret is in no address and no log of one.
+  const token = String((await ask(reach, reach.at.facebook.token,
+    form({ client_id: p.facebook!.appId, client_secret: p.facebook!.secret, redirect_uri: want.redirect, code: want.code }))).access_token ?? "");
   if (!token) throw new Invalid();
   const me = new URL(reach.at.facebook.me);
   me.searchParams.set("fields", "id,email");

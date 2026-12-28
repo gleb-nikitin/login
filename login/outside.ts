@@ -9,7 +9,7 @@ import * as passkeys from "./passkeys";
 import * as passwords from "./passwords";
 import * as authenticator from "./authenticator";
 import {
-  appleGrant, authorizeUrl, challengeOf, fromCode, fromToken, hasBrowser, Invalid, ownId, Refused, title, type Name, type Profile,
+  appleGrant, authorizeUrl, challengeOf, fromCode, fromToken, hasBrowser, Invalid, ownId, googleWants, Refused, title, type Name, type Profile,
 } from "./providers";
 import { no, refusal, sentences, type Answer } from "./say";
 import * as signIn from "./sign-in";
@@ -138,7 +138,8 @@ export async function token(core: Core, caller: Caller, body: { signIn: string; 
   if (!client || name === "facebook") return refusal("refused");
   let profile: Profile;
   try {
-    const got = await fromToken(core.reach, name, body.token, { clients: [client], nonce: nonceOf(core, row.id) });
+    const wants = name === "google" ? googleWants(core.settings.providers, caller.app, client) : { clients: [client] };
+    const got = await fromToken(core.reach, name, body.token, { ...wants, nonce: nonceOf(core, row.id) });
     profile = { subject: got.subject, vouched: got.vouched, ...(got.email ? { email: got.email } : {}) };
     if (name === "apple" && body.code) profile.revoke = (await appleGrant(core.settings.providers, core.reach, client, body.code)).revoke;
   } catch (error) {
