@@ -15,9 +15,8 @@ import { usedApp } from "../sessions";
 import type { App, Settings } from "../settings";
 import { passkeyDevice } from "./passkey-device";
 
-/** The phases that are built, and the cases of the phase being built. */
-const built = [1, 3];
-const also = ["authenticator-back", "authenticator-back-limit", "second-step", "authenticator-setup", "passkey"];
+/** The phases that are built. */
+const built = [1, 3, 4];
 
 type Given = { email: string; password?: string; confirmed?: boolean; signedIn?: boolean; deleted?: boolean; apps?: string[]; authenticator?: boolean; secondStep?: boolean };
 type Step = {
@@ -83,7 +82,7 @@ async function world(given: Case["given"]) {
 
 const codeOf = (letter: Letter) => letter.text.match(/Code: (\d+)\s(\d+)/)!.slice(1).join("");
 
-for (const c of (file.cases as unknown as Case[]).filter((c) => built.includes(c.phase) || also.includes(c.id))) {
+for (const c of (file.cases as unknown as Case[]).filter((c) => built.includes(c.phase))) {
   describe("case", () => {
     test(c.id, async () => {
       const w = await world(c.given);

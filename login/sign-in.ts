@@ -11,6 +11,7 @@ import * as passwords from "./passwords";
 import { limited, no, refusal, sentences, type Answer } from "./say";
 import type { Purpose } from "./mail-actions";
 import type { Kind, Proof, Session, Tokens } from "./sessions";
+import { changeAddress } from "./ways-in";
 
 /** A sign-in not finished in this time is over. */
 const life = 30 * 60_000;
@@ -20,6 +21,13 @@ export const prune = (db: Db): void => void db.run("DELETE FROM sign_ins WHERE e
 
 /** Every sign-in under way is over. Inside the caller's transaction. */
 export const endAll = (db: Db): void => void db.run(`UPDATE sign_ins SET ended_at = ?, "end" = 'replaced' WHERE ended_at IS NULL`, db.now());
+
+/** What was under way for this account is over: its address or its ways in changed. Inside the caller's transaction. */
+export const endFor = (db: Db, account: string): void =>
+  void db.run(`UPDATE sign_ins SET ended_at = ?, "end" = 'replaced' WHERE account_id = ? AND ended_at IS NULL`, db.now(), account);
+
+/** A deleted account keeps nothing of its sign-ins: they hold its address and where it came from (R-ACC-6). */
+export const removeFor = (db: Db, account: string): void => void db.run("DELETE FROM sign_ins WHERE account_id = ?", account);
 
 /** What a way has proved and what has been answered so far. */
 type Given = {
@@ -118,8 +126,9 @@ function proceed(core: Core, caller: Caller, u: Under): Answer {
   }
   row.account_id = account.id;
 
-  // 2.
+  // 2. A closed account whose day has come is as good as deleted; the chore erases it (R-ACC-6).
   if (account.blockedAt || account.deletedAt) return refused(core, u, refusal("blocked"));
+  if (account.deleteAt !== null && account.deleteAt <= db.now()) return refused(core, u, refusal("deleted"));
 
   // 3. An address nobody confirmed, and the mailbox is proved now, on a device not signed in to the account (R-NEW-3).
   if (account.confirmedAt === null && given.mail) {
@@ -149,8 +158,8 @@ function proceed(core: Core, caller: Caller, u: Under): Answer {
     return ask(core, caller, u, "code", { why: "common_password" });
   }
 
-  // 7. Closed: only a restore leaves this until closing is built.
-  if (account.closedAt !== null) return refused(core, u, refusal("unsettled"));
+  // 6, 7. Closed: "Keep my account?", or, where a restore left no day for its deletion, an operator (R-RST-2).
+  if (account.closedAt !== null) return account.deleteAt === null ? refused(core, u, refusal("unsettled")) : ask(core, caller, u, "keep");
 
   // 8.
   if ((row.intent === "reset" || given.clean) && !given.newPassword) return ask(core, caller, u, "new_password");
@@ -228,7 +237,7 @@ function sendCode(core: Core, caller: Caller, u: Under, email: string, purpose: 
 }
 
 /** Null when a mail may go now, or what to answer. */
-function mayMail(core: Core, caller: Caller, email: string): Answer | null {
+export function mayMail(core: Core, caller: Caller, email: string): Answer | null {
   const account = accounts.byEmail(core.db, email);
   const slow = core.limits.mail(email, from(core, caller, account?.id));
   if (slow) return limited(slow, "email");
@@ -297,9 +306,10 @@ export async function openLink(core: Core, caller: Caller, body: { token: string
     const web = caller.app.kind === "web" || caller.app.kind === "host";
     const elsewhere = { ask: "show_code", code: action.code } as const;
     if (action.session) {
-      // Confirming an address was asked for inside a session, and only that session finishes it.
+      // Confirming or changing an address was asked for inside a session, and only that session finishes it.
       if (caller.session?.id !== action.session) return elsewhere;
       core.mails.useLink(body.token);
+      if (action.purpose === "new-address") return changeAddress(core, caller.session, action.email);
       accounts.confirm(core.db, action.account!);
       return { done: {} };
     }
@@ -424,6 +434,19 @@ export async function whose(core: Core, caller: Caller, body: { signIn: string; 
       accounts.confirm(core.db, id);
       u.given.clean = true;
     }
+    return proceed(core, caller, u);
+  });
+}
+
+/** The answer to "Keep my account?" (R-ACC-6). */
+export async function keepAccount(core: Core, caller: Caller, body: { signIn: string; keep: boolean }): Promise<Answer> {
+  return core.db.tx(() => {
+    const u = find(core, caller, body.signIn);
+    if (!u || u.row.ask !== "keep") return refusal("link_over");
+    const account = accounts.get(core.db, u.row.account_id!)!;
+    if (!body.keep) return refused(core, u, { done: {} });
+    if (account.closedAt === null || account.deleteAt === null || account.deleteAt <= core.db.now()) return refused(core, u, refusal("link_over"));
+    accounts.reopen(core.db, account.id, "user");
     return proceed(core, caller, u);
   });
 }
@@ -609,7 +632,7 @@ export async function confirmCode(core: Core, caller: Caller, body: { code: stri
   const taken = core.limits.take("code", account.email, from(core, caller, account.id));
   if ("limit" in taken) return taken.limit === "R-LIM-2" ? refusal("codes_stopped", "code") : limited(taken, "code");
   return core.db.tx(() => {
-    const used = core.mails.useCode({ session: s.id }, body.code);
+    const used = core.mails.useCode({ session: s.id, purpose: "confirm" }, body.code);
     if (!used.ok) {
       if (used.none) {
         taken.right();

@@ -25,6 +25,15 @@ const open = "spent_at IS NULL AND void_at IS NULL AND expires_at > ? AND tries 
 /** The account's address changed, or it starts clean: nothing mailed before works. */
 export const voidFor = (db: Db, account: string): void =>
   void db.run("UPDATE mail_actions SET void_at = ? WHERE account_id = ? AND spent_at IS NULL AND void_at IS NULL", db.now(), account);
+/** An address changed hands between accounts: nothing mailed to it before works. */
+export const voidAt = (db: Db, email: string): void =>
+  void db.run("UPDATE mail_actions SET void_at = ? WHERE email_norm = ? AND spent_at IS NULL AND void_at IS NULL", db.now(), normalEmail(email));
+/** A newer request of this session cancels the older one of the same purpose. */
+export const voidOfSession = (db: Db, session: string, purpose: Purpose): void =>
+  void db.run("UPDATE mail_actions SET void_at = ? WHERE session_id = ? AND purpose = ? AND spent_at IS NULL AND void_at IS NULL", db.now(), session, purpose);
+/** A deleted account keeps no mail records (R-ACC-6). */
+export const removeFor = (db: Db, account: string, email: string | null): void =>
+  void db.run("DELETE FROM mail_actions WHERE account_id = ? OR email_norm = ?", account, email === null ? null : normalEmail(email));
 /** A restore. Inside the caller's transaction. */
 export const voidAll = (db: Db): void => void db.run("UPDATE mail_actions SET void_at = ? WHERE spent_at IS NULL AND void_at IS NULL", db.now());
 
@@ -57,9 +66,12 @@ export function mailActions(db: Db, keys: Keys, limits: Limits) {
      * A typed code counts only for the sign-in or session that asked for it. Inside the caller's transaction.
      * `none` says nothing was left to compare with: the user needs a new mail.
      */
-    useCode(asked: { signIn: string } | { session: string }, typed: string): { ok: true; action: Action } | { ok: false; none: boolean } {
+    useCode(asked: { signIn: string } | { session: string; purpose: Purpose }, typed: string): { ok: true; action: Action } | { ok: false; none: boolean } {
       const [column, value] = "signIn" in asked ? ["sign_in_id", asked.signIn] : ["session_id", asked.session];
-      const rows = db.all<Row>(`SELECT * FROM mail_actions WHERE ${column} = ? AND ${open} ORDER BY id DESC`, value, db.now(), limits.codeTries);
+      // One session may have a confirmation and a new address waiting: a code answers only the one asked about.
+      const purpose = "purpose" in asked ? asked.purpose : null;
+      const rows = db.all<Row>(`SELECT * FROM mail_actions WHERE ${column} = ? AND (? IS NULL OR purpose = ?) AND ${open} ORDER BY id DESC`,
+        value, purpose, purpose, db.now(), limits.codeTries);
       const code = typed.replace(/\s/g, "");
       const hit = rows.find((r) => r.code_digest === keys.digest("code", `${r.id} ${code}`));
       if (hit && spend(hit)) return { ok: true, action: action(hit) };

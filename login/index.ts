@@ -81,6 +81,8 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
   let working: Promise<void> | null = null;
   /** Everything that happens without a request. Safe with two copies running: every step is a conditional update. */
   async function work(): Promise<void> {
+    // Closed accounts whose day has come (R-ACC-6). Each is asked again inside its own transaction.
+    for (const id of accounts.due(db)) db.tx(() => accounts.due(db).includes(id) && accounts.erase(db, id));
     await core.outbox.sendDue();
     log.flush();
     const everyMs = settings.backupMinutes * minute;
@@ -97,6 +99,7 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
         activity.prune(db);
         changes.prune(db);
         signIn.prune(db);
+        accounts.pruneUndos(db);
         passes.prune(db);
         browser.prune(db);
       });
@@ -126,7 +129,7 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
       const answered = await calls.answer(req, server, url.pathname);
       if (answered) return answered;
       // The login's own host name shows only what a mail or a provider needs; the forms are on the host's address.
-      if (url.hostname === settings.loginHost && settings.loginHost !== hostAt) return loginPage(req, server);
+      if (url.hostname === settings.loginHost && (settings.loginHost !== hostAt || url.pathname === "/undo")) return loginPage(req, server);
       return forms && url.hostname === hostAt ? forms(req, server) : null;
     },
     /** Who this request is from, by its access token or the host's own cookie. No waiting. */

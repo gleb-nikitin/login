@@ -15,7 +15,7 @@ const said: Record<string, string> = {
   "signed-in": "Signed in", "password-changed": "Password changed", "name-changed": "Name changed", "changed-hands": "Removed the earlier ways to sign in",
   "passkey-added": "Added a passkey", "passkey-removed": "Removed a passkey", "app-added": "Added an authenticator app", "app-removed": "Removed the authenticator app", "second-step-on": "Turned the second step on",
   "second-step-off": "Turned the second step off", "wrong-app-code": "Someone tried a wrong authenticator code",
-  "closed": "Closed the account", "reopened": "Took the account back", "blocked": "Blocked by an operator", "imported": "Account moved here",
+  "closed": "Closed the account", "address-changed": "Email changed", "address-undone": "Undid the change of email", "secured": "Secured the account", "reopened": "Took the account back", "blocked": "Blocked by an operator", "imported": "Account moved here",
 };
 
 /** One line for each installed app, and one for each browser with all its web apps (R-SES-3). This session stands for its browser. */

@@ -9,6 +9,8 @@ import * as view from "../web/views";
 
 export function mailLink(core: Core, calls: ReturnType<typeof api>, log: Log) {
   const look: Look = { company: core.settings.company };
+  const host = core.settings.apps.find((a) => a.kind === "host");
+  const home = host && "address" in host ? host.address.replace(/\/$/, "") : "";
 
   return async function (req: Request, server?: Server<unknown>): Promise<Response | null> {
     const url = new URL(req.url);
@@ -35,7 +37,7 @@ export function mailLink(core: Core, calls: ReturnType<typeof api>, log: Log) {
     const back = app.kind !== "host" && app.kind !== "web" ? app.returns?.[0] : undefined;
     const panel = "ask" in answer && answer.ask === "show_code"
       ? view.linkCode(answer.code!, back ? { name: app.name, address: `${back}#${token}` } : undefined)
-      : view.linkSaid("no" in answer ? answer.say : "Open this mail on the device where you are signing in.");
+      : view.linkSaid("no" in answer ? answer.say : "Open this mail on the device where you are signing in.", home);
     return Response.json({ panel }, { headers });
   };
 }

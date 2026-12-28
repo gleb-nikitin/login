@@ -3,7 +3,7 @@ import type { Limited } from "./limits";
 
 export type Answer =
   | { done: Record<string, unknown> }
-  | { ask: string; signIn?: string; warnings?: unknown[]; why?: string; code?: string; /** Of "Switch from A to B?" (R-WEB-2). */ from?: string; to?: string; switch?: string }
+  | { ask: string; signIn?: string; warnings?: unknown[]; why?: string; code?: string; /** Of a new address (R-ACC-2). */ undo?: boolean; /** Of "Switch from A to B?" (R-WEB-2). */ from?: string; to?: string; switch?: string }
   | { no: string; say: string; /** What else can be done, apart from `say`. */ also?: string; field?: "email" | "password" | "code" | "name"; wait?: number; at?: number };
 
 export const sentences = {
@@ -16,6 +16,8 @@ export const sentences = {
   codes_stopped_link: "Open this mail on the device where you are signing in.",
   codes_stopped_link_web: "Open this mail on the device where you are signing in. Open it in the same browser.",
   taken: "This email has an account.",
+  undo_over: "This link no longer works. Contact us.",
+  deleted: "This account was deleted.",
   closed_signup: "New accounts are closed.",
   blocked: "This account is blocked. Contact us.",
   unsettled: "We restored a backup and can't tell whether this account is still closed. Contact us.",

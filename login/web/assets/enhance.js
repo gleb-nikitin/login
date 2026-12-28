@@ -144,3 +144,10 @@ for (const button of document.querySelectorAll("button[data-copy]")) {
   button.hidden = false;
   button.onclick = () => navigator.clipboard.writeText(button.dataset.copy).then(() => (button.textContent = "Copied"), () => {});
 }
+
+// The token of "Undo this change" stands behind the "#": it leaves the address bar and goes into the form.
+const hashed = document.querySelector("input[data-hash]");
+if (hashed) {
+  hashed.value = location.hash.slice(1);
+  history.replaceState(null, "", location.pathname);
+}

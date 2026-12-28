@@ -5,9 +5,13 @@ import * as authenticator from "./authenticator";
 import * as passkeys from "./passkeys";
 import * as passwords from "./passwords";
 import type { Caller, Core } from "./core";
-import { no, refusal, sentences, type Answer } from "./say";
+import { view } from "./screen";
+import { limited, no, refusal, sentences, type Answer } from "./say";
 import type { Session } from "./sessions";
-import { fresh } from "./sign-in";
+import { forgetDevices } from "./limits";
+import { warnings } from "./hints";
+import { voidAt, voidFor, voidOfSession } from "./mail-actions";
+import { endFor, fresh, mayMail } from "./sign-in";
 import { qrOf } from "./web/html";
 
 /** One change, in one transaction, by a session that still holds and has proved itself lately. */
@@ -125,5 +129,131 @@ export function removePasskey(core: Core, caller: Caller, body: { id: string }):
     passkeys.removeOne(core.db, account.id, body.id);
     told(core, account, "passkey-removed", "A passkey was removed");
     return { done: {} };
+  });
+}
+
+// --- the address (R-ACC-2) ----------------------------------------------------
+
+const week = 7 * 24 * 60 * 60_000;
+
+/**
+ * Whether the old address will get "Undo this change". Not where nobody had confirmed it, and not when the change is
+ * proved with a passkey, or the app on top of another proof, that the account has had for a week: that is its user,
+ * leaving a mailbox. After an app code alone, which can be guessed, it stays.
+ */
+function undoable(core: Core, account: accounts.Account, session: Session): boolean {
+  if (!account.email || account.confirmedAt === null) return false;
+  const { passkey, app, password, mail } = session.provedBy, old = (since: number | undefined) => since !== undefined && core.db.now() - since >= week;
+  return !(old(passkey) || (old(app) && (password || mail)));
+}
+
+export async function newAddress(core: Core, caller: Caller, body: { email: string; accept?: string[] }): Promise<Answer> {
+  const email = body.email.trim();
+  if (!email) return refusal("invalid", "email");
+  if (Buffer.byteLength(email) > 254) return no("invalid", sentences.email_long, { field: "email" });
+  return change(core, caller, (account, s) => {
+    const doubts = warnings(email, undefined, body.accept);
+    if (doubts.length) return { ask: "accept", warnings: doubts };
+    if (account.email && accounts.normalEmail(account.email) === accounts.normalEmail(email)) return { done: {} };
+    const slow = mayMail(core, caller, email);
+    if (slow) return slow;
+    if (accounts.taken(core.db, email, account.id)) return refusal("taken", "email");
+    // A newer request of this session cancels the older one.
+    voidOfSession(core.db, s.id, "new-address");
+    const made = core.mails.create({ purpose: "new-address", email, app: caller.app.name, device: caller.device, account: account.id, session: s.id });
+    core.outbox.queue({
+      letter: "code", to: email, action: made.id, expiresAt: core.db.now() + core.limits.of.mailLife["new-address"],
+      data: { token: made.token, code: made.code, purpose: "new-address", app: caller.app.name },
+    });
+    return { ask: "code", undo: undoable(core, account, s) };
+  });
+}
+
+/** The new address is proved: it replaces the old one in one step. Inside the caller's transaction. */
+export function changeAddress(core: Core, session: Session, email: string): Answer {
+  const account = accounts.get(core.db, session.account)!;
+  if (accounts.taken(core.db, email, account.id)) return refusal("taken", "email");
+  const old = account.email, undo = undoable(core, account, session) ? accounts.addUndo(core.db, core.keys, account.id, old!) : undefined;
+  voidFor(core.db, account.id);
+  if (old) voidAt(core.db, old);
+  voidAt(core.db, email);
+  endFor(core.db, account.id);
+  accounts.takeAddress(core.db, account.id, email, true);
+  activity.write(core.db, { account: account.id, kind: "address-changed", by: "user" });
+  if (old) core.outbox.queue({ letter: "address-changed", to: old, data: undo ? { undo } : {}, expiresAt: core.db.now() + 24 * 60 * 60_000 });
+  return { done: {} };
+}
+
+export async function newAddressCode(core: Core, caller: Caller, body: { code: string }): Promise<Answer> {
+  const s = caller.session!, account = accounts.get(core.db, s.account)!;
+  const taken = core.limits.take("code", account.email ?? account.id,
+    { network: caller.network, device: caller.device, known: core.limits.isKnown(caller.device, account.id) });
+  if ("limit" in taken) return taken.limit === "R-LIM-2" ? refusal("codes_stopped", "code") : limited(taken, "code");
+  return core.db.tx(() => {
+    const now = core.sessions.live(s.account, s.id);
+    if (!now) return refusal("signed_out");
+    const used = core.mails.useCode({ session: s.id, purpose: "new-address" }, body.code);
+    if (!used.ok) {
+      if (!used.none) return no("wrong", sentences.wrong_code, { field: "code" });
+      taken.right();
+      return refusal("link_over", "code");
+    }
+    taken.right();
+    return changeAddress(core, now, used.action.email);
+  });
+}
+
+/**
+ * "Undo this change", from its link alone. The old address is back, everything signed in is signed out, and the password
+ * and every way in that had not been there for a week when the address was changed go: a thief adds one first.
+ */
+export function undo(core: Core, body: { token: string }): Answer {
+  return core.db.tx(() => {
+    const u = accounts.undoByToken(core.db, core.keys, body.token);
+    const account = u && accounts.get(core.db, u.account);
+    if (!u || !account || account.deletedAt !== null || accounts.taken(core.db, u.email, account.id) || !accounts.spendUndo(core.db, u))
+      return refusal("undo_over");
+    const changed = account.email, young = u.changedAt - week;
+    passwords.remove(core.db, account.id);
+    // A guarded account keeps passkeys and app: nobody could add one without having one (R-SEC-6).
+    if (account.guardedAt === null) {
+      for (const key of passkeys.of(core.db, account.id)) if (key.addedAt > young) passkeys.removeOne(core.db, account.id, key.id);
+      const app = authenticator.of(core.db, account.id);
+      if (app && app.addedAt > young) authenticator.remove(core.db, account.id);
+    }
+    voidFor(core.db, account.id);
+    voidAt(core.db, u.email);
+    endFor(core.db, account.id);
+    forgetDevices(core.db, account.id);
+    core.sessions.endAccount(account.id, "undone");
+    accounts.takeAddress(core.db, account.id, u.email, true);
+    if (account.closedAt !== null) accounts.reopen(core.db, account.id, "user");
+    activity.write(core.db, { account: account.id, kind: "address-undone", by: "user" });
+    // The other address is told, without an undo.
+    if (changed) core.outbox.queue({ letter: "address-undone", to: changed, expiresAt: core.db.now() + 24 * 60 * 60_000 });
+    return { done: {} };
+  });
+}
+
+// --- "Secure my account" and closing (R-ACC-4, R-ACC-6) ------------------------
+
+export function secure(core: Core, caller: Caller): Answer {
+  return change(core, caller, (account, s) => {
+    core.sessions.endOthers(account.id, s, "secured");
+    endFor(core.db, account.id);
+    voidFor(core.db, account.id);
+    // Without a confirmed address the password may be the only way in: it works until a new one is set.
+    if (account.confirmedAt !== null) passwords.remove(core.db, account.id);
+    told(core, account, "secured", "Everything else was signed out");
+    return view(core, caller);
+  });
+}
+
+export function close(core: Core, caller: Caller): Answer {
+  return change(core, caller, (account) => {
+    endFor(core.db, account.id);
+    const deleteAt = accounts.close(core.db, account.id);
+    if (account.email) core.outbox.queue({ letter: "account-closed", to: account.email, data: { deleteAt }, expiresAt: core.db.now() + 24 * 60 * 60_000 });
+    return { done: { deleteAt } };
   });
 }

@@ -4,11 +4,13 @@ import * as authenticator from "./authenticator";
 import * as changes from "./changes";
 import type { Db } from "./db";
 import type { Line } from "./db/import";
+import type { Keys } from "./db/keys";
 import { forgetDevices } from "./limits";
-import { voidFor } from "./mail-actions";
+import { removeFor as removeMails, voidFor } from "./mail-actions";
 import * as passkeys from "./passkeys";
 import * as passwords from "./passwords";
 import { endAccountSessions } from "./sessions";
+import { removeFor as removeSignIns } from "./sign-in";
 import type { ListedUser } from "./web/restore-list";
 
 /** One address is the same however it was typed. */
@@ -32,9 +34,55 @@ const fits = (name: string) => [...name].length <= 64;
 /** Sources come from outside: kept as they came, at most 100 characters, and only ever shown as text (R-SRC-1). */
 const cut = (text: string | undefined) => (text ? [...text].slice(0, 100).join("") : null);
 
-/** Inside the caller's transaction. null: the address already has an account. */
+// --- "Undo this change" (R-ACC-2) -------------------------------------------
+
+const week = 7 * 24 * 60 * 60_000;
+export type Undo = { id: string; account: string; email: string; changedAt: number };
+type UndoRow = { id: string; account_id: string; email_enc: string; changed_at: number };
+const openUndo = "used_at IS NULL AND void_at IS NULL AND expires_at > ?";
+const undo = (keys: Keys, r: UndoRow | undefined): Undo | null => {
+  const email = r && keys.open("undo", r.email_enc);
+  return r && email ? { id: r.id, account: r.account_id, email, changedAt: r.changed_at } : null;
+};
+/** Worked out from the row, so that the notice can be sent again and the database holds no usable link. */
+export const undoToken = (keys: Keys, id: string): string => keys.mac("undo link", id).toString("base64url");
+
+/** The old address is held from now on. Inside the caller's transaction. */
+export function addUndo(db: Db, keys: Keys, account: string, old: string): string {
+  const id = db.newId("und");
+  db.run("INSERT INTO undos (id, account_id, email_enc, email_norm, link_digest, changed_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    id, account, keys.seal("undo", old), normalEmail(old), keys.digest("link", undoToken(keys, id)), db.now(), db.now() + week);
+  return id;
+}
+export const undoByToken = (db: Db, keys: Keys, token: string): Undo | null =>
+  undo(keys, db.get<UndoRow>(`SELECT * FROM undos WHERE link_digest = ? AND ${openUndo}`, keys.digest("link", token), db.now()));
+export const undoById = (db: Db, keys: Keys, id: string): Undo | null =>
+  undo(keys, db.get<UndoRow>(`SELECT * FROM undos WHERE id = ? AND ${openUndo}`, id, db.now()));
+/** The open undo that holds this address. */
+export const holder = (db: Db, keys: Keys, email: string): Undo | null =>
+  undo(keys, db.get<UndoRow>(`SELECT * FROM undos WHERE email_norm = ? AND ${openUndo} ORDER BY changed_at DESC`, normalEmail(email), db.now()));
+/** Another account has this address, or may still take it back. */
+export const taken = (db: Db, email: string, except: string | null = null): boolean => {
+  const norm = normalEmail(email), own = byEmail(db, email);
+  if (own && own.id !== except) return true;
+  return !!db.get(`SELECT 1 FROM undos WHERE email_norm = ? AND account_id IS NOT ? AND ${openUndo}`, norm, except, db.now());
+};
+/** This one is used; those of later changes go with it, an earlier one stays open. Inside the caller's transaction. */
+export function spendUndo(db: Db, u: Undo): boolean {
+  if (!db.run(`UPDATE undos SET used_at = ? WHERE id = ? AND ${openUndo}`, db.now(), u.id, db.now())) return false;
+  db.run(`UPDATE undos SET void_at = ? WHERE account_id = ? AND changed_at >= ? AND used_at IS NULL AND void_at IS NULL`, db.now(), u.account, u.changedAt);
+  return true;
+}
+/** A restore, or an account that starts clean: no link holds or returns anything. Inside the caller's transaction. */
+export const voidUndos = (db: Db, account: string | null = null): void =>
+  void db.run("UPDATE undos SET void_at = ? WHERE (? IS NULL OR account_id = ?) AND used_at IS NULL AND void_at IS NULL", db.now(), account, account);
+export const pruneUndos = (db: Db): void => void db.run("DELETE FROM undos WHERE expires_at <= ?", db.now() - 30 * 24 * 60 * 60_000);
+
+// --- the account -------------------------------------------------------------
+
+/** Inside the caller's transaction. null: the address already has an account, or is held for one. */
 export function create(db: Db, a: New): string | null {
-  if (a.email !== null && byEmail(db, a.email)) return null;
+  if (a.email !== null && taken(db, a.email)) return null;
   const id = db.newId("usr"), s = a.source ?? {};
   db.run(`INSERT INTO accounts (id, email, email_norm, name, confirmed_at, created_at, signup_app, signup_way,
             utm_source, utm_medium, utm_campaign, utm_term, utm_content, referrer) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -76,6 +124,7 @@ export function startClean(db: Db, id: string, by: activity.Line["by"]): void {
   passkeys.remove(db, id);
   voidFor(db, id);
   forgetDevices(db, id);
+  voidUndos(db, id);
   endAccountSessions(db, id, "changed-hands");
   db.run("UPDATE accounts SET changed_hands_at = ?, clean_on_proof = 0 WHERE id = ?", db.now(), id);
   changes.add(db, { kind: "changed-hands", account: id });
@@ -90,6 +139,11 @@ export function erase(db: Db, id: string): void {
   voidFor(db, id);
   forgetDevices(db, id);
   endAccountSessions(db, id, "deleted");
+  // Its mail records and what a sign-in kept of it go too (R-ACC-6).
+  const email = get(db, id)?.email;
+  removeMails(db, id, email ?? null);
+  removeSignIns(db, id);
+  db.run("DELETE FROM undos WHERE account_id = ?", id);
   activity.erase(db, id);
   db.run(`INSERT INTO accounts (id, deleted_at) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET deleted_at = excluded.deleted_at,
             email = NULL, email_norm = NULL, name = NULL, confirmed_at = NULL, first_in_at = NULL, changed_hands_at = NULL,
@@ -109,11 +163,25 @@ export function takeAddress(db: Db, id: string, email: string | null, confirmed:
   changes.add(db, { kind: "address", account: id });
 }
 
-export function reopen(db: Db, id: string): void {
+export function reopen(db: Db, id: string, by: activity.Line["by"] = "system"): void {
   db.run("UPDATE accounts SET closed_at = NULL, delete_at = NULL WHERE id = ?", id);
   changes.add(db, { kind: "reopened", account: id });
-  activity.write(db, { account: id, kind: "reopened", by: "system" });
+  activity.write(db, { account: id, kind: "reopened", by });
 }
+
+/** R-ACC-6: closed now, deleted in seven days unless taken back. Returns that day. Inside the caller's transaction. */
+export function close(db: Db, id: string): number {
+  const deleteAt = db.now() + week;
+  db.run("UPDATE accounts SET closed_at = ?, delete_at = ? WHERE id = ?", db.now(), deleteAt, id);
+  voidFor(db, id);
+  endAccountSessions(db, id, "closed");
+  changes.add(db, { kind: "closed", account: id });
+  activity.write(db, { account: id, kind: "closed", by: "user" });
+  return deleteAt;
+}
+/** Closed accounts whose day has come. */
+export const due = (db: Db): string[] =>
+  db.all<{ id: string }>("SELECT id FROM accounts WHERE delete_at <= ? AND closed_at IS NOT NULL AND deleted_at IS NULL", db.now()).map((a) => a.id);
 
 /** Closed with no day for its deletion: it waits for an operator. */
 export function holdClosed(db: Db, id: string): void {

@@ -4,6 +4,7 @@ import * as activity from "./activity";
 import * as authenticator from "./authenticator";
 import type { Core } from "./core";
 import type { Letter, Step } from "./mail";
+import { day } from "./web/html";
 
 /** In the mail the digits stand in two groups; copied, they are one number (R-MAIL-5). */
 const grouped = (code: string) => `${code.slice(0, 4)}\u2009${code.slice(4)}`;
@@ -26,8 +27,20 @@ function linkFor(core: Core, appName: string, token: string): string {
   return `${claimed ?? own ?? `${loginOrigin(core)}/mail-link`}#${token}`;
 }
 
+/** "Wasn't you?" to the old address, with the link while its undo is open. */
+function changed(core: Core, to: string, undo: string | undefined): Letter {
+  const { company, contact } = core.settings;
+  const open = undo ? accounts.undoById(core.db, core.keys, undo) : null;
+  const lines = [
+    `The address of your ${company} account was changed from this one.`,
+    `Wasn’t you? Write to ${contact}.`,
+    ...(open ? [`Or undo this change (works once, within 7 days): ${loginOrigin(core)}/undo#${accounts.undoToken(core.keys, open.id)}`] : []),
+  ];
+  return { to, subject: "Your email address was changed", text: `${lines.join("\n\n")}\n\n${company}\n` };
+}
+
 export function compose(core: Core, step: Step): Letter | null {
-  const { company, contact } = core.settings, data = step.data as { token?: string; code?: string; purpose?: string; app?: string; why?: string; label?: string; what?: string; known?: boolean };
+  const { company, contact } = core.settings, data = step.data as { token?: string; code?: string; purpose?: string; app?: string; why?: string; label?: string; what?: string; known?: boolean; undo?: string; deleteAt?: number };
   const account = accounts.byEmail(core.db, step.to);
   const letter = (subject: string, ...lines: string[]): Letter => ({ to: step.to, subject, text: `${lines.filter(Boolean).join("\n\n")}\n\n${company}\n` });
   if (step.letter === "new-device")
@@ -52,15 +65,28 @@ export function compose(core: Core, step: Step): Letter | null {
   }
   if (step.letter === "backup-overdue" || step.letter === "backup-broken")
     return letter("Backups need you", step.letter === "backup-broken" ? "The newest backup cannot be opened." : "No backup has arrived. Check the backup place and the server's output.");
+  if (step.letter === "address-changed") return changed(core, step.to, data.undo);
+  if (step.letter === "address-undone")
+    return letter("Your email address was changed back", `The address of your ${company} account is the old one again.`,
+      `Not you? Write to ${contact}.`);
+  if (step.letter === "account-closed")
+    return letter("Your account is closed", `It will be deleted on ${day(data.deleteAt!)}.`,
+      "Sign in before then to keep it.", `Not you? Sign in, keep it, and choose “Secure my account”, or write to ${contact}.`);
   if (step.letter !== "code") return null;
 
+  // A code asked for at an address that was just given up brings the notice again (R-ACC-2).
+  const held = !account && data.purpose !== "new-address" && accounts.holder(core.db, core.keys, step.to);
+  if (held) return changed(core, step.to, held.id);
+
   // With sign-up closed, an address without an account gets nothing.
-  if (!account && !core.settings.signUp) return null;
+  if (!account && !core.settings.signUp && data.purpose !== "new-address") return null;
   const use = [
     `Code: ${grouped(data.code!)}`,
     `Or open the link: ${linkFor(core, data.app!, data.token!)}`,
     `Both work once, for ${forHowLong[data.purpose!] ?? "10 minutes"}. If you did not ask, ignore this mail.`,
   ];
+  if (data.purpose === "new-address")
+    return letter("Confirm your new email", ...use);
   if (data.why === "common")
     return letter("Your sign-in code", "Someone used your password on a new device. Not you? Change it.", ...use);
   if (data.purpose === "confirm")

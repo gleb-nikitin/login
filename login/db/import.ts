@@ -114,6 +114,10 @@ export function importUsers(db: Db, sessions: Sessions, limits: Limits, apps: Ap
         bad.push(`Line ${number}: its address would be that of two accounts, ${owner.id} too.`);
         continue;
       }
+      if (line.email && accounts.taken(db, line.email, line.id)) {
+        bad.push(`Line ${number}: its address is held for an account that may still take it back.`);
+        continue;
+      }
       const running = line.sessions ?? [];
       accounts.take(db, line, !!line.password || running.length > 0);
       if (line.password) passwords.set(db, line.id, line.password, null);

@@ -4,7 +4,7 @@ import { timingSafeEqual, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { hints, warnings, type Warning } from "../hints";
 import type { Answer } from "../say";
-import { ASSETS, qrOf, type Look } from "./html";
+import { ASSETS, day, qrOf, type Look } from "./html";
 import * as view from "./views";
 
 /** Who is at the browser, as far as a call needs it. */
@@ -53,7 +53,9 @@ const minute = 60, year = 365 * 24 * 60 * minute;
 /** What a sign-in under way needs from one page to the next. Kept by the browser that began it. */
 type Step = {
   signIn?: string; email?: string; next?: string;
-  purpose?: "sign-in" | "sign-up" | "reset" | "confirm" | "common" | "prove";
+  purpose?: "sign-in" | "sign-up" | "reset" | "confirm" | "common" | "prove" | "new-address";
+  /** Of a new address: the old one will get "Undo this change". */
+  undo?: boolean;
 };
 
 const AGAIN = "Other devices are NOT signed out. Sign in and try again.";
@@ -121,7 +123,7 @@ const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(
 const PAGES = new Set([
   "/sign-in", "/sign-up", "/create-account", "/forgot", "/check-mail", "/code", "/resend", "/waiting", "/continue", "/create", "/whose",
   "/earlier", "/new-password", "/mail-link", "/account", "/account/name", "/account/confirm", "/account/confirm/code", "/account/password",
-  "/account/devices/end", "/account/authenticator", "/account/passkey", "/passkey", "/second-step", "/authenticator", "/prove", "/sign-out", "/login-pass", "/login-join", "/login-trip", "/login-config",
+  "/account/devices/end", "/account/email", "/account/email/code", "/account/secure", "/account/close", "/keep", "/account/authenticator", "/account/passkey", "/passkey", "/second-step", "/authenticator", "/prove", "/sign-out", "/login-pass", "/login-join", "/login-trip", "/login-config",
 ]);
 
 /** The script and the style the pages use, all from this server. */
@@ -259,7 +261,7 @@ export function webPages(port: Port) {
         keepStep(next);
         return "/check-mail";
       }
-      const pages: Record<string, string> = { create: "/create", whose: "/whose", earlier_way: "/earlier", new_password: "/new-password", second_step: "/second-step", fresh_proof: "/prove" };
+      const pages: Record<string, string> = { create: "/create", whose: "/whose", earlier_way: "/earlier", new_password: "/new-password", second_step: "/second-step", fresh_proof: "/prove", keep: "/keep" };
       const to = pages[answer.ask];
       if (!to) return null;
       if (answer.ask !== "fresh_proof") keepStep(next);
@@ -423,19 +425,27 @@ export function webPages(port: Port) {
 
     // --- the steps of a sign-in ---
     const checkMail = (more: { error?: string; said?: string } = {}, status = 200) =>
-      html(view.checkMail(look, { token: formToken, email: step.email ?? "", purpose: step.purpose ?? "sign-in", ...more }), status);
+      html(view.checkMail(look, {
+        token: formToken, email: step.email ?? "", purpose: step.purpose ?? "sign-in", undo: step.undo,
+        old: step.purpose === "new-address" && held ? held.email ?? held.emailUnconfirmed : undefined, ...more,
+      }), status);
     const signInAgain = () => {
       drop(COOKIE.step);
       return go("/sign-in");
     };
 
     if (path === "/check-mail") {
+      if (step.purpose === "new-address") {
+        const changed = held?.email && same(held.email, step.email ?? "");
+        return held ? (changed ? go("/continue") : checkMail({ said: note })) : signInAgain();
+      }
       if (step.purpose === "confirm") return held ? (held.email ? go("/continue") : checkMail({ said: note })) : signInAgain();
       return step.signIn ? checkMail({ said: note }) : go(held ? port.home : "/sign-in");
     }
     if (path === "/waiting" && url.searchParams.get("for") === "account") return plain(held?.user ?? (unsure ? "unsure" : "ended"));
     if (path === "/waiting") {
-      const done = url.searchParams.get("for") === "confirm" ? !!held?.email : !!held && !jar[COOKIE.step];
+      const kind = url.searchParams.get("for");
+      const done = kind === "confirm" ? !!held?.email : kind === "address" ? !!held?.email && same(held.email, step.email ?? "") : !!held && !jar[COOKIE.step];
       return plain(done ? "done" : "wait");
     }
     if (path === "/continue") {
@@ -444,6 +454,14 @@ export function webPages(port: Port) {
     }
     if (path === "/code" || path === "/resend") {
       if (get) return go("/check-mail");
+      if (path === "/resend" && step.purpose === "new-address") {
+        if (!held) return signInAgain();
+        const answer = await call("/api/account/email", { email: step.email ?? "", accept: ["doubtful_email"] });
+        if ("ask" in answer && answer.ask === "fresh_proof") return go("/prove");
+        if (refusalOf(answer)) return checkMail({ error: refusalOf(answer)!.say }, 429);
+        say("Sent again. Only the newest mail works.");
+        return go("/check-mail");
+      }
       if (path === "/resend" && step.purpose === "confirm") {
         const answer = await call("/api/account/confirm", {});
         if (refusalOf(answer)) return checkMail({ error: refusalOf(answer)!.say }, 429);
@@ -461,6 +479,20 @@ export function webPages(port: Port) {
       return checkMail({ error: no?.say }, no?.no === "limit" ? 429 : 422);
     }
 
+    if (path === "/keep") {
+      if (!step.signIn) return signInAgain();
+      if (get) return html(view.keepAccount(look, { token: formToken, email: step.email ?? "" }));
+      const keep = val("keep") === "yes";
+      const answer = await call("/api/sign-in/keep", { signIn: step.signIn, keep });
+      if (!keep && "done" in answer) {
+        say("Your account stays closed.");
+        return signInAgain();
+      }
+      const to = await lead(answer, step);
+      if (to) return go(to);
+      say(refusalOf(answer)?.say ?? "Try again.");
+      return signInAgain();
+    }
     if (path === "/create") {
       if (!step.signIn) return signInAgain();
       const o = { token: formToken, email: step.email ?? "" };
@@ -508,7 +540,7 @@ export function webPages(port: Port) {
       if ("no" in answer) return reply(held ? { next: port.home } : { panel: view.linkSaid(answer.say) });
       const to = await lead(answer, step);
       if (to) return reply({ next: to });
-      say("Email confirmed.");
+      say(step.purpose === "new-address" ? "Your email is changed." : "Email confirmed.");
       drop(COOKIE.step);
       return reply({ next: "/account" });
     }
@@ -592,9 +624,10 @@ export function webPages(port: Port) {
     }
     if (unsure) return html(view.unavailable(look), 503);
     if (!held) {
-      return go(path === "/account" ? "/sign-in?next=%2Faccount" : "/sign-in");
+      // The account screen and closing have addresses to link to: they ask for a sign-in and come back (R-ACC-6).
+      return go(path === "/account" || (get && path === "/account/close") ? `/sign-in?next=${encodeURIComponent(path)}` : "/sign-in");
     }
-    if (!get && path !== "/prove" && path !== "/account/confirm/code" && val("as") !== held.user) return switched();
+    if (!get && path !== "/prove" && path !== "/account/confirm/code" && path !== "/account/email/code" && val("as") !== held.user) return switched();
 
     const account = async (more: Partial<view.AccountPage> = {}, status = 200) => {
       const answer = await call("/api/account", {});
@@ -626,6 +659,50 @@ export function webPages(port: Port) {
         : await call("/api/sign-in/password", { signIn: step.signIn, password: val("password") });
       const to = await lead(answer, step);
       return to ? go(to) : html(view.prove(look, { ...o, password: true, error: refusalOf(answer)?.say }), 422);
+    }
+    if (path === "/account/email") {
+      const o = { token: formToken, as: held.user, old: held.email ?? held.emailUnconfirmed ?? "" };
+      if (get) return html(view.changeEmail(look, o));
+      const email = (val("use") || val("email")).trim();
+      if (val("use") || !email) return html(view.changeEmail(look, { ...o, email, error: email ? undefined : "Enter your email address." }), email ? 200 : 422);
+      const accept = val("accept").split(" ").filter((id) => id && val("warned") === email);
+      const answer = await call("/api/account/email", { email, accept });
+      const warnings = warningsOf(answer);
+      if (warnings) return html(view.changeEmail(look, { ...o, email, warnings }));
+      if ("ask" in answer && answer.ask === "fresh_proof") return go("/prove");
+      if ("ask" in answer && answer.ask === "code") {
+        keepStep({ purpose: "new-address", email, undo: answer.undo === true });
+        return go("/check-mail");
+      }
+      if ("done" in answer) return go("/account");
+      return html(view.changeEmail(look, { ...o, email, error: refusalOf(answer)?.say }), refusalOf(answer)?.no === "limit" ? 429 : 422);
+    }
+    if (path === "/account/email/code") {
+      if (get) return go("/check-mail");
+      const answer = await call("/api/account/email/code", { code: val("code") });
+      if (refusalOf(answer)) return checkMail({ error: refusalOf(answer)!.say }, 422);
+      drop(COOKIE.step);
+      say("Your email is changed.");
+      return go("/account");
+    }
+    if (path === "/account/secure") {
+      if (get) return html(view.secure(look, { token: formToken, as: held.user }));
+      const answer = await call("/api/account/secure", {});
+      if ("ask" in answer && answer.ask === "fresh_proof") return go("/prove");
+      say("done" in answer ? "Everything else is signed out. Set a new password, then check your ways in." : refusalOf(answer)?.say ?? "Try again.");
+      return go("/account");
+    }
+    if (path === "/account/close") {
+      if (get) return html(view.closeAccount(look, { token: formToken, as: held.user }));
+      const answer = await call("/api/account/close", {});
+      if ("ask" in answer && answer.ask === "fresh_proof") return go("/prove");
+      if (!("done" in answer)) {
+        say(refusalOf(answer)?.say ?? "Try again.");
+        return go("/account");
+      }
+      drop(COOKIE.session);
+      drop(COOKIE.step);
+      return html(view.closed(look, day(answer.done.deleteAt as number)));
     }
     if (get) return go("/account");
     if (path === "/account/name") {

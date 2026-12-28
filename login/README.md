@@ -8,10 +8,11 @@ yours beside it: settings and hooks. The rules it follows are in `RULES.md`, the
 
 Built: email and password, mailed code or link, forgotten password, sessions and refresh, sign-out here and everywhere,
 passkeys, one sign-in for all your web apps (also on further domains), opening a web app signed in from an installed app,
-the account screen (name, confirmation, password, devices, activity), the authenticator app (second step and way back), web forms, a kit for a second server, a kit for an
+the account screen (name, confirmation, password, devices, activity), a new address with "Undo this change", "Secure my
+account", closing an account and taking it back, the authenticator app (second step and way back), web forms, a kit for a second server, a kit for an
 app on the user's computer (Linux, Electron, Tauri), import from an older login, backup and restore, the request log.
 
-Not built yet, although `api.json` and `RULES.md` describe it: changing the address, secure and close, providers (Google, Apple, Facebook),
+Not built yet, although `api.json` and `RULES.md` describe it: providers (Google, Apple, Facebook),
 operator pages and statistics, iPhone and Mac kit, release checks.
 
 ## Build it in
@@ -122,6 +123,12 @@ The buttons are on the forms and the account screen of web apps; nothing to set 
 ask `https://<domain>/.well-known/webauthn`: `login.handle` answers it when your server gets that host, else publish
 `{ "origins": [...] }` there with your app addresses. An iPhone or Mac app makes and signs them with `/api/account/passkey/…`
 and `/api/passkey/…`. Linux, Windows and Android apps of their own show no passkey yet.
+
+## Closing and the address
+
+`<your address>/account/close` is the public page for deleting an account (app stores ask for one): it asks for a sign-in,
+then closes. "Undo this change", mailed to an old address, opens `https://<loginHost>/undo`; `login.handle` serves it.
+A closed account is deleted after seven days by the login's own timer.
 
 ## An app on the user's computer
 

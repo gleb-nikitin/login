@@ -177,6 +177,11 @@ export function sessions(db: Db, keys: Keys, limits: Limits) {
     /** This session is in that browser. Inside the caller's transaction. */
     tie: (id: string, browser: string): void => void db.run("UPDATE sessions SET browser_id = ? WHERE id = ?", browser, id),
     endAccount: (account: string, reason: string): void => endAccountSessions(db, account, reason),
+    /** "Secure my account": every session but this one and those of its browser (R-ACC-4). */
+    endOthers: (account: string, keep: { id: string; browser: string | null }, reason: string): void =>
+      told(db.all<{ id: string; account_id: string }>(
+        `UPDATE sessions SET ended_at = ?, "end" = ? WHERE account_id = ? AND id <> ? AND (? IS NULL OR browser_id IS NOT ?)
+         AND ended_at IS NULL RETURNING id, account_id`, db.now(), reason, account, keep.id, keep.browser, keep.browser)),
     prune(): void {
       const before = db.now() - 30 * 24 * 60 * 60_000;
       db.run("DELETE FROM sessions WHERE ended_at <= ? OR used_at <= ?", before, before - limits.sessionIdle);

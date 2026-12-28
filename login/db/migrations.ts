@@ -111,6 +111,15 @@ const steps: string[] = [
     digest TEXT PRIMARY KEY, purpose TEXT NOT NULL, sign_in_id TEXT, session_id TEXT, expires_at INTEGER NOT NULL, spent_at INTEGER
   ) STRICT, WITHOUT ROWID;
   `,
+  `
+  -- "Undo this change" (R-ACC-2): the old address, held while its row is open.
+  CREATE TABLE undos (
+    id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts (id), email_enc TEXT NOT NULL, email_norm TEXT NOT NULL,
+    link_digest TEXT NOT NULL UNIQUE, changed_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER, void_at INTEGER
+  ) STRICT;
+  CREATE INDEX undos_email ON undos (email_norm);
+  CREATE INDEX undos_account ON undos (account_id);
+  `,
 ];
 
 type Handle = {

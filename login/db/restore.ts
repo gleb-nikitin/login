@@ -133,6 +133,8 @@ function apply(db: Db, order: Order, madeAt: number): Report {
   endTrips(db);
   endSignIns(db);
   voidAll(db);
+  // Nobody can tell whether an undo was used after the backup: none works, and the addresses they held are free (R-RST-2).
+  accounts.voidUndos(db);
   dropWaiting(db);
   accounts.takeRights(db);
 

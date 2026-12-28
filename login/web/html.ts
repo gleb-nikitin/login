@@ -5,6 +5,9 @@ import { renderSVG } from "uqr";
 /** The QR picture, drawn here: the key goes to no other service. */
 export const qrOf = (uri: string): string => renderSVG(uri, { border: 2 });
 
+/** A date as people read it, of a moment in UTC. */
+export const day = (at: number) => new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 export type Look = {
