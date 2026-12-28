@@ -217,7 +217,7 @@ export function webPages(port: Port) {
     const note = unpack<{ say: string }>(jar[COOKIE.note])?.say;
     const say = (text: string) => put(COOKIE.note, pack({ say: text }), 5 * minute);
     // The pages that only pass on to another leave what is to be said for that one.
-    if (note && get && !["/waiting", "/login-join", "/login-config"].includes(path)) drop(COOKIE.note);
+    if (note && get && !["/waiting", "/login-join", "/login-trip", "/login-config"].includes(path)) drop(COOKIE.note);
 
     const call = async (at: string, body: object, as: Held | null = held) => {
       const { answer, device } = await port.call(at, body, person, as);
@@ -768,15 +768,20 @@ export function webPages(port: Port) {
     if (path === "/account/secure") {
       if (get) {
         const mine = await call("/api/account", {});
+        // Where "Secure my account" lands an unconfirmed user, after the browser's sign-in was renewed.
+        if (url.searchParams.has("kept"))
+          return !held.email && "done" in mine && (mine.done.account as view.AccountView).password
+            ? html(view.oldPasswordWorks(look, { token: formToken, as: held.user, email: held.emailUnconfirmed ?? "" }))
+            : go("/account");
         const keepsPassword = !held.email && "done" in mine && (mine.done.account as view.AccountView).password;
         return html(view.secure(look, { token: formToken, as: held.user, keepsPassword }));
       }
       const answer = await call("/api/account/secure", {});
       if ("ask" in answer && answer.ask === "fresh_proof") return go("/prove");
       const after = "done" in answer ? (answer.done.account as view.AccountView) : undefined;
-      if (after?.password && !after.email) return html(view.oldPasswordWorks(look, { token: formToken, as: held.user, email: after.email_unconfirmed ?? "" }));
-      say(after ? "Everything else is signed out. Set a new password, then check your ways in." : refusalOf(answer)?.say ?? "Try again.");
       // No older copy of the login's cookie opens anything now: the browser in use gets a new one.
+      if (after?.password && !after.email) return go(arrive("/account/secure?kept=1"));
+      say(after ? "Everything else is signed out. Set a new password, then check your ways in." : refusalOf(answer)?.say ?? "Try again.");
       return go(after ? arrive("/account") : "/account");
     }
     if (path === "/account/close") {

@@ -101,7 +101,7 @@ async function tryExample(tmp: string): Promise<number> {
   }
 }
 
-/** The tests in a temp folder of their own: whatever they leave in it is a fault. Then the pages in a browser. */
+/** The tests in a temp folder of their own: a `login-*` folder left in it is a fault. Then the pages in a browser. */
 async function run(): Promise<boolean> {
   const tmp = mkdtempSync(join(tmpdir(), "check-run-"));
   try {
