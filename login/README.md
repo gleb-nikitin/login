@@ -13,8 +13,8 @@ account", closing an account and taking it back, the authenticator app (second s
 Facebook (tried against stand-ins, not yet against the providers themselves), web forms, a kit for a second server, a kit for an
 app on the user's computer (Linux, Electron, Tauri), import from an older login, backup and restore, the request log, the
 operator pages with statistics, admin accounts, your own wording, a hook after each new account, the files that name your
-native apps, and in the repository's `swift/` folder a kit for iPhone and Mac apps (its screens never compiled on Apple
-hardware: see its README).
+native apps, and in the repository's `swift/` folder a kit for iPhone and Mac apps (its screens compile but have never
+been run: see its README).
 
 Android and Windows kits come when a project needs one; until then such an app draws its own form on `api.json`.
 

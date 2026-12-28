@@ -1,4 +1,4 @@
-// Never run on Apple hardware. The sample app for iPhone and Mac: the login's screens, then an app behind them.
+// Compiles, never run on Apple hardware. The sample app for iPhone and Mac: the login's screens, then an app behind them.
 import SwiftUI
 import LoginKit
 import LoginUI

@@ -4,7 +4,7 @@
  "advisories": "https://github.com/gleb-nikitin/login/security/advisories",
  "files": {
   "Package.swift": "6f98a9a07bc84b12040994d02eb87a0e522c9e97fbeae3b35a5942e0d51fbd03",
-  "README.md": "894c0a9cbaa37e1622f01939a9891fd0c5ae92ec462b741deefe26ad41289028",
+  "README.md": "13525176e379fd6384e809639fd34c6a7b11ae6ec771da508c3797c867687131",
   "Sources/LoginKit/AccountModel.swift": "750e421bd4587494d4c40bf7be26fa3e7f90423e08e6c449ce56be21a7fdfd5d",
   "Sources/LoginKit/Answer.swift": "941ead50ddbf70c9827dcf1bf99157b7bf5f03be25c84a23b81ab3d800bac7ea",
   "Sources/LoginKit/Client.swift": "6ac18139603f36d2b58467fb4508b2026cbf84eb37b847a29fd57cbb3ad37b4d",
@@ -30,7 +30,7 @@
   "Tests/LoginKitTests/LiveTests.swift": "027be2f30548b8fd3880180427fde8269c4114b09ccc8a4f3de3b2a11b68faa4",
   "Tests/LoginKitTests/cases.json": "7546fb6a129b96f284a85c5ad48ae574424e636e2d348527f4728a8d6599fa94"
  },
- "neverCompiled": [
+ "neverRun": [
   "Sources/LoginUI/AccountView.swift",
   "Sources/LoginUI/Fields.swift",
   "Sources/LoginUI/LoginView.swift",
@@ -44,10 +44,9 @@
   "Sources/LoginUI/Sheets.swift",
   "Sources/LoginUI/Theme.swift",
   "Sources/LoginKit/Store.swift: KeychainStore only",
-  "../example/apple/App.swift",
-  "../example/apple/Package.swift on Apple hardware"
+  "../example/apple/App.swift"
  ],
- "neverOnApple": [
+ "neverOnIPhone": [
   "Package.swift",
   "Sources/LoginKit/AccountModel.swift",
   "Sources/LoginKit/Answer.swift",

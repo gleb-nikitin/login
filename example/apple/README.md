@@ -1,6 +1,6 @@
 # The sample app for iPhone and Mac
 
-`App.swift` is one SwiftUI app for both. **It has never been compiled or run.** `Package.swift` is there so that the
+`App.swift` is one SwiftUI app for both. **It compiles, but has never been run.** `Package.swift` is there so that the
 workflow on GitHub can build it. `test.ts` runs the Swift kit's tests against
 the example login (needs a Swift toolchain): `bun example/apple/test.ts`.
 

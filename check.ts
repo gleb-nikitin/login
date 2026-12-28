@@ -22,7 +22,7 @@ const listed = (folder: string) => Object.fromEntries(filesIn(join(root, folder)
 const manifest = (version: string): Release => ({ version, libraries: libraries(), files: listed("login") });
 /** A copy of the Swift folder alone still has the contract's cases, for its own tests. */
 const cases = "swift/Tests/LoginKitTests/cases.json";
-/** The Swift folder's list also says what nobody has built on Apple hardware, and where a newer one is found. */
+/** The Swift folder's list also says what nobody has run on Apple hardware, and where a newer one is found. */
 const swiftManifest = (version: string) => {
   const files = listed("swift");
   return {
@@ -30,9 +30,9 @@ const swiftManifest = (version: string) => {
     releases: "https://github.com/gleb-nikitin/login/releases",
     advisories: "https://github.com/gleb-nikitin/login/security/advisories",
     files,
-    neverCompiled: [...Object.keys(files).filter((path) => path.startsWith("Sources/LoginUI/")),
-      "Sources/LoginKit/Store.swift: KeychainStore only", "../example/apple/App.swift", "../example/apple/Package.swift on Apple hardware"],
-    neverOnApple: Object.keys(files).filter((path) => path.endsWith(".swift")),
+    neverRun: [...Object.keys(files).filter((path) => path.startsWith("Sources/LoginUI/")),
+      "Sources/LoginKit/Store.swift: KeychainStore only", "../example/apple/App.swift"],
+    neverOnIPhone: Object.keys(files).filter((path) => path.endsWith(".swift")),
   };
 };
 const lists = { login: manifest, swift: swiftManifest };

@@ -8,11 +8,11 @@ edit it. iOS 17 and macOS 14 or later, Swift 6. No third-party library.
 
 | Files | Tried |
 |---|---|
-| `Sources/LoginKit` (calls, tokens, the form's steps, the account) | compiled with Swift 6.4 on Linux and tested against a running login and against every case of the contract. Never compiled or run on Apple hardware. |
-| `KeychainStore` in `Sources/LoginKit/Store.swift` | **never compiled and never run.** |
-| `Sources/LoginUI` (the screens, the system sheets, the logos) and the sample, `../example/apple/App.swift` | **never compiled and never run.** Only checked for syntax. Expect to fix compile errors first. |
+| `Sources/LoginKit` (calls, tokens, the form's steps, the account) | tested against a running login and against every case of the contract, on Linux and on a Mac (GitHub's runner). Compiled for iPhone, never run on one. |
+| `KeychainStore` in `Sources/LoginKit/Store.swift` | compiles. **Never run.** |
+| `Sources/LoginUI` (the screens, the system sheets, the logos) and the sample, `../example/apple/App.swift` | compile for iPhone and Mac. **Never run:** nobody has seen these screens. |
 
-So: build it, run the tests, and try every way in on a device before you ship. Please send back what you had to change.
+So: build it, run it, and try every way in on a device before you ship. Please send back what you had to change.
 
 ## Not ready for production
 
@@ -66,7 +66,7 @@ Google and Facebook show only where Apple does (its rule 4.8).
 
 ## Update
 
-Each release has `release.json` here: the version, every file with its hash, and what was never tried on Apple hardware.
+Each release has `release.json` here: the version, every file with its hash, and what was never run on Apple hardware.
 There is no update command in Swift. Watch the [releases](https://github.com/gleb-nikitin/login/releases) and the
 [security advisories](https://github.com/gleb-nikitin/login/security/advisories) (GitHub: Watch, Custom, both). When one
 appears, compare its version with yours and read whether it concerns you; put the new folder in place of the old one on a branch of its own, run your tests and try the
