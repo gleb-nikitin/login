@@ -23,6 +23,7 @@ The screens as they come, from the example app. A project can restyle them.
 | `screenshots/` | the pictures above |
 | `check.ts` | `bun run check`, what every change passes; `bun check.ts release <version>` |
 | `.github/workflows/check.yml` | runs that check on GitHub |
+| `.github/workflows/release.yml` | publishes a release when a version tag is pushed |
 | `package.json`, `bun.lock` | the libraries, pinned |
 | `SECURITY.md` | how to report a hole, how fixes are announced |
 | `CONTRIBUTING.md` | how to send a change |
