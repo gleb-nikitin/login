@@ -1,0 +1,261 @@
+// The sign-in and sign-up form without its pixels: which step is shown and which call a press makes. It holds no rule.
+import Foundation
+
+public enum Side: String, Sendable { case signIn = "sign-in", signUp = "sign-up" }
+public enum WayIn: String, Sendable { case password, mail }
+
+public struct Way: Sendable, Equatable, Identifiable {
+    public var id: String
+    public var group: Int
+}
+
+public enum Step: Sendable, Equatable {
+    /// The first screen: the list of ways and the field or fields of the chosen one.
+    case form
+    case closed
+    /// A code went by mail. `why` says what it is for: "common_password", "provider", "reset", "confirm".
+    case code(email: String, why: String?)
+    case create(email: String)
+    case whose(email: String)
+    case earlierWay
+    case newPassword(reset: Bool)
+    case secondStep
+    case keep
+    /// Before a provider makes a new account: an email as a second way in.
+    case addEmail(String)
+    /// The way back with an authenticator app alone.
+    case authenticator
+    /// A link opened on this device belongs to another: its code is typed there.
+    case showCode(String)
+    case signedIn
+}
+
+@MainActor public final class SignInFlow {
+    public private(set) var side: Side = .signIn
+    public var way: WayIn = .password
+    public private(set) var step: Step = .form { didSet { changed() } }
+    public private(set) var ways: [Way] = []
+    public private(set) var hints = Hints()
+    public private(set) var company = ""
+    /// The refusal to show, under its field where it has one.
+    public private(set) var refusal: Answer.Refusal?
+    /// What "Continue anyway" is about.
+    public private(set) var warnings: [(field: String, say: String, use: String?, id: String, more: String?)] = []
+    /// A sentence to show once, such as after signing in.
+    public private(set) var notice: String?
+    public private(set) var busy = false { didSet { changed() } }
+    /// Ways left out on this app. In an app from Apple's store Google and Facebook never stand without Apple (rule 4.8).
+    public var hidden: Set<String> = []
+    public var onChange: (() -> Void)?
+
+    private let session: LoginSession
+    private var signIn: String?
+    private var accept: [String] = []
+    private var purpose: String?
+    private var typed = ""
+    /// Sent with a sign-up: where it came from, as the app knows it.
+    public var source: [String: String] = [:]
+
+    public init(_ session: LoginSession) { self.session = session }
+
+    private func changed() { onChange?() }
+
+    public func open(_ side: Side) async {
+        self.side = side
+        reset()
+        let answer = await run("/api/ways", ["side": .string(side.rawValue)])
+        guard case .done(let done) = answer else { return }
+        hints = Hints(done["hints"])
+        company = done["brand"].text ?? ""
+        ways = done["ways"].list.compactMap { w in w["id"].text.map { Way(id: $0, group: w["group"].integer ?? 1) } }
+        step = Shows.after("/api/ways", answer).screen == "closed" && side == .signUp ? .closed : .form
+    }
+
+    /// Google, Apple and Facebook as far as this app shows them.
+    public var shownWays: [Way] {
+        let apple = ways.contains { $0.id == "apple" }
+        return ways.filter { !hidden.contains($0.id) && (apple || ($0.id != "google" && $0.id != "facebook")) }
+    }
+
+    public func reset() {
+        signIn = nil
+        accept = []
+        purpose = nil
+        refusal = nil
+        warnings = []
+        step = .form
+    }
+
+    // MARK: the first screen
+
+    public func submit(email: String, password: String) async {
+        typed = email
+        switch (side, way) {
+        case (.signUp, .password):
+            await send("/api/sign-up", [("email", .string(email)), ("password", password.isEmpty ? nil : .string(password)), ("accept", list(accept)), ("source", sourced)])
+        case (.signUp, .mail):
+            await send("/api/sign-in/code", [("email", .string(email)), ("purpose", "sign-up"), ("source", sourced)])
+        case (.signIn, .password):
+            await send("/api/sign-in/password", [("email", .string(email)), ("password", .string(password))])
+        case (.signIn, .mail):
+            await send("/api/sign-in/code", [("email", .string(email)), ("purpose", "sign-in")])
+        }
+    }
+
+    public func continueAnyway(email: String, password: String) async {
+        accept += warnings.map(\.id)
+        if case .newPassword = step { await newPassword(password) }
+        else if case .addEmail = step { await addEmail(email) }
+        else { await submit(email: email, password: password) }
+    }
+
+    public func forgot(email: String) async {
+        typed = email
+        signIn = nil
+        purpose = "reset"
+        await send("/api/sign-in/code", [("email", .string(email)), ("purpose", "reset")])
+    }
+
+    // MARK: the steps after it
+
+    public func enter(code: String) async {
+        if purpose == "confirm" {
+            await finish(await session.call("/api/account/confirm/code", .object(["code": .string(code)])), "/api/account/confirm/code")
+            if refusal == nil { step = .signedIn }
+            return
+        }
+        await send("/api/code", [("signIn", signed), ("code", .string(code))])
+    }
+
+    public func resend() async {
+        if purpose == "confirm" { await finish(await session.call("/api/account/confirm"), "/api/account/confirm") }
+        else { await send("/api/sign-in/code", [("signIn", signed)]) }
+    }
+
+    /// "Later" on the confirmation: the account is in already.
+    public func later() { step = .signedIn }
+
+    public func createAccount() async { await send("/api/sign-in/create", [("signIn", signed)]) }
+    public func whose(mine: Bool) async { await send("/api/sign-in/whose", [("signIn", signed), ("mine", .bool(mine))]) }
+    public func earlier(password: String) async { await send("/api/sign-in/password", [("signIn", signed), ("password", .string(password))]) }
+    public func secondStep(code: String) async { await send("/api/sign-in/second-step", [("signIn", signed), ("code", .string(code))]) }
+    public func keep(_ yes: Bool) async {
+        await send("/api/sign-in/keep", [("signIn", signed), ("keep", .bool(yes))])
+        if !yes { reset() }
+    }
+    public func newPassword(_ password: String?) async {
+        await send("/api/sign-in/new-password", [("signIn", signed), ("password", password.map(JSON.string)), ("skip", password == nil ? true : nil), ("accept", list(accept))])
+    }
+    public func addEmail(_ email: String?) async {
+        typed = email ?? ""
+        await send("/api/sign-in/email", [("signIn", signed), ("email", email.map(JSON.string)), ("skip", email == nil ? true : nil), ("accept", list(accept))])
+    }
+    public func useAuthenticator() { refusal = nil; step = .authenticator }
+    public func authenticatorBack(email: String, code: String) async {
+        await send("/api/authenticator/sign-in", [("email", .string(email)), ("code", .string(code))])
+    }
+
+    /// A mailed link that opened the app: what stands after its `#`.
+    public func open(link: URL) async {
+        guard let token = link.fragment, !token.isEmpty else { return }
+        await send("/api/link", [("token", .string(token)), ("signIn", signIn.map(JSON.string))])
+    }
+
+    // MARK: passkeys and providers, whose sheets the screens show
+
+    public func passkeyOptions() async -> JSON? {
+        // Past the first screen it proves the sign-in under way, such as "it was me".
+        let answer = await run("/api/passkey/options", .object([("signIn", step == .form ? nil : signed)]))
+        guard case .done(let done) = answer else { return nil }
+        signIn = done["signIn"].text
+        return done["options"]
+    }
+    public func passkey(_ credential: JSON) async { await send("/api/passkey/verify", [("signIn", signed), ("credential", credential)]) }
+
+    /// Begins a provider sign-in. For the system's own sheet: the nonce. For the browser: the address to open.
+    public func provider(_ name: String, challenge: String? = nil, returning: String? = nil) async -> (nonce: String?, url: URL?)? {
+        var body: [(String, JSON?)] = [("provider", .string(name)), ("challenge", challenge.map(JSON.string)), ("return", returning.map(JSON.string))]
+        body.append(("source", sourced))
+        body.append(("signIn", step == .form ? nil : signed))
+        let answer = await run("/api/provider/start", .object(body))
+        guard case .done(let done) = answer else { return nil }
+        signIn = done["signIn"].text
+        return (done["nonce"].text, done["url"].text.flatMap(URL.init(string:)))
+    }
+    public func providerToken(_ token: String, code: String?, name: String?) async {
+        await send("/api/provider/token", [("signIn", signed), ("token", .string(token)), ("code", code.map(JSON.string)), ("name", name.map(JSON.string))])
+    }
+    public func providerReturn(code: String, verifier: String) async {
+        await send("/api/provider/return", [("signIn", signed), ("code", .string(code)), ("verifier", .string(verifier))])
+    }
+
+    // MARK: what an answer does
+
+    private var signed: JSON? { signIn.map(JSON.string) }
+    private var sourced: JSON? { source.isEmpty ? nil : .object(source.mapValues(JSON.string)) }
+    private func list(_ items: [String]) -> JSON? { items.isEmpty ? nil : .array(items.map(JSON.string)) }
+
+    private func run(_ path: String, _ body: JSON) async -> Answer {
+        refusal = nil
+        warnings = []
+        notice = nil
+        busy = true
+        defer { busy = false }
+        // Signed in already: a proof inside the account goes with its session.
+        let answer: Answer
+        if await session.person != nil, signIn != nil { answer = await session.call(path, body) }
+        else { answer = await session.client.call(path, body) }
+        if case .no(let no) = answer { refusal = no }
+        return answer
+    }
+
+    private func send(_ path: String, _ body: [(String, JSON?)]) async {
+        let answer = await run(path, .object(body))
+        await finish(answer, path)
+    }
+
+    private func finish(_ answer: Answer, _ path: String) async {
+        switch answer {
+        case .done(let done):
+            if done["session"].exists { await signedIn(done["session"]) }
+            else if done["proved"].exists { step = .signedIn }
+        case .ask(let ask, let body):
+            if let next = body["signIn"].text { signIn = next }
+            switch ask {
+            case "accept":
+                warnings = body["warnings"].list.map {
+                    ($0["field"].text ?? "email", $0["say"].text ?? "", $0["use"].text, $0["id"].text ?? "", $0["more"].text)
+                }
+            case "code":
+                let why = body["why"].text ?? (purpose == "reset" || purpose == "confirm" ? purpose : nil)
+                step = .code(email: body["email"].text ?? typed, why: why)
+            case "create": step = .create(email: typed)
+            case "whose": step = .whose(email: typed)
+            case "earlier_way": step = .earlierWay
+            case "new_password": step = .newPassword(reset: purpose == "reset")
+            case "second_step": step = .secondStep
+            case "keep": step = .keep
+            case "email": step = .addEmail(body["email"].text ?? "")
+            case "show_code": step = .showCode(body["code"].text ?? "")
+            default: break
+            }
+        case .no(let no):
+            // The sign-in is over: back to the start, with the sentence.
+            if no.code == "link_over", no.field == nil, step != .form { reset(); refusal = no }
+        }
+        changed()
+    }
+
+    private func signedIn(_ answer: JSON) async {
+        await session.adopt(answer)
+        signIn = nil
+        accept = []
+        notice = answer["said"].text
+        if answer["offer"].text == "confirm_email" {
+            purpose = "confirm"
+            step = .code(email: answer["email_unconfirmed"].text ?? typed, why: "confirm")
+        } else {
+            step = .signedIn
+        }
+    }
+}

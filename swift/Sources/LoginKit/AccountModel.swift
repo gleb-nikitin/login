@@ -1,0 +1,164 @@
+// What the account screen shows and does. A change that needs a fresh proof asks for one and is made after it.
+import Foundation
+
+public struct AccountInfo: Sendable, Equatable {
+    public struct Item: Sendable, Equatable, Identifiable {
+        public var id: String
+        public var label: String
+        public var current = false
+    }
+    public var name = ""
+    public var email: String?
+    public var emailUnconfirmed: String?
+    public var hasPassword = false
+    public var passkeys: [Item] = []
+    public var authenticatorOn = false
+    public var secondStep = false
+    public var providers: [String] = []
+    public var devices: [Item] = []
+    public var events: [String] = []
+    /// A sentence when the account has one way in only.
+    public var onlyWay: String?
+
+    public init(_ a: JSON) {
+        name = a["name"].text ?? ""
+        email = a["email"].text
+        emailUnconfirmed = a["email_unconfirmed"].text
+        hasPassword = a["password"].flag
+        passkeys = a["passkeys"].list.compactMap { p in p["id"].text.map { Item(id: $0, label: p["label"].text ?? "Passkey") } }
+        authenticatorOn = a["authenticator"]["on"].flag
+        secondStep = a["authenticator"]["second_step"].flag
+        providers = a["providers"].list.compactMap { $0["provider"].text }
+        devices = a["devices"].list.compactMap { d in d["session"].text.map { Item(id: $0, label: d["label"].text ?? "", current: d["current"].flag) } }
+        events = a["events"].list.compactMap { $0["text"].text }
+        onlyWay = a["only_way"].text
+    }
+}
+
+@MainActor public final class AccountModel {
+    public let session: LoginSession
+    public private(set) var account: AccountInfo?
+    public private(set) var refusal: Answer.Refusal?
+    public private(set) var warnings: [(field: String, say: String)] = []
+    /// A fresh proof is asked for: the sign-in under way and the ways this account has. The change waits.
+    public private(set) var proof: (signIn: String, ways: [String])?
+    /// A code went to the address: the next thing typed confirms it.
+    public private(set) var awaiting: Awaited?
+    public private(set) var authenticator: (secret: String, uri: String, qr: String)?
+    public private(set) var closedUntil: Date?
+    public private(set) var busy = false { didSet { onChange?() } }
+    public var onChange: (() -> Void)?
+    private var waiting: (@MainActor () async -> Void)?
+
+    public enum Awaited: Sendable { case confirm, newEmail }
+
+    public init(_ session: LoginSession) { self.session = session }
+
+    public func load() async { await run("/api/account") }
+    public func rename(_ name: String) async { await run("/api/account/name", ["name": .string(name)], then: load) }
+    public func confirmEmail() async {
+        await run("/api/account/confirm")
+        if case .ask = last { awaiting = .confirm; onChange?() }
+    }
+    public func changeEmail(_ email: String, accept: [String] = []) async {
+        await run("/api/account/email", .object([("email", .string(email)), ("accept", accept.isEmpty ? nil : .array(accept.map(JSON.string)))]), asking: { await self.changeEmail(email, accept: accept) }) {
+            self.awaiting = .newEmail
+        }
+    }
+    public func enter(code: String) async {
+        let path = awaiting == .newEmail ? "/api/account/email/code" : "/api/account/confirm/code"
+        await run(path, ["code": .string(code)]) { self.awaiting = nil; await self.load() }
+    }
+    public func setPassword(_ password: String, accept: [String] = []) async {
+        await run("/api/account/password", .object([("password", .string(password)), ("accept", accept.isEmpty ? nil : .array(accept.map(JSON.string)))]),
+                  asking: { await self.setPassword(password, accept: accept) }, then: load)
+    }
+    public func removePasskey(_ id: String) async { await run("/api/account/passkey/remove", ["id": .string(id)], asking: { await self.removePasskey(id) }, then: load) }
+    public func startAuthenticator() async { await run("/api/account/authenticator/start", asking: { await self.startAuthenticator() }) }
+    public func confirmAuthenticator(_ code: String) async {
+        await run("/api/account/authenticator/confirm", ["code": .string(code)], asking: { await self.confirmAuthenticator(code) }) { self.authenticator = nil; await self.load() }
+    }
+    public func secondStep(_ on: Bool) async { await run("/api/account/authenticator/second-step", ["on": .bool(on)], asking: { await self.secondStep(on) }, then: load) }
+    public func removeAuthenticator() async { await run("/api/account/authenticator/remove", asking: { await self.removeAuthenticator() }, then: load) }
+    public func removeProvider(_ name: String) async { await run("/api/account/provider/remove", ["provider": .string(name)], asking: { await self.removeProvider(name) }, then: load) }
+    public func endDevice(_ id: String) async { await run("/api/account/devices/end", ["session": .string(id)], asking: { await self.endDevice(id) }, then: load) }
+    public func secure() async { await run("/api/account/secure", asking: { await self.secure() }) }
+    public func close() async { await run("/api/account/close", asking: { await self.close() }) }
+
+    /// The options a new passkey is made with, or nil while a fresh proof is asked for.
+    public func passkeyOptions() async -> JSON? {
+        var options: JSON?
+        await run("/api/account/passkey/options", asking: {}) {}
+        if case .done(let done) = last { options = done["options"] }
+        return options
+    }
+    public func addPasskey(_ credential: JSON, label: String) async {
+        await run("/api/account/passkey/add", ["credential": credential, "label": .string(label)], then: load)
+    }
+
+    /// Begins connecting a provider: the address for the browser, or the nonce for the system's sheet.
+    public func connect(_ provider: String, challenge: String?, returning: String?) async -> (signIn: String, nonce: String?, url: URL?)? {
+        await run("/api/account/provider/connect", .object([("provider", .string(provider)), ("challenge", challenge.map(JSON.string)), ("return", returning.map(JSON.string))]),
+                  asking: { }) {}
+        guard case .done(let done) = last, let signIn = done["signIn"].text else { return nil }
+        return (signIn, done["nonce"].text, done["url"].text.flatMap(URL.init(string:)))
+    }
+    public func connected(_ path: String, _ body: JSON) async { await run(path, body, then: load) }
+
+    /// Sets a proof under way apart from the change that waits for it.
+    public func cancelProof() { proof = nil; waiting = nil; onChange?() }
+
+    /// The proof's sign-in: password, mailed code or passkey, then the change that waited is made.
+    public func prove(_ path: String, _ body: JSON) async -> Answer {
+        guard let proof else { return LoginClient.unreachable }
+        var full: [String: JSON] = ["signIn": .string(proof.signIn)]
+        if case .object(let o) = body { full.merge(o) { $1 } }
+        let answer = await session.call(path, .object(full))
+        refusal = nil
+        if case .no(let no) = answer { refusal = no }
+        if case .done(let done) = answer, done["proved"].exists {
+            self.proof = nil
+            let change = waiting
+            waiting = nil
+            await change?()
+        }
+        onChange?()
+        return answer
+    }
+
+    private var last: Answer = .done([:])
+
+    private func run(_ path: String, _ body: JSON = [:], asking: (@MainActor () async -> Void)? = nil, then: @MainActor () async -> Void = {}) async {
+        refusal = nil
+        warnings = []
+        busy = true
+        let answer = await session.call(path, body)
+        busy = false
+        last = answer
+        switch answer {
+        case .done(let done):
+            if done["account"].exists { account = AccountInfo(done["account"]) }
+            if done["qr"].exists { authenticator = (done["secret"].text ?? "", done["uri"].text ?? "", done["qr"].text ?? "") }
+            if let at = done["deleteAt"].integer { closedUntil = Date(timeIntervalSince1970: Double(at) / 1000); await session.forget() }
+            if done["session"].exists { await session.adopt(done["session"]) }
+            await then()
+        case .ask(let ask, let body):
+            if ask == "fresh_proof" {
+                waiting = asking
+                await begin()
+            } else if ask == "accept" {
+                warnings = body["warnings"].list.map { ($0["field"].text ?? "", $0["say"].text ?? "") }
+            } else if ask == "code" {
+                await then()
+            }
+        case .no(let no):
+            refusal = no
+        }
+        onChange?()
+    }
+
+    private func begin() async {
+        guard case .done(let done) = await session.call("/api/account/prove"), let signIn = done["signIn"].text else { return }
+        proof = (signIn, done["ways"].list.compactMap { $0["id"].text })
+    }
+}

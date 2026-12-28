@@ -1,0 +1,64 @@
+# The login for iPhone and Mac
+
+Sign-up, sign-in, recovery and the account screen inside your app, in SwiftUI. Your app shows its own screens and talks
+to the login on your server; a browser opens only for Google and Facebook. Copy this folder into your project; do not
+edit it. iOS 17 and macOS 14 or later, Swift 6. No third-party library.
+
+## What has been tried, and what has not
+
+| Files | Tried |
+|---|---|
+| `Sources/LoginKit` (calls, tokens, the form's steps, the account) | compiled with Swift 6.4 on Linux and tested against a running login and against every case of the contract. Never compiled or run on Apple hardware; its key store (`Store.swift`, `KeychainStore`) is not even compiled on Linux. |
+| `Sources/LoginUI` (the screens, the system sheets, the logos) and `../example/apple/App.swift` | **never compiled and never run.** Only checked for syntax. Expect to fix compile errors first. |
+
+So: build it, run the tests, and try every way in on a device before you ship. Please send back what you had to change.
+
+## Build it in
+
+1. Copy this folder to your project, such as `Vendor/Login`, and add it in Xcode: File, Add Package Dependencies, Add Local.
+   Take both libraries, `LoginKit` and `LoginUI`.
+2. In the login's settings, name your app: `{ name: "iphone", kind: "ios", returns: ["yourapp://login"] }` (`"macos"` for
+   the Mac). Register the scheme `yourapp` in the app's Info (URL Types).
+3. In your app:
+
+```swift
+let store = KeychainStore()
+let client = LoginClient(LoginConfiguration(address: URL(string: "https://app.company.com")!, app: "iphone"), store: store)
+let session = LoginSession(client, store: store)
+
+LoginView(session: session, options: LoginOptions(returnURL: URL(string: "yourapp://login")))   // while nobody is signed in
+AccountView(session: session, webApps: [WebApp(title: "Photos", app: "photos")])                // the account screen
+await session.onChange { person in … }                                                          // Person? as it changes
+let token = await session.accessToken()                                                          // for your own API
+```
+
+Your API gets `Authorization: Bearer <token>` and asks the login who it is (`login.who(request)` in the host, or
+`/api/who` from another server). Keep `session` one for the whole app: a refresh token works once, and `LoginSession`
+makes one refresh at a time.
+
+**The look** is `LoginOptions`, in your own code: tint, corner radius, one line per way, the return address. Do not edit
+this folder.
+
+**Passkeys, Sign in with Apple, mailed links.** Add the capabilities Associated Domains (`webcredentials:company.com`,
+`applinks:app.company.com`) and Sign in with Apple, and give the app its `id` and `signer` in the settings (the login's
+README says how). For Apple's own sheet, put the app's bundle id under `providers.apple.apps`. In an app from Apple's store
+Google and Facebook show only where Apple does (its rule 4.8).
+
+## Update
+
+Each release has `release.json` here: the version, every file with its hash, and what was never tried on Apple hardware.
+There is no update command in Swift. When a release or advisory appears on GitHub, compare its version with yours and read
+whether it concerns you; put the new folder in place of the old one on a branch of its own, run your tests and try the
+sign-in by hand.
+
+## The files
+
+- `Package.swift`: the two libraries and the tests.
+- `Sources/LoginKit`: `JSON.swift`, `Answer.swift` (the one shape of an answer and what a form shows next), `Client.swift`,
+  `Store.swift`, `LoginSession.swift` (tokens, refresh, sign-out), `Flow.swift` (the form), `AccountModel.swift`, `Hints.swift`.
+- `Sources/LoginUI`: `LoginView.swift`, `AccountView.swift`, `Fields.swift`, `Sheets.swift`, `Theme.swift`, and
+  `Logos.xcassets`: each `Contents.json` with `google.svg`, `apple.svg` and `facebook.svg`, which belong to Google, Apple and
+  Meta and are not under this licence.
+- `Tests/LoginKitTests`: `CasesTests.swift` (the contract's cases) and `LiveTests.swift` (a running login; from a copy of the
+  whole repository: `bun example/apple/test.ts`, else `LOGIN_ADDRESS=… swift test` against your own test server).
+- `release.json`: see Update.

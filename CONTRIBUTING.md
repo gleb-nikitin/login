@@ -16,6 +16,6 @@ A hole in security is never a pull request: see `SECURITY.md`.
 
 ## Releases, for the maintainer
 
-`bun check.ts release <version>` writes `login/release.json`; commit it, `bun run check`, tag `v<version>`, publish a
+`bun check.ts release <version>` writes `login/release.json` and `swift/release.json`; commit them, `bun run check`, tag `v<version>`, publish a
 release that says what changed, whether it is a security fix, whom it concerns and what to do. Within version 1, calls,
 fields and tables are only added, so any release goes over any older one.

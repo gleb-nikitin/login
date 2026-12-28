@@ -26,5 +26,7 @@ export const settings: Settings = {
     { name: "notes", kind: "host", address: hostAt },
     { name: "photos", kind: "web", address: photosAt, key: photosKey },
     { name: "files", kind: "linux", returns: [`${filesAt}/mail-link`] },
+    { name: "iphone", kind: "ios", returns: ["company-example://login"] },
+    { name: "mac", kind: "macos", returns: ["company-example://login"] },
   ],
 };

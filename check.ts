@@ -18,10 +18,18 @@ const libraries = (): Record<string, string> => {
     return [name, found];
   }));
 };
-const manifest = (version: string): Release => ({
-  version, libraries: libraries(),
-  files: Object.fromEntries(filesIn(join(root, "login")).map((path) => [path, sha(readFileSync(join(root, "login", path)))])),
-});
+const listed = (folder: string) => Object.fromEntries(filesIn(join(root, folder)).map((path) => [path, sha(readFileSync(join(root, folder, path)))]));
+const manifest = (version: string): Release => ({ version, libraries: libraries(), files: listed("login") });
+/** The Swift folder's list also says what nobody has built on Apple hardware. */
+const swiftManifest = (version: string) => {
+  const files = listed("swift");
+  return {
+    version, files,
+    neverCompiled: Object.keys(files).filter((path) => path.startsWith("Sources/LoginUI/")),
+    neverOnApple: Object.keys(files).filter((path) => path.endsWith(".swift")),
+  };
+};
+const lists = { login: manifest, swift: swiftManifest };
 
 /** What of the old contract is gone or changed. A description may change; anything may be added, a required input may not. */
 export function broken(old: unknown, now: unknown, at = "", sent = false): string[] {
@@ -72,7 +80,7 @@ async function faults(): Promise<string[]> {
   for (const path of files) {
     const text = read(path);
     // Two looks: a source file says what it is for, and a README lists the rest.
-    if (/\.(ts|js|css)$/.test(path)) {
+    if (/\.(ts|js|css|swift)$/.test(path)) {
       if (!/^(\/\/|\/\*)/.test(text)) found.push(`${path}: its first line must say what it is for.`);
     } else if (basename(path) !== "README.md" && !readmes.includes(basename(path))) found.push(`${path}: no README lists it.`);
     if (/(^|\/)\.env($|\.)|\.(pem|key|secret)$/.test(path) || secrets.some((s) => s.test(text))) found.push(`${path}: looks like it holds a secret.`);
@@ -96,21 +104,24 @@ async function faults(): Promise<string[]> {
 
   // A release's list must be true: on its tag, and as long as nothing has been released.
   if (tag || !git("tag", "--list", "v*")) {
-    const written = existsSync(join(root, "login/release.json")) ? read("login/release.json") : "";
-    const version: string = written ? JSON.parse(written).version : "";
-    if (!written || written !== text(manifest(version))) found.push("login/release.json differs from the files: bun check.ts release <version>");
-    else if (tag && !tag.split("\n").includes(`v${version}`)) found.push(`The tag ${tag} is not release.json's version ${version}.`);
+    for (const [folder, list] of Object.entries(lists)) {
+      const file = `${folder}/release.json`;
+      const written = existsSync(join(root, file)) ? read(file) : "";
+      const version: string = written ? JSON.parse(written).version : "";
+      if (!written || written !== text(list(version))) found.push(`${file} differs from the files: bun check.ts release <version>`);
+      else if (tag && !tag.split("\n").includes(`v${version}`)) found.push(`The tag ${tag} is not ${file}'s version ${version}.`);
+    }
   }
   return found;
 }
-const text = (release: Release) => JSON.stringify(release, null, 1) + "\n";
+const text = (release: object) => JSON.stringify(release, null, 1) + "\n";
 
 if (import.meta.main) {
   const [command, version] = process.argv.slice(2);
   if (command === "release") {
     if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) throw new Error("bun check.ts release <version such as 1.0.1>");
-    writeFileSync(join(root, "login/release.json"), text(manifest(version!)));
-    console.log(`Written: login/release.json ${version}. Commit it, then tag v${version}.`);
+    for (const [folder, list] of Object.entries(lists)) writeFileSync(join(root, folder, "release.json"), text(list(version!)));
+    console.log(`Written: login/release.json and swift/release.json ${version}. Commit them, then tag v${version}.`);
   } else {
     const found = await faults();
     for (const line of found) console.log(line);

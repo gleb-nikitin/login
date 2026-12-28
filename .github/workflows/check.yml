@@ -1,4 +1,4 @@
-# Runs `bun run check` on every push, pull request and release tag. It needs no secret.
+# Runs `bun run check`, and builds the Swift kit on a Mac, on every push, pull request and release tag. It needs no secret.
 name: check
 on: [push, pull_request]
 permissions:
@@ -14,3 +14,14 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun run check
+  swift:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: The kit, against the example login
+        run: bun example/apple/test.ts
+      - name: The screens, for iPhone
+        working-directory: swift
+        run: xcodebuild -scheme LoginUI -destination 'generic/platform=iOS' build
