@@ -102,6 +102,8 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
       }
       unsent.splice(0, sessions.length);
       const list = answer.done as { number: string; rebuild?: boolean; users?: Listing[]; changes: Told[]; more?: boolean; ended?: string[] };
+      // Said once, and with no number to ask for it again: applied before any call that can fail.
+      store.over(list.ended ?? []);
       // "Everything of a user ended" is older than a sign-in made after it, such as the one a new password gives. So
       // each of this server's sessions of that user is asked about; without an answer the batch waits.
       const ended = new Set(list.changes.filter((c) => c.kind === "user_ended" || c.kind === "changed_hands").map((c) => c.user));

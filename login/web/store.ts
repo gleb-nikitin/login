@@ -127,11 +127,23 @@ export function openStore(path: string, key: string, now: () => number = Date.no
     signingOut: (d: string) => void db.query("UPDATE sessions SET sign_out = ? WHERE cookie_digest = ?").run(String(now()), d),
     waiting: () => db.query<Kept, []>("SELECT * FROM sessions WHERE sign_out IS NOT NULL").all().filter(readable),
 
+    /** Sessions this server used that are over at the login are over here at once, whatever page of changes says why. */
+    over(ids: string[]) {
+      db.transaction(() => {
+        for (const id of ids) {
+          const s = db.query<Kept, [string]>("SELECT * FROM sessions WHERE session_id = ? AND sign_out IS NULL").get(id);
+          if (!s) continue;
+          db.query("INSERT OR REPLACE INTO ended VALUES (?, ?, ?)").run(s.cookie_digest, s.refresh_enc, now());
+          drop("cookie_digest = ?", s.cookie_digest);
+        }
+      }).immediate();
+    },
+
     /**
      * A whole answer of the changes call, applied with its number in one transaction (R-APP-3). Its changes and `more` of
      * the same kind are kept, with the number, until the hook has heard them.
      */
-    apply(answer: { number: string; rebuild?: boolean; users?: Listing[]; changes: Told[]; ended?: string[] }, sentAt: number, more: Told[] = []) {
+    apply(answer: { number: string; rebuild?: boolean; users?: Listing[]; changes: Told[] }, sentAt: number, more: Told[] = []) {
       db.transaction(() => {
         // Queued first and in the login's order; what this server ends on taking them is queued behind.
         for (const c of [...answer.changes, ...more]) queue(c);
@@ -145,13 +157,6 @@ export function openStore(path: string, key: string, now: () => number = Date.no
             put({ id: u.user, name: u.name, email: u.email, confirmed: +u.confirmed, changed_hands_at: u.changed_hands ?? null, closed: +u.closed, blocked: +u.blocked, deleted: 0 });
         }
         for (const c of answer.changes) learn(c);
-        // Sessions this server used that are over at the login are over here at once, whatever page of changes says why.
-        for (const id of answer.ended ?? []) {
-          const s = db.query<Kept, [string]>("SELECT * FROM sessions WHERE session_id = ? AND sign_out IS NULL").get(id);
-          if (!s) continue;
-          db.query("INSERT OR REPLACE INTO ended VALUES (?, ?, ?)").run(s.cookie_digest, s.refresh_enc, now());
-          drop("cookie_digest = ?", s.cookie_digest);
-        }
         // A browser that never comes back must not leave a token here for good.
         db.query("DELETE FROM ended WHERE at <= ?").run(sentAt - 30 * 24 * 60 * 60_000);
         db.query("INSERT INTO cursor VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET number = excluded.number, complete_at = excluded.complete_at")

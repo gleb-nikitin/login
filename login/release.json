@@ -88,7 +88,7 @@
   "test/restore.test.ts": "a06a6134d8ff61f2c0a2eca176242bda4a21e8f4aa45cc0db00b04c38641d6df",
   "test/rules.test.ts": "2a3b8fade1192a3be6a81aa0467f128fcd18ef5d25d518b9e20259bca309a865",
   "test/running.test.ts": "2d69b3dc136d4de28c11f3af05c2a24710559ce9a4305ab4d2e4aaa9603838c9",
-  "test/second-server.test.ts": "b565902638d6ac7b18d6d34d01dbcf927f8af9534958842eb888d5fd73212d3b",
+  "test/second-server.test.ts": "3b997b3d2119c8308a2a38f602f6657b461f0185b45138706f2b43d957d4d3b5",
   "test/sessions.test.ts": "a89fa97cd028dcb83714ccebcc9b1ccef592ee143afcd8f9b189672bd9a3199f",
   "test/settings.test.ts": "2c006c012c9a77a8005105352f145735f0343374e3ff435db1f153b576e004f4",
   "test/size.test.ts": "cffc3bac633c67c297f136370c5597d484fa9d117a753b5efcf05dab9f86a2a0",
@@ -111,10 +111,10 @@
   "web/assets/sso.js": "46dbd2a3390e97a10b7af93568ae4d663a37673a4c33555bd23efcd65e586a5e",
   "web/host.ts": "bc47b3972258a439f50dc3c1eb8ed6f86e33d3024c5193dc2fba21f0575573d4",
   "web/html.ts": "c58f8a43645a2364bba61dbc7ea064b314ef24f8dae531149e330f3c60afedd6",
-  "web/index.ts": "8230f5c6f5d2ef7e0189a6eed5e566018acd0a914da013881b648f9f15883e68",
+  "web/index.ts": "71f7f9a9cca8a371d9b5fefc9b5e222633f616b07c5c983cfc559ea2bc6c0eef",
   "web/kit.ts": "56206e45e1de81b304b178903ca350c14f58cb1a57a862c19a67d2477e3f3c36",
   "web/restore-list.ts": "53b22936360aed11ab7ece95f195060cd2700ed3fee5dbcf960f584017f8a232",
-  "web/store.ts": "5b61e5d5cefa68974aa20406726413488138ff6aec314416f0c4b282e96c49eb",
+  "web/store.ts": "f009f90d9aa9c3045dd16b1bb03e1500d88050d8abea2c7789592b28c4b058c1",
   "web/views.ts": "6c0b6ce08988698c7c47bc30ca98813721f623f8744d2bbc01fdc90dfe23517c",
   "words.ts": "dd4fe9c091b86f922f7a7badb754d21b94426c20e420f932795d4768058b9621"
  }

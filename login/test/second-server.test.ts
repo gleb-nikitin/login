@@ -86,7 +86,10 @@ describe("the changes a second server takes (F10)", () => {
       fail = false;
       await w.photos.tick();
       await w.photos.tick();
-      expect(heard.filter((kind) => kind === "session_ended")).toHaveLength(1);
+      // Twice: by this server as it ends the sign-in, and as the login's own change. Once taken, neither comes again.
+      expect(heard.filter((kind) => kind === "session_ended")).toHaveLength(2);
+      await w.photos.tick();
+      expect(heard.filter((kind) => kind === "session_ended")).toHaveLength(2);
     } finally {
       errors.mockRestore();
     }
@@ -147,6 +150,48 @@ describe("a second server's kept tokens (F10)", () => {
     } finally {
       await mine.stop();
     }
+  });
+});
+
+describe("the changes a second server takes, when a later answer is lost", () => {
+  test("a sign-in the login says is over ends at once, and the hook is told", async () => {
+    const heard: string[] = [];
+    const w = await world();
+    let drop = false;
+    const flaky = (async (url: string | URL | Request, init?: RequestInit) => {
+      const answer = await (w.network as typeof fetch)(url, init);
+      if (drop && String(url).endsWith("/api/refresh")) throw new Error("the answer was lost");
+      return answer;
+    }) as typeof fetch;
+    const mine = await createWebKit(
+      { address: LOGIN, app: "photos", key: w.key, origin: PHOTOS, company: "Company", file: w.file, proxy: "x-forwarded-for", home: "/",
+        onChange: (c) => void (c.kind === "session_ended" && heard.push(c.session!)) },
+      { fetch: flaky, now: w.clock.now, timer: false });
+    const who = (b: ReturnType<typeof browser>) => mine.who(w.request(PHOTOS, b)) as { user?: string; session?: string };
+    const rita = browser(w.sites), sam = browser(w.sites);
+    await w.signUp(rita, PHOTOS);
+    await sam.post(`${HOST}/sign-up`, { way: "password", email: "sam@company.com", password: PASSWORD });
+    await sam.visit(`${PHOTOS}/sign-in`);
+    expect(who(sam).user).toStartWith("usr_");
+    await mine.tick();
+    const id = who(rita).session!;
+    // Over at the login with no change to say so, as by time; and a change of Sam's that asks about Sam's sign-in.
+    login(w, "UPDATE sessions SET ended_at = 1, \"end\" = 'x' WHERE id = ? RETURNING id", id);
+    login(w, "INSERT INTO changes (at, kind, account_id) SELECT ?, 'user-ended', id FROM accounts WHERE email = 'sam@company.com' RETURNING n", w.clock.now());
+    drop = true;
+    const errors = quiet();
+    try {
+      who(rita);
+      expect(await mine.tick()).toBe(false);
+    } finally {
+      errors.mockRestore();
+      drop = false;
+    }
+    expect(who(rita)).toEqual({ signedOut: true });
+    expect(heard).toContain(id);
+    expect(await mine.tick()).toBe(true);
+    expect(who(rita)).toEqual({ signedOut: true });
+    await mine.stop();
   });
 });
 
