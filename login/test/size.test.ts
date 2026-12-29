@@ -32,19 +32,19 @@ describe("the daily tidying", () => {
   test("takes a few thousand rows a round, and is done for the day when none are left", async () => {
     const h = await served(), db = h.db();
     const old = h.at.now - 31 * day;
-    db.run(`WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < 12000)
+    db.run(`WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < 5000)
       INSERT INTO activity (id, account_id, at, kind, by) SELECT 'act_' || i, 'usr_gone', ${h.at.now - 366 * day}, 'signed-in', 'user' FROM s`);
-    db.run(`WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < 7000)
+    db.run(`WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < 3000)
       INSERT INTO changes (at, kind, account_id) SELECT ${old}, 'new', 'usr_gone' FROM s`);
     const left = () => [number(db, "SELECT count(*) n FROM activity"), number(db, "SELECT count(*) n FROM changes")];
     const tidied = () => db.query("SELECT 1 FROM meta WHERE key = 'tidied_at'").get();
     await h.login.tick();
-    expect(left()).toEqual([7000, 2000]);
+    expect(left()).toEqual([3000, 1000]);
     expect(tidied()).toBeNull();
     // A server that follows from before the first of them is still told it has a gap.
-    expect(db.query("SELECT value FROM meta WHERE key = 'changes_pruned_to'").get()).toEqual({ value: "5000" });
+    expect(db.query("SELECT value FROM meta WHERE key = 'changes_pruned_to'").get()).toEqual({ value: "2000" });
     await h.login.tick();
-    expect(left()).toEqual([2000, 0]);
+    expect(left()).toEqual([1000, 0]);
     await h.login.tick();
     expect(left()).toEqual([0, 0]);
     expect(tidied()).not.toBeNull();
