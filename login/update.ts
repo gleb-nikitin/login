@@ -97,11 +97,11 @@ function edits(folder: string, mine: Release, pin: string): string[] {
   else if (digest !== pin) found.push(`release.json is not the one ${basename(pinFile)} was made for.`);
   else {
     const left = new Set(rest.map((line) => line.replace(/^without /, "")));
-    for (const path of missing(folder, mine)) if (!left.has(path)) found.push(`Removed from the copy: ${path}`);
+    for (const path of missing(folder, mine)) if (!left.has(path)) found.push(`Removed from the copy: ${quoted(path)}`);
   }
   for (const path of filesIn(folder)) {
-    if (!(path in mine.files)) found.push(`Added to the copy: ${path}`);
-    else if (sha(readFileSync(join(folder, path))) !== mine.files[path]) found.push(`Edited in the copy: ${path}`);
+    if (!(path in mine.files)) found.push(`Added to the copy: ${quoted(path)}`);
+    else if (sha(readFileSync(join(folder, path))) !== mine.files[path]) found.push(`Edited in the copy: ${quoted(path)}`);
   }
   return found;
 }
@@ -152,8 +152,15 @@ const releaseAt = async (from: GitHub, at: string) => {
 
 /** The fixes that concern this copy, one sentence each. */
 async function concerns(folder: string, mine: Release, releases: Found[], from: GitHub): Promise<string[]> {
-  // A fix is named by an advisory. Before one is out, the release's own mark counts, or notes that begin "Security fix".
-  const fixes = new Map<string, { affected: boolean; why: string }>();
+  // A fix is named by an advisory, by the release's own mark, or else by notes that begin "Security fix". One never takes
+  // away another: the fix concerns the copy if any of them says so.
+  const fixes = new Map<string, { affected: boolean; concerning: Set<string>; all: Set<string> }>();
+  const fix = (at: string, affected: boolean, why: string) => {
+    const known = fixes.get(at) ?? fixes.set(at, { affected: false, concerning: new Set(), all: new Set() }).get(at)!;
+    known.affected ||= affected;
+    known.all.add(why);
+    if (affected) known.concerning.add(why);
+  };
   const found: string[] = [];
   const read = new Map<string, Release>();
   const listOf = async (at: string) => read.get(at) ?? read.set(at, (await releaseAt(from, at)).it).get(at)!;
@@ -165,24 +172,24 @@ async function concerns(folder: string, mine: Release, releases: Found[], from: 
       const why = `Advisory ${quoted(advisory.ghsa_id)}: ${quoted(advisory.summary)} ${quoted(advisory.html_url)}`;
       const out = patched.filter((v) => releases.some((r) => r.version === v));
       if (!out.length && affected) found.push(`A hole with no released fix yet. ${why}`);
-      for (const v of out) fixes.set(v, { affected: affected || fixes.get(v)?.affected === true, why });
+      for (const v of out) fix(v, affected, why);
     }
   }
-  // An advisory that names the release says whom it concerns; else the release's mark does; the notes are an estimate.
   for (const r of releases) {
-    if (fixes.has(r.version)) continue;
     const { security } = await listOf(r.version);
-    if (security) fixes.set(r.version, { affected: inRange(mine.version, security.affected), why: `The release says: ${quoted(security.do)}` });
-    else if (/^\W*security fix/i.test(r.notes)) fixes.set(r.version, { affected: order(mine.version, r.version) < 0, why: `The release's notes say: ${quoted(r.notes.trim().split("\n")[0])}` });
+    if (security) fix(r.version, inRange(mine.version, security.affected), `The release says: ${quoted(security.do)}`);
+    // The notes are an estimate, for a release that nothing else speaks of.
+    else if (!fixes.has(r.version) && /^\W*security fix/i.test(r.notes)) fix(r.version, order(mine.version, r.version) < 0, `The release's notes say: ${quoted(r.notes.trim().split("\n")[0])}`);
   }
-  for (const [fixed, { affected, why }] of [...fixes].sort((a, b) => order(a[0], b[0]))) {
+  for (const [fixed, { affected, concerning, all: reasons }] of [...fixes].sort((a, b) => order(a[0], b[0]))) {
+    const why = [...(concerning.size ? concerning : reasons)].join(" ");
     const i = releases.findIndex((r) => r.version === fixed);
     const now = await listOf(fixed), before = i > 0 ? await listOf(releases[i - 1]!.version) : null;
     if (affected) {
       const changed = Object.keys({ ...before?.files, ...now.files }).filter((path) => before?.files[path] !== now.files[path]);
       // Held: the copy has the file, or the fix adds one to a folder the copy has.
       const held = changed.filter((path) => existsSync(join(folder, path)) || (!before?.files[path] && existsSync(join(folder, dirname(path)))));
-      if (held.length) found.push(`Fixed in ${fixed}, which changes ${held.slice(0, 3).join(", ")}${held.length > 3 ? " and more" : ""}. ${why}`);
+      if (held.length) found.push(`Fixed in ${fixed}, which changes ${held.slice(0, 3).map(quoted).join(", ")}${held.length > 3 ? " and more" : ""}. ${why}`);
     }
     // Every library the fix lists, also one the release before did not name: an indirect one may be listed to raise it.
     for (const [library, wanted] of Object.entries(now.libraries)) {
@@ -217,7 +224,7 @@ async function propose(folder: string, mine: Release, from: GitHub, say: (line: 
   const files = new Map<string, Uint8Array>();
   for (const [path, digest] of Object.entries(next.it.files)) {
     const bytes = new Uint8Array(await (await get(`${from.raw}/v${newest.version}/login/${path.split("/").map(encodeURIComponent).join("/")}`, from)).arrayBuffer());
-    if (sha(bytes) !== digest) throw new Stop(`${path} of ${newest.version} differs from the release's own release.json. Nothing was changed.`);
+    if (sha(bytes) !== digest) throw new Stop(`${quoted(path)} of ${newest.version} differs from the release's own release.json. Nothing was changed.`);
     files.set(path, bytes);
   }
   files.set("release.json", new TextEncoder().encode(next.text));

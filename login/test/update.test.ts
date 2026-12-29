@@ -131,7 +131,7 @@ describe("the update check", () => {
     const p = await project();
     appendFileSync(join(p.folder, "sign-in.ts"), "// mine\n");
     expect(await p.run()).toBe(1);
-    expect(p.said()).toContain("Edited in the copy: sign-in.ts");
+    expect(p.said()).toContain('Edited in the copy: "sign-in.ts"');
     expect(await p.run("--pin")).toBe(1);
     // release.json rewritten to match the edit: the pin still tells.
     write(p.folder, "release.json", listOf("1.0.0", { ...one, "sign-in.ts": "// one\n// mine\n" }, { [library]: "1.0.0" }));
@@ -147,7 +147,7 @@ describe("the update check", () => {
     expect(await without.run()).toBe(0);
     rmSync(join(without.folder, "sign-in.ts"));
     expect(await without.run()).toBe(1);
-    expect(without.said()).toContain("Removed from the copy: sign-in.ts");
+    expect(without.said()).toContain('Removed from the copy: "sign-in.ts"');
     expect(without.said()).not.toContain("web/kit.ts");
     expect(await without.run("--pin")).toBe(0);
     expect(await without.run()).toBe(0);
@@ -224,6 +224,39 @@ describe("what a release says of itself", () => {
     const q = await project();
     releases.push({ ...marked(">= 2.0.0"), notes: "Security fix: a test." });
     expect(await q.run()).toBe(0);
+  });
+
+  test("keeps its mark and what to do beside an advisory, and links only the advisories that concern the copy", async () => {
+    reset();
+    const p = await project();
+    releases.push(marked("< 1.0.1", "Take 1.0.1 in and end every session."));
+    // An advisory for the same release with a narrower range: the mark still counts.
+    advisories = [hole("< 0.9.0", "1.0.1")];
+    expect(await p.run()).toBe(1);
+    expect(p.said()).toContain("end every session");
+    expect(p.said()).not.toContain("GHSA-test");
+    advisories = [hole("< 1.0.1", "1.0.1"), { ...hole("< 0.9.0", "1.0.1"), ghsa_id: "GHSA-other" }];
+    expect(await p.run()).toBe(1);
+    expect(p.said()).toContain("end every session");
+    expect(p.said()).toContain("GHSA-test");
+    expect(p.said()).not.toContain("GHSA-other");
+    // The other way round: the advisory concerns the copy and the mark does not.
+    reset();
+    const q = await project();
+    releases.push(marked(">= 2.0.0"));
+    advisories = [hole("< 1.0.1", "1.0.1")];
+    expect(await q.run()).toBe(1);
+    expect(q.said()).toContain("GHSA-test");
+  });
+
+  test("prints a downloaded file's name quoted, on one line", async () => {
+    reset();
+    const p = await project();
+    const odd = "a\u2028All is well";
+    releases.push({ ...fix("1.0.1", { ...one, [odd]: "// new\n" }), security: { affected: "< 1.0.1", do: "Take it." } });
+    expect(await p.run()).toBe(1);
+    expect(p.said()).toContain('which changes "a All is well"');
+    expect(p.said()).not.toContain("\u2028");
   });
 
   test("is printed as one quoted line, and never as a command of this check", async () => {

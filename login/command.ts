@@ -158,7 +158,7 @@ export async function command(args: string[], say: (line: string) => void, load 
     for (const line of report.leftOut) say(`  ${line}`);
     if (report.waiting.length) say(`Closed accounts that wait for an operator to open or delete them: ${report.waiting.join(", ")}`);
     if (flags.has("--yes") && existsSync(`${database}.before-restore`))
-      say(`The database as it was stays at ${database}.before-restore, with accounts deleted since the backup. Delete it when you no longer need it.`);
+      say(`The database as it was before the restore stays at ${database}.before-restore: delete it when you no longer need it. The restored one is the backup's, so what was deleted since can be in it again.`);
     say(flags.has("--yes") ? "Restored. Start the server." : "Nothing was changed. Add --yes to restore.");
   } else throw new Wrong(usage);
 }

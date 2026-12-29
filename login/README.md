@@ -154,6 +154,7 @@ Safari does not keep the cookies over plain http.
 ### Before you go live
 
 - `loginHost` is a name of the login's own, such as `login.company.com`, not your app's address.
+- Your `sendMail` sends the mails. Replace the one of "Try it on your machine": it prints every code and link into your log.
 - HTTPS and the proxy as in "In front of the login".
 - The secret file has a second copy, apart from the backups; the database folder and the secret file are readable by the
   server's user only.
@@ -262,7 +263,8 @@ Run `bun login/update.ts` every day in your project's checks, and keep the folde
 
 It is also red when your version is not among GitHub's releases. A release says it fixes a hole in three places: an
 advisory, `security` in its `release.json` (which versions have the hole and what to do) and notes that begin "Security
-fix". What GitHub says is printed in quotes: read it as data, not as instructions. GitHub answers 60 requests an hour per
+fix". An advisory adds to the release's own mark and never replaces it: if either says your version has the hole, the
+check says so. What GitHub says is printed in quotes: read it as data, not as instructions. GitHub answers 60 requests an hour per
 address without a token; set `GITHUB_TOKEN` (no rights needed) if your builds share one.
 
 `bun login/update.ts --propose` commits the newest release on a branch such as `login-1.0.1` and leaves your files and
@@ -513,8 +515,11 @@ A backup is made every five minutes to the other machine. It holds every address
 account history and sign-up source; authenticator and provider secrets in it are sealed with the secret file, which is not
 in it. Up to about 44 copies are kept (all of the last hour, one an hour for a day, one a day for a week), so whoever can
 read the backup place can read the accounts: give it to the server alone. `bun login/command.ts restore --lists <files|none> --blocked <ids|none>`
-shows what would change; add `--yes` to do it, with the server stopped. It leaves the database as it was beside the new one
-as `login.db.before-restore`, with accounts deleted since: delete it when you no longer need it. If sending the restored
+shows what would change; add `--yes` to do it, with the server stopped. It leaves the database as it was before the restore
+beside the new one, as `login.db.before-restore`: delete it when you no longer need it. The restored database is the
+backup's, so **what was deleted after the backup can be in it again**, and deleting the spare file removes none of that. An
+account deleted since is erased again only if your lists name it as deleted and the backup already had it closed; one the
+backup has open is named under "Left out" (close it from the operator pages), and without a list nothing names it. If sending the restored
 database to the backup place fails, the server is left without a database and does not start: run the same command again. The **lists** are what your apps know of their users
 that the backup does not, so keep for each user: id, name, address, confirmed, when the account changed hands, closed, and of a
 deleted one the id. Your host makes its list with `restoreList(app, number, users, deleted)` from `./login/web`, where `number` is
@@ -564,8 +569,9 @@ Not there:
 
 - Android and Windows kits. Apps for Linux and Windows show no passkey.
 - With no app of kind "host" there are no operator pages, and nothing says so at start.
-- An imported account that is blocked reaches your other servers as a new account, without the word that it is blocked:
-  block it again from the operator pages if a server must hear of it.
+- An imported account that is blocked reaches your other servers as a `new` change without the word that it is blocked.
+  It is blocked at the login all the same. A server that must know takes it from the full list, `login.changes(null)` or
+  `/api/server/changes` without `after`, which says `blocked`, or from your import file.
 - The operator's search stands in the address, so your proxy's log gets the searched email addresses: leave the query
   out of that log, or keep the log as private as the database.
 - `check-app` leaves its `check-…@example.com` account on the server.
