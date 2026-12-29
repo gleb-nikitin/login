@@ -6,7 +6,7 @@ import * as authenticator from "./authenticator";
 import type { Core } from "./core";
 import type { Db } from "./db";
 import { warnings } from "./hints";
-import { loginOrigin } from "./letters";
+import { loginOrigin, mayHearAsOperator } from "./letters";
 import type { Log } from "./log";
 import { voidSetup, type MailActions, type Purpose } from "./mail-actions";
 import * as passkeys from "./passkeys";
@@ -25,9 +25,9 @@ export const strongNow = (core: Core, s: Session, account = accounts.get(core.db
 export const opensOperator = (core: Core, s: Session, account = accounts.get(core.db, s.account)!) =>
   account.operatorAt !== null && strongNow(core, s, account);
 
-/** A mail to every operator; to the contact while there is none. Inside the caller's transaction. */
+/** A mail to every operator who can still sign in; to the contact while there is none. Inside the caller's transaction. */
 export function tellOperators(core: Core, letter: string, data?: Record<string, unknown>): void {
-  const to = accounts.operators(core.db).flatMap((a) => (a.email && a.confirmedAt !== null ? [a.email] : []));
+  const to = accounts.operators(core.db).flatMap((a) => (mayHearAsOperator(a) ? [a.email!] : []));
   for (const address of to.length ? to : [core.settings.contact])
     core.outbox.queue({ letter, to: address, ...(data ? { data } : {}), expiresAt: core.db.now() + day });
 }

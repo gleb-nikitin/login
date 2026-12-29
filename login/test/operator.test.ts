@@ -246,6 +246,50 @@ describe("what an operator does", () => {
   });
 });
 
+describe("a notice to operators", () => {
+  const MAX = "max@company.com";
+  async function twoOperators() {
+    const all = await withRita(), max = browser(all.w.sites);
+    await firstOperator(all.w, max, MAX);
+    const found = await all.boss.send(`${LOGIN}/operator?q=max`);
+    const maxId = found.text.match(/\/operator\/user\?id=(usr_[\w-]+)/)![1]!;
+    const onMax = (what: string, more: Record<string, string> = {}) =>
+      act(all.boss, "/operator/user", { id: maxId, do: what, ...more }, `/operator/user?id=${maxId}`);
+    await all.w.login.tick();
+    all.w.mails.length = 0;
+    return { ...all, onMax };
+  }
+  const heard = (w: World) => w.mails.filter((m) => m.subject === "An account was blocked").map((m) => m.to).sort();
+
+  for (const [state, act_] of [["blocked", "block"], ["closed", "close"]] as const) {
+    test(`is not queued for a ${state} operator`, async () => {
+      const { w, does, onMax } = await twoOperators();
+      expect((await onMax(act_)).status).toBe(200);
+      await w.login.tick();
+      w.mails.length = 0;
+      await does("block");
+      await w.login.tick();
+      expect(heard(w)).toEqual([BOSS]);
+    });
+  }
+  for (const [state, what, more] of [["blocked", "block", {}], ["closed", "close", {}], ["no longer an operator", "remove-operator", {}]] as const) {
+    test(`that waits is not sent on retry to one who is now ${state}`, async () => {
+      const { w, does, onMax } = await twoOperators();
+      w.mailOut(true);
+      await does("block");
+      await w.login.tick();
+      expect(heard(w)).toEqual([]);
+      expect((await onMax(what, more)).status).toBe(200);
+      w.mailOut(false);
+      w.clock.wait(5 * minute);
+      await w.login.tick();
+      // The notice of max's own block, if any, is queued after max is out.
+      expect(heard(w)).not.toContain(MAX);
+      expect(heard(w)).toContain(BOSS);
+    });
+  }
+});
+
 describe("the mailbox and everything else lost (R-BACK-4)", () => {
   const move = async () => {
     const all = await withRita();

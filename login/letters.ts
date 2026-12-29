@@ -70,11 +70,19 @@ function ownWords(core: Core, step: Step, ours: Letter | null): Letter | null {
 export const mailIsShort = (core: Core): boolean =>
   core.settings.mailsADay !== undefined && core.outbox.today() >= 0.8 * core.settings.mailsADay;
 
+/** The mails `tellOperators` queues. */
+const operatorNotices = new Set(["blocked", "backup-overdue", "backup-broken", "networks-stopped", "mail-slow", "provider-refused"]);
+/** An operator who can still sign in. */
+export const mayHearAsOperator = (a: accounts.Account): boolean =>
+  a.operatorAt !== null && a.email !== null && a.confirmedAt !== null && !a.blockedAt && !a.closedAt;
+
 export const compose = (core: Core, step: Step): Letter | null => ownWords(core, step, written(core, step));
 
 function written(core: Core, step: Step): Letter | null {
   const { company, contact } = core.settings, data = step.data as { token?: string; code?: string; purpose?: string; app?: string; why?: string; label?: string; what?: string; known?: boolean; undo?: string; stopped?: number; refused?: number; deleteAt?: number; provider?: string; id?: string; at?: number; dueAt?: number };
   const account = accounts.byEmail(core.db, step.to);
+  // A mail waits and is retried, and a right can end meanwhile: asked again at every try. The contact is the company's own.
+  if (operatorNotices.has(step.letter) && step.to !== contact && !(account && mayHearAsOperator(account))) return null;
   const letter = (subject: string, ...lines: string[]): Letter => ({ to: step.to, subject, text: `${lines.filter(Boolean).join("\n\n")}\n\n${company}\n` });
   if (step.letter === "new-device")
     return letter(`A new sign-in to your ${company} account`, `Signed in on ${data.label}.`,

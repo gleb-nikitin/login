@@ -170,6 +170,7 @@ export async function world(options: { home?: string; more?: boolean; onChange?:
   mkdirSync(join(dir, "away"));
   const key = randomToken(), keys = { gallery: randomToken(), shop: randomToken() };
   const mails: Letter[] = [];
+  let mailDown = false;
   const make = () => createLogin({
     company: "Company", contact: "help@company.com", domain: "company.com", moreDomains: options.more ? ["company.de"] : [], loginHost: "login.company.com", proxy: "x-forwarded-for",
     folder: join(dir, "data"), secretFile: join(dir, "secret"), backupFolder: join(dir, "away"), backupMinutes: 1e9,
@@ -181,7 +182,10 @@ export async function world(options: { home?: string; more?: boolean; onChange?:
     ],
     providers: options.providers?.settings,
     limits: options.limits,
-  }, { sendMail: async (letter) => void mails.push(letter) }, { now: clock.now, timer: false, home: options.home, providers: options.providers && { fetch: options.providers.fetch } });
+  }, { sendMail: async (letter) => {
+    if (mailDown) throw new Error("The mail service is away.");
+    mails.push(letter);
+  } }, { now: clock.now, timer: false, home: options.home, providers: options.providers && { fetch: options.providers.fetch } });
   if (options.providers) options.providers.clock = clock.now;
   let login = await make();
   /** A backup, then later the server is stopped and that backup put back. */
@@ -243,7 +247,7 @@ export async function world(options: { home?: string; more?: boolean; onChange?:
   const request = (origin: string, b: ReturnType<typeof browser>) =>
     new Request(`${origin}/`, { headers: { cookie: [...b.jar(origin)].map(([k, v]) => `${k}=${v}`).join("; ") } });
   const tags = () => new Database(join(dir, "data", "login.db")).query("SELECT email, utm_source, signup_way FROM accounts ORDER BY email").all();
-  return { tags, dir, restoreFrom, file: join(dir, "photos", "web.db"), get login() { return login; }, photos, files, gallery, shop, key, network, sites, clock, mails, mail, signUp, confirmed, request, cut: (now: boolean) => (away = now) };
+  return { tags, dir, restoreFrom, file: join(dir, "photos", "web.db"), get login() { return login; }, photos, files, gallery, shop, key, network, sites, clock, mails, mail, signUp, confirmed, request, cut: (now: boolean) => (away = now), mailOut: (now: boolean) => (mailDown = now) };
 }
 
 /** What a mailed link does in a browser: the page opens, then its script hands the token in. */
