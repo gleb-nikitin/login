@@ -471,6 +471,32 @@ describe("a sign-up's mail and an unconfirmed account's notices are counted (R-L
     expect((await h.call("/api/sign-in/code", { email: "rita@company.com" }, net("198.51.100.2"))).ask).toBe("code");
   });
 
+  test("the company's last mail is promised once, whether or not it has left yet", async () => {
+    for (const leaves of [true, false]) {
+      const h = await open({ settings: { mailsADay: 1 } });
+      const first = (await signUp(h, "first@elsewhere.org")).done.session;
+      if (leaves) await sent(h);
+      const second = (await signUp(h, "second@elsewhere.org", "198.51.100.2")).done.session;
+      expect(first.offer).toBe("confirm_email");
+      expect(second.offer).toBeUndefined();
+      expect(second.said).toContain("Send it later");
+      await sent(h);
+      // The other mail there is tells the operators that the day's number is nearly gone (R-LIM-12).
+      expect(h.mails.filter((m) => m.to.endsWith("@elsewhere.org"))).toHaveLength(1);
+    }
+  });
+
+  test("a mail that never leaves holds its share of the day only until it is too old to send", async () => {
+    const h = await open({ settings: { mailsADay: 2 }, send: async () => { throw new Error("away"); } });
+    const ask = (email: string, network: string) => h.call("/api/sign-in/code", { email }, net(network));
+    expect((await ask("first@elsewhere.org", "203.0.113.9")).ask).toBe("code");
+    expect((await ask("second@elsewhere.org", "198.51.100.2")).ask).toBe("code");
+    await h.login.tick();
+    expect((await ask("third@elsewhere.org", "192.0.2.3")).say).toBe("No more mail today.");
+    h.at.now += 11 * minute;
+    expect((await ask("third@elsewhere.org", "192.0.2.3")).ask).toBe("code");
+  });
+
   test("a password changed again and again mails an unconfirmed address five times in a quarter, and no more of the day", async () => {
     const h = await open({ settings: { mailsADay: 8 } });
     const token = (await signUp(h, "victim@elsewhere.org")).done.session.access as string;
