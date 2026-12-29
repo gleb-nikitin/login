@@ -6206,6 +6206,13 @@
                "type": "boolean",
                "description": "Ask again at once."
               },
+              "ended": {
+               "type": "array",
+               "items": {
+                "type": "string"
+               },
+               "description": "Of the sessions named in `used`, those that are over: end them."
+              },
               "rebuild": {
                "type": "boolean",
                "description": "End all sessions and take `users` as the truth. A user not in it is suspended, never erased; `changes` then holds a `deleted` entry for every deleted account, to erase. Both cover those who ever signed in to this app, or everybody for an app the settings give all users."

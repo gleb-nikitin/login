@@ -48,8 +48,11 @@ const userOf = (a: accounts.Account) => ({
 export function changesFor(core: Core, caller: Caller, body: { after?: string; used?: string[] }): Answer {
   const all = caller.app.kind === "web" && !!caller.app.allUsers;
   return core.db.tx(() => {
-    core.sessions.touch(body.used ?? [], caller.app.name);
-    return { done: told(core, caller.app.name, all, body.after ?? null) };
+    const used = body.used ?? [];
+    core.sessions.touch(used, caller.app.name);
+    // Said by id, since a server keeps sessions that ended by time, which is no change anyone made (R-SES-2).
+    const ended = used.filter((id) => core.sessions.find(id)?.app !== caller.app.name);
+    return { done: { ...told(core, caller.app.name, all, body.after ?? null), ...(ended.length ? { ended } : {}) } };
   });
 }
 
@@ -78,9 +81,10 @@ export function changesForHost(core: Core, app: string, after: string | null): H
 function told(core: Core, app: string, all: boolean, after: string | null) {
   const { db } = core;
   const list = changes.since(db, app, after);
-  const mine = new Set(db.all<{ account_id: string }>("SELECT account_id FROM app_users WHERE app = ?", app).map((r) => r.account_id));
-  const may = (id: string) => all || mine.has(id);
+  // Asked one by one: the usual call has few changes or none, and an app may have every user there is.
+  const may = (id: string) => all || !!db.get("SELECT 1 FROM app_users WHERE app = ? AND account_id = ?", app, id);
   if (list.rebuild) {
+    const mine = new Set(all ? [] : db.all<{ account_id: string }>("SELECT account_id FROM app_users WHERE app = ?", app).map((r) => r.account_id));
     const scope = all ? accounts.all(db) : accounts.all(db).filter((a) => mine.has(a.id));
     return {
       number: list.number, rebuild: true, users: scope.filter((a) => a.deletedAt === null).map(userOf),

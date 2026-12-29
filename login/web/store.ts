@@ -27,6 +27,12 @@ export function openStore(path: string, key: string, now: () => number = Date.no
   db.run(`CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, confirmed INTEGER NOT NULL,
             changed_hands_at INTEGER, closed INTEGER NOT NULL, blocked INTEGER NOT NULL, deleted INTEGER NOT NULL) STRICT`);
 
+  // The device each sign-in was made on, for its renewals (R-SES-4). Beside the sessions, so that an older release reads them.
+  db.run("CREATE TABLE IF NOT EXISTS devices (cookie_digest TEXT PRIMARY KEY, device_enc TEXT NOT NULL) STRICT");
+  db.run("CREATE TRIGGER IF NOT EXISTS sessions_gone AFTER DELETE ON sessions BEGIN DELETE FROM devices WHERE cookie_digest = old.cookie_digest; END");
+  // What the change hook has still to hear.
+  db.run("CREATE TABLE IF NOT EXISTS untold (n INTEGER PRIMARY KEY, change TEXT NOT NULL) STRICT");
+
   // Tokens at rest are sealed with a key out of this app's own, which is not in the file.
   const secret = Buffer.from(hkdfSync("sha256", key, "", "web.db tokens", 32));
   const seal = (text: string) => {
@@ -41,6 +47,16 @@ export function openStore(path: string, key: string, now: () => number = Date.no
     return Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString("utf8");
   };
   const digest = (cookie: string) => createHash("sha256").update(cookie).digest("base64url");
+  // A token sealed under another key (the app's key was replaced) is an ended sign-in. The row stays: with the old key
+  // put back, it is read again.
+  const readable = (s: { refresh_enc: string }) => {
+    try {
+      return !!open(s.refresh_enc);
+    } catch {
+      return false;
+    }
+  };
+  const one = <T extends { refresh_enc: string }>(row: T | null) => (row && readable(row) ? row : null);
 
   const cursor = () => db.query<{ number: string; complete_at: number }, []>("SELECT number, complete_at FROM cursor").get();
   type UserRow = { id: string; name: string; email: string; confirmed: number; changed_hands_at: number | null; closed: number; blocked: number; deleted: number };
@@ -66,15 +82,20 @@ export function openStore(path: string, key: string, now: () => number = Date.no
 
   return {
     digest, seal, open, cursor,
-    find: (cookie: string) => db.query<Kept, [string]>("SELECT * FROM sessions WHERE cookie_digest = ?").get(digest(cookie)),
-    byDigest: (d: string) => db.query<Kept, [string]>("SELECT * FROM sessions WHERE cookie_digest = ?").get(d),
+    find: (cookie: string) => one(db.query<Kept, [string]>("SELECT * FROM sessions WHERE cookie_digest = ?").get(digest(cookie))),
+    byDigest: (d: string) => one(db.query<Kept, [string]>("SELECT * FROM sessions WHERE cookie_digest = ?").get(d)),
     user: userRow,
-    add(cookie: string, s: { session: string; user: string; access: string; refresh: string; until: number; name?: string; email?: string; confirmed: boolean }) {
+    add(cookie: string, s: { session: string; user: string; access: string; refresh: string; until: number; name?: string; email?: string; confirmed: boolean; device?: string }) {
       db.transaction(() => {
         db.query("INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, NULL)")
           .run(digest(cookie), s.session, s.user, seal(s.access), seal(s.refresh), s.until, now());
+        if (s.device) db.query("INSERT INTO devices VALUES (?, ?)").run(digest(cookie), seal(s.device));
         put({ ...(userRow(s.user) ?? blank(s.user)), name: s.name ?? "", email: s.email ?? "", confirmed: +s.confirmed });
       }).immediate();
+    },
+    device(d: string): string | undefined {
+      const row = db.query<{ device_enc: string }, [string]>("SELECT device_enc FROM devices WHERE cookie_digest = ?").get(d);
+      return row ? open(row.device_enc) : undefined;
     },
     refreshed(d: string, t: { access: string; refresh: string; until: number }) {
       db.query("UPDATE sessions SET access_enc = ?, refresh_enc = ?, access_until = ?, checked_at = ? WHERE cookie_digest = ?")
@@ -88,16 +109,19 @@ export function openStore(path: string, key: string, now: () => number = Date.no
         db.query("DELETE FROM sessions WHERE cookie_digest = ?").run(d);
       }).immediate();
     },
-    ended: (cookie: string) => db.query<{ cookie_digest: string; refresh_enc: string }, [string]>("SELECT cookie_digest, refresh_enc FROM ended WHERE cookie_digest = ?").get(digest(cookie)),
+    ended: (cookie: string) => one(db.query<{ cookie_digest: string; refresh_enc: string }, [string]>("SELECT cookie_digest, refresh_enc FROM ended WHERE cookie_digest = ?").get(digest(cookie))),
     forget: (d: string) => void db.query("DELETE FROM ended WHERE cookie_digest = ?").run(d),
-    signedIn: () => db.query<Kept, []>("SELECT * FROM sessions WHERE sign_out IS NULL").all(),
-    ofUser: (user: string) => db.query<Kept, [string]>("SELECT * FROM sessions WHERE user_id = ? AND sign_out IS NULL").all(user),
+    signedIn: () => db.query<Kept, []>("SELECT * FROM sessions WHERE sign_out IS NULL").all().filter(readable),
+    ofUser: (user: string) => db.query<Kept, [string]>("SELECT * FROM sessions WHERE user_id = ? AND sign_out IS NULL").all(user).filter(readable),
     /** Only this app's own sign-in waits to be ended: a sign-out everywhere is never sent later. */
     signingOut: (d: string) => void db.query("UPDATE sessions SET sign_out = ? WHERE cookie_digest = ?").run(String(now()), d),
-    waiting: () => db.query<Kept, []>("SELECT * FROM sessions WHERE sign_out IS NOT NULL").all(),
+    waiting: () => db.query<Kept, []>("SELECT * FROM sessions WHERE sign_out IS NOT NULL").all().filter(readable),
 
-    /** A whole answer of the changes call, applied with its number in one transaction (R-APP-3). */
-    apply(answer: { number: string; rebuild?: boolean; users?: Listing[]; changes: Told[] }, sentAt: number) {
+    /**
+     * A whole answer of the changes call, applied with its number in one transaction (R-APP-3). With `hook`, its changes
+     * and `more` of the same kind are kept until the hook has heard them.
+     */
+    apply(answer: { number: string; rebuild?: boolean; users?: Listing[]; changes: Told[]; ended?: string[] }, sentAt: number, hook: boolean, more: Told[] = []) {
       db.transaction(() => {
         if (answer.rebuild) {
           // Sessions started before the question was asked are over; users are read again.
@@ -109,12 +133,26 @@ export function openStore(path: string, key: string, now: () => number = Date.no
             put({ id: u.user, name: u.name, email: u.email, confirmed: +u.confirmed, changed_hands_at: u.changed_hands ?? null, closed: +u.closed, blocked: +u.blocked, deleted: 0 });
           for (const c of answer.changes) learn(c);
         } else for (const c of answer.changes) learn(c);
+        // Sessions this server used that are over at the login, by time or otherwise (R-SES-2).
+        const over: Told[] = [];
+        for (const id of answer.ended ?? []) {
+          const s = db.query<Kept, [string]>("SELECT * FROM sessions WHERE session_id = ? AND sign_out IS NULL").get(id);
+          if (!s) continue;
+          db.query("INSERT OR REPLACE INTO ended VALUES (?, ?, ?)").run(s.cookie_digest, s.refresh_enc, now());
+          db.query("DELETE FROM sessions WHERE cookie_digest = ?").run(s.cookie_digest);
+          over.push({ kind: "session_ended", user: s.user_id, at: sentAt, session: id });
+        }
+        if (hook) for (const c of [...answer.changes, ...over, ...more]) db.query("INSERT INTO untold (change) VALUES (?)").run(JSON.stringify(c));
         // A browser that never comes back must not leave a token here for good.
         db.query("DELETE FROM ended WHERE at <= ?").run(sentAt - 30 * 24 * 60 * 60_000);
         db.query("INSERT INTO cursor VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET number = excluded.number, complete_at = excluded.complete_at")
           .run(answer.number, sentAt);
       }).immediate();
     },
+
+    untold: () => db.query<{ n: number; change: string }, []>("SELECT n, change FROM untold ORDER BY n LIMIT 1000").all()
+      .map((r) => ({ n: r.n, change: JSON.parse(r.change) as Told })),
+    heard: (n: number) => void db.query("DELETE FROM untold WHERE n = ?").run(n),
 
     listed(): { users: ListedUser[]; deleted: string[] } {
       const rows = db.query<UserRow, []>("SELECT * FROM users ORDER BY id").all();

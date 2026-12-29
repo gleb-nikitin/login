@@ -151,9 +151,15 @@ export function sessions(db: Db, keys: Keys, limits: Limits) {
     },
     /** Whose a session was, ended or not. */
     accountOf: (id: string) => db.get<{ account_id: string }>("SELECT account_id FROM sessions WHERE id = ?", id)?.account_id ?? null,
-    /** A request that names sessions counts as their use. */
+    /**
+     * A request that names sessions counts as their use. One that is over by time stays over (R-SES-2). Written at most
+     * every 5 minutes a session: a server names thousands every 15 seconds, and writing each stalls the login.
+     */
     touch: (ids: string[], app: string): void => {
-      for (const id of ids) db.ifFree("UPDATE sessions SET used_at = ? WHERE id = ? AND app = ? AND ended_at IS NULL", db.now(), id, app);
+      const now = db.now();
+      for (const id of ids)
+        db.ifFree("UPDATE sessions SET used_at = ? WHERE id = ? AND app = ? AND ended_at IS NULL AND used_at <= ? AND used_at > ? AND signed_in_at > ?",
+          now, id, app, now - 5 * 60_000, now - limits.sessionIdle, now - limits.sessionLife);
     },
     byAccess: (token: string) => used(live("s.access_digest = ? AND s.access_until > ?", keys.digest("access", token), db.now())[0]),
     byCookie: (cookie: string) => used(live("s.cookie_digest = ?", keys.digest("cookie", cookie))[0]),
