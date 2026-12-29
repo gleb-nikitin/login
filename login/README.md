@@ -395,7 +395,7 @@ and may miss a later deletion of that account.
 ## What one server holds
 
 Tried on 29 December 2026 with a made-up database of 300,000 accounts (2.8 GB) on a 12-core server that other work kept
-busy (load 8 to 29) and whose disk was shared, so your numbers will differ. One serving process.
+busy (load 8 to 29): the numbers were measured on a busy shared disk, so yours will differ. One serving process.
 
 - 200 requests a second for a minute (account pages, "which ways" lookups, 10 token refreshes a second, one password
   sign-in and one mailed code a second), nothing else running: half of the sign-ins within 0.7 s, the slowest 2 s; half of
