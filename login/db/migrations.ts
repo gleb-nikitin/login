@@ -144,7 +144,44 @@ export const steps: string[] = [
   -- The daily tidying of passkey sheets nobody finished.
   CREATE INDEX sign_ins_left ON sign_ins (expires_at) WHERE way = 'passkey' AND account_id IS NULL;
   `,
+  `
+  -- At a few hundred thousand accounts no request and no round of the daily tidying reads a whole table.
+  CREATE INDEX sign_ins_account ON sign_ins (account_id);
+  CREATE INDEX sign_ins_expires ON sign_ins (expires_at);
+  CREATE INDEX sessions_ended ON sessions (ended_at);
+  CREATE INDEX sessions_used ON sessions (used_at);
+  CREATE INDEX known_account ON known (account_id);
+  CREATE INDEX devices_used ON devices (used_at);
+  CREATE INDEX tries_at ON tries (at);
+  CREATE INDEX mail_actions_expires ON mail_actions (expires_at);
+  CREATE INDEX outbox_sent ON outbox (sent_at);
+  CREATE INDEX outbox_over ON outbox (coalesce(sent_at, dropped_at));
+  CREATE INDEX activity_at ON activity (at);
+  CREATE INDEX changes_at ON changes (at);
+  CREATE INDEX browsers_account ON browsers (account_id);
+  CREATE INDEX browsers_used ON browsers (used_at);
+  CREATE INDEX passes_expires ON passes (expires_at);
+  CREATE INDEX trips_expires ON trips (expires_at);
+  CREATE INDEX challenges_expires ON challenges (expires_at);
+  CREATE INDEX accounts_delete ON accounts (delete_at) WHERE delete_at IS NOT NULL;
+  CREATE INDEX accounts_created ON accounts (created_at);
+  CREATE INDEX accounts_operators ON accounts (operator_since) WHERE operator_since IS NOT NULL;
+  CREATE INDEX accounts_waiting ON accounts (id) WHERE closed_at IS NOT NULL AND delete_at IS NULL AND deleted_at IS NULL;
+  -- The operator's search: SQLite lowers ASCII letters only, so the name is kept lowered too.
+  ALTER TABLE accounts ADD COLUMN name_lower TEXT;
+  `,
 ];
+
+/** A name or a search for one, so that capital letters don't matter in any alphabet. */
+export const lowered = (text: string) => text.normalize("NFC").toLowerCase();
+
+/** What a step needs done in code, once, after its statements. */
+const after: Record<number, (db: Handle) => void> = {
+  10: (db) => {
+    for (const a of db.all<{ id: string; name: string }>("SELECT id, name FROM accounts WHERE name IS NOT NULL"))
+      db.run("UPDATE accounts SET name_lower = ? WHERE id = ?", lowered(a.name), a.id);
+  },
+};
 
 type Handle = {
   run: (sql: string, ...values: (string | number)[]) => number;
@@ -163,6 +200,7 @@ export function migrate(db: Handle): void {
     if (before === sha256) return;
     if (before !== undefined) throw new Error(`Database migration ${number} differs from this code's: a released step was changed.`);
     db.exec(sql);
+    after[number]?.(db);
     db.run("INSERT INTO migrations (number, sha256, applied_at) VALUES (?, ?, ?)", number, sha256, db.now());
   });
 }

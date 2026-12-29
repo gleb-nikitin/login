@@ -76,12 +76,13 @@ export function trade(db: Db, keys: Keys, code: string, app: string, state: stri
   return db.run("UPDATE trips SET traded_at = ? WHERE id = ? AND traded_at IS NULL", db.now(), t.id) ? t : null;
 }
 
+/** What a backup's copy leaves out: a restore ends it anyway. */
+export const leftOutOfBackups = ["DELETE FROM trips"];
 /** A restore: no trip goes on. Inside the caller's transaction. */
 export const endAll = (db: Db): void => void db.run("UPDATE trips SET spent_at = coalesce(spent_at, ?), traded_at = coalesce(traded_at, ?)", db.now(), db.now());
-export function prune(db: Db): void {
-  db.run("DELETE FROM trips WHERE expires_at <= ?", db.now() - 30 * 24 * 60 * 60_000);
-  db.run("DELETE FROM browsers WHERE used_at <= ?", db.now() - cookieLife * 1000);
-}
+export const prune = (db: Db, limit: number): number => Math.max(
+  db.trim("trips", "expires_at <= ?", limit, db.now() - 30 * 24 * 60 * 60_000),
+  db.trim("browsers", "used_at <= ?", limit, db.now() - cookieLife * 1000));
 
 /** A deleted account is named by no browser (R-ACC-6). Inside the caller's transaction. */
 export const forgetAccount = (db: Db, account: string): void => void db.run("UPDATE browsers SET account_id = NULL WHERE account_id = ?", account);

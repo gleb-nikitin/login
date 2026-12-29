@@ -3,6 +3,7 @@ import * as activity from "./activity";
 import * as authenticator from "./authenticator";
 import * as changes from "./changes";
 import type { Db } from "./db";
+import { lowered } from "./db/migrations";
 import type { Line } from "./db/import";
 import type { Keys } from "./db/keys";
 import { forgetDevices } from "./limits";
@@ -121,9 +122,10 @@ export function revoked(db: Db, id: string, done: boolean): void {
 export function create(db: Db, a: New): string | null {
   if (a.email !== null && taken(db, a.email)) return null;
   const id = db.newId("usr"), s = a.source ?? {};
-  db.run(`INSERT INTO accounts (id, email, email_norm, name, confirmed_at, created_at, signup_app, signup_way,
-            utm_source, utm_medium, utm_campaign, utm_term, utm_content, referrer) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    id, a.email?.trim() ?? null, a.email === null ? null : normalEmail(a.email), a.name && fits(a.name) ? a.name : null,
+  const name = a.name && fits(a.name) ? a.name : null;
+  db.run(`INSERT INTO accounts (id, email, email_norm, name, name_lower, confirmed_at, created_at, signup_app, signup_way,
+            utm_source, utm_medium, utm_campaign, utm_term, utm_content, referrer) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id, a.email?.trim() ?? null, a.email === null ? null : normalEmail(a.email), name, name && lowered(name),
     a.confirmed ? db.now() : null, db.now(), a.app, a.way,
     cut(s.utm_source), cut(s.utm_medium), cut(s.utm_campaign), cut(s.utm_term), cut(s.utm_content), cut(s.referrer));
   changes.add(db, { kind: "new", account: id });
@@ -145,7 +147,7 @@ export const signedIn = (db: Db, id: string): void => void db.run("UPDATE accoun
 /** false: longer than 64 characters (R-ACC-7). Empty takes the name away. */
 export function rename(db: Db, id: string, name: string, by: activity.Line["by"]): boolean {
   if (!fits(name)) return false;
-  if (db.run("UPDATE accounts SET name = ? WHERE id = ? AND name IS NOT ?", name || null, id, name || null)) {
+  if (db.run("UPDATE accounts SET name = ?, name_lower = ? WHERE id = ? AND name IS NOT ?", name || null, name ? lowered(name) : null, id, name || null)) {
     changes.add(db, { kind: "renamed", account: id });
     activity.write(db, { account: id, kind: "name-changed", by });
   }
@@ -188,7 +190,7 @@ export function erase(db: Db, id: string): void {
   forgetRecoveries(db, id);
   activity.erase(db, id);
   db.run(`INSERT INTO accounts (id, deleted_at) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET deleted_at = excluded.deleted_at,
-            email = NULL, email_norm = NULL, name = NULL, confirmed_at = NULL, first_in_at = NULL, changed_hands_at = NULL,
+            email = NULL, email_norm = NULL, name = NULL, name_lower = NULL, confirmed_at = NULL, first_in_at = NULL, changed_hands_at = NULL,
             blocked_at = NULL, closed_at = NULL, delete_at = NULL, operator_since = NULL, guarded_since = NULL, clean_on_proof = 0,
             created_at = NULL, utm_source = NULL, utm_medium = NULL, utm_campaign = NULL, utm_term = NULL, utm_content = NULL,
             referrer = NULL, signup_app = NULL, signup_way = NULL`, id, db.now());
@@ -225,8 +227,8 @@ export function setRights(db: Db, id: string, rights: { operator?: boolean; guar
 /** Matched by id, or by a part of the address or the name. */
 export function search(db: Db, text: string, limit = 50): Account[] {
   const like = `%${normalEmail(text).replace(/[\\%_]/g, "\\$&")}%`;
-  return db.all<Account>(`SELECT ${columns} FROM accounts WHERE deleted_at IS NULL AND (id = ? OR email_norm LIKE ? ESCAPE '\\' OR lower(name) LIKE ? ESCAPE '\\')
-    ORDER BY email_norm, id LIMIT ?`, text.trim(), like, like, limit);
+  return db.all<Account>(`SELECT ${columns} FROM accounts WHERE deleted_at IS NULL AND (id = ? OR email_norm LIKE ? ESCAPE '\\'
+      OR name_lower LIKE ? ESCAPE '\\' OR lower(name) LIKE ? ESCAPE '\\') ORDER BY email_norm, id LIMIT ?`, text.trim(), like, like, like, limit);
 }
 /** Closed with no day for deletion: what a restore left for an operator (R-RST-2). */
 export const waitingForOperator = (db: Db): Account[] =>
@@ -269,9 +271,10 @@ export function close(db: Db, id: string, by: activity.Line["by"] = "user"): num
   activity.write(db, { account: id, kind: "closed", by });
   return deleteAt;
 }
+const dueNow = "delete_at <= ? AND closed_at IS NOT NULL AND deleted_at IS NULL";
 /** Closed accounts whose day has come. */
-export const due = (db: Db): string[] =>
-  db.all<{ id: string }>("SELECT id FROM accounts WHERE delete_at <= ? AND closed_at IS NOT NULL AND deleted_at IS NULL", db.now()).map((a) => a.id);
+export const due = (db: Db): string[] => db.all<{ id: string }>(`SELECT id FROM accounts WHERE ${dueNow}`, db.now()).map((a) => a.id);
+export const isDue = (db: Db, id: string): boolean => !!db.get(`SELECT 1 FROM accounts WHERE id = ? AND ${dueNow}`, id, db.now());
 
 /** Closed with no day for its deletion: it waits for an operator. */
 export function holdClosed(db: Db, id: string): void {
@@ -291,11 +294,11 @@ export function holdAllClosed(db: Db): string[] {
  * Nobody had confirmed the address: it starts clean at its first proof.
  */
 export function makeAgain(db: Db, user: ListedUser): void {
-  const s = user.source ?? {}, email = user.email || null;
-  db.run(`INSERT INTO accounts (id, email, email_norm, name, confirmed_at, first_in_at, changed_hands_at, clean_on_proof, created_at,
+  const s = user.source ?? {}, email = user.email || null, name = user.name && fits(user.name) ? user.name : null;
+  db.run(`INSERT INTO accounts (id, email, email_norm, name, name_lower, confirmed_at, first_in_at, changed_hands_at, clean_on_proof, created_at,
             signup_app, signup_way, utm_source, utm_medium, utm_campaign, utm_term, utm_content, referrer)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    user.id, email?.trim() ?? null, email === null ? null : normalEmail(email), user.name && fits(user.name) ? user.name : null,
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    user.id, email?.trim() ?? null, email === null ? null : normalEmail(email), name, name && lowered(name),
     email !== null && user.confirmed ? db.now() : null, user.confirmed ? db.now() : null, user.changedHands, +!user.confirmed, s.made ?? null,
     s.app ?? null, s.way ?? null, cut(s.utm_source), cut(s.utm_medium), cut(s.utm_campaign), cut(s.utm_term), cut(s.utm_content), cut(s.referrer));
   changes.add(db, { kind: "new", account: user.id, detail: changes.OLD });
@@ -342,16 +345,16 @@ export const allUsed = (db: Db): void => void db.run("DELETE FROM replaceable");
 
 /** One account as a line of an import file has it, new or again. Its address has been let go by the caller. */
 export function take(db: Db, a: Exclude<Line, { deleted: true }>, hasBeenIn: boolean): void {
-  const s = a.source ?? {}, email = a.email?.trim() || null;
-  db.run(`INSERT INTO accounts (id, email, email_norm, name, confirmed_at, first_in_at, created_at, blocked_at,
+  const s = a.source ?? {}, email = a.email?.trim() || null, name = a.name && fits(a.name) ? a.name : null;
+  db.run(`INSERT INTO accounts (id, email, email_norm, name, name_lower, confirmed_at, first_in_at, created_at, blocked_at,
             signup_app, signup_way, utm_source, utm_medium, utm_campaign, utm_term, utm_content, referrer)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT (id) DO UPDATE SET email = excluded.email, email_norm = excluded.email_norm, name = excluded.name,
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (id) DO UPDATE SET email = excluded.email, email_norm = excluded.email_norm, name = excluded.name, name_lower = excluded.name_lower,
             confirmed_at = excluded.confirmed_at, first_in_at = excluded.first_in_at, created_at = excluded.created_at,
             blocked_at = excluded.blocked_at, signup_app = excluded.signup_app, signup_way = excluded.signup_way,
             utm_source = excluded.utm_source, utm_medium = excluded.utm_medium, utm_campaign = excluded.utm_campaign,
             utm_term = excluded.utm_term, utm_content = excluded.utm_content, referrer = excluded.referrer`,
-    a.id, email, email === null ? null : normalEmail(email), a.name && fits(a.name) ? a.name : null,
+    a.id, email, email === null ? null : normalEmail(email), name, name && lowered(name),
     email !== null && a.confirmed ? db.now() : null, hasBeenIn ? db.now() : null, s.made ?? null, a.blocked ? db.now() : null,
     s.app ?? null, s.way ?? null, cut(s.utm_source), cut(s.utm_medium), cut(s.utm_campaign), cut(s.utm_term), cut(s.utm_content), cut(s.referrer));
 }

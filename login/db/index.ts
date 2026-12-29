@@ -1,6 +1,7 @@
 // Opens the login's SQLite file: one synchronous transaction for every change, ids, the meta values.
 import { Database, type SQLQueryBindings } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
+import { chmodSync, closeSync, existsSync, openSync, statSync } from "node:fs";
 import { migrate } from "./migrations";
 import type { Keys } from "./keys";
 
@@ -14,7 +15,19 @@ const base32 = (n: number, length: number) => {
   return out;
 };
 
+/** Takes group and others out of a file's or folder's mode; what is in a database is for its owner alone. */
+export function ownerOnly(path: string): void {
+  const mode = statSync(path).mode;
+  if (mode & 0o077) chmodSync(path, mode & 0o700);
+}
+/** A database file and what SQLite keeps beside it: made for the owner alone, or made so. */
+export function privateFile(path: string): void {
+  closeSync(openSync(path, "a", 0o600));
+  for (const file of [path, `${path}-wal`, `${path}-shm`]) if (existsSync(file)) ownerOnly(file);
+}
+
 export function openDb(path: string, now: () => number = Date.now) {
+  privateFile(path);
   const sqlite = new Database(path, { create: true, strict: true });
   for (const pragma of ["busy_timeout = 5000", "journal_mode = WAL", "synchronous = FULL", "foreign_keys = ON"]) sqlite.run(`PRAGMA ${pragma}`);
 
@@ -30,11 +43,25 @@ export function openDb(path: string, now: () => number = Date.now) {
   const run = (sql: string, ...values: Value[]) => sqlite.query(sql).run(...values).changes;
   const get = <T>(sql: string, ...values: Value[]) => (sqlite.query(sql).get(...values) as T | null) ?? undefined;
   const all = <T>(sql: string, ...values: Value[]) => sqlite.query(sql).all(...values) as T[];
+  /** A small write nobody may wait for, such as when a session was last used: left out while another process writes. */
+  function ifFree(sql: string, ...values: Value[]): void {
+    sqlite.run("PRAGMA busy_timeout = 0");
+    try {
+      run(sql, ...values);
+    } catch (error) {
+      if (!String((error as { code?: unknown }).code).startsWith("SQLITE_BUSY")) throw error;
+    } finally {
+      sqlite.run("PRAGMA busy_timeout = 5000");
+    }
+  }
+  /** Deletes at most `limit` of the rows that match; says how many went. */
+  const trim = (table: string, where: string, limit: number, ...values: Value[]) =>
+    run(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${where} LIMIT ?)`, ...values, limit);
 
   tx(() => migrate({ run, all, exec: (sql) => sqlite.exec(sql), now }));
 
   return {
-    now, tx, run, get, all,
+    now, tx, run, get, all, ifFree, trim,
     /** Time first, so ids sort by when they were made; then 80 random bits. */
     newId: (prefix: string) => `${prefix}_${base32(now(), 10)}${[...randomBytes(16)].map((b) => letters[b % 32]).join("")}`,
     meta: (key: string) => get<{ value: string }>("SELECT value FROM meta WHERE key = ?", key)?.value,

@@ -67,7 +67,7 @@ describe("activity", () => {
     w.clock.wait(366 * day);
     w.db.tx(() => activity.write(w.db, { account: id, kind: "password-changed", by: "user" }));
     expect(activity.list(w.db, id).map((l) => l.kind)).toEqual(["password-changed", "signed-in"]);
-    w.db.tx(() => activity.prune(w.db));
+    w.db.tx(() => activity.prune(w.db, 1000));
     expect(activity.list(w.db, id).map((l) => l.kind)).toEqual(["password-changed"]);
   });
 });
@@ -94,7 +94,7 @@ describe("changes (R-APP-3)", () => {
     const start = changes.since(w.db, "notes", null).number;
     add("new", "usr_1");
     w.clock.wait(31 * day);
-    w.db.tx(() => changes.prune(w.db));
+    w.db.tx(() => changes.prune(w.db, 1000));
     changes.since(w.db, "gallery", null);
     expect(changes.since(w.db, "notes", start).rebuild).toBe(true);
     add("new", "usr_2");

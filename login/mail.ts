@@ -21,6 +21,9 @@ const minute = 60_000, day = 24 * 60 * minute;
 export const dropWaiting = (db: Db): void =>
   void db.run("UPDATE outbox SET dropped_at = ?, to_enc = '', data_enc = '' WHERE sent_at IS NULL AND dropped_at IS NULL", db.now());
 
+/** What a backup's copy leaves out: a restore drops what waits. */
+export const leftOutOfBackups = ["DELETE FROM outbox WHERE sent_at IS NULL AND dropped_at IS NULL"];
+
 export function outbox(db: Db, keys: Keys, post: Post) {
   type Row = { id: string; action_id: string | null; letter: string; to_enc: string; data_enc: string; tries: number; expires_at: number };
   // Once a mail is sent or given up, its address, code and link are emptied; the row stays to be counted.
@@ -66,13 +69,13 @@ export function outbox(db: Db, keys: Keys, post: Post) {
     },
     /** For the operators' status page: mails that wait, those that failed at least once, and those given up in the last day. */
     state: () => db.get<{ waiting: number; failing: number; dropped: number }>(
-      `SELECT count(*) FILTER (WHERE sent_at IS NULL AND dropped_at IS NULL) waiting,
-              count(*) FILTER (WHERE sent_at IS NULL AND dropped_at IS NULL AND tries > 0) failing,
-              count(*) FILTER (WHERE dropped_at > ?) dropped FROM outbox`, db.now() - day)!,
+      `SELECT count(*) waiting, count(*) FILTER (WHERE tries > 0) failing,
+              (SELECT count(*) FROM outbox WHERE coalesce(sent_at, dropped_at) > ? AND dropped_at IS NOT NULL) dropped
+       FROM outbox WHERE sent_at IS NULL AND dropped_at IS NULL`, db.now() - day)!,
     /** Mails sent in the last 24 hours, for the company's daily number (R-LIM-6). */
     today: () => db.get<{ n: number }>("SELECT count(*) n FROM outbox WHERE sent_at > ?", db.now() - day)!.n,
-    prune(): void {
-      db.run("DELETE FROM outbox WHERE coalesce(sent_at, dropped_at) <= ?", db.now() - 30 * day);
+    prune(limit: number): number {
+      return db.trim("outbox", "coalesce(sent_at, dropped_at) <= ?", limit, db.now() - 30 * day);
     },
   };
 }

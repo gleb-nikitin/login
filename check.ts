@@ -106,7 +106,7 @@ async function run(): Promise<boolean> {
   const tmp = mkdtempSync(join(tmpdir(), "check-run-"));
   try {
     // Every password is hashed at full cost: about a second on a busy machine, against Bun's 5 seconds a test.
-    const tests = await Bun.spawn(["bun", "test", "--timeout", "30000", "./login/test", "./check.test.ts"],
+    const tests = await Bun.spawn(["bun", "test", "--timeout", "30000", "--preload", "./login/test/plans.ts", "./login/test", "./check.test.ts"],
       { cwd: root, env: { ...process.env, TMPDIR: tmp }, stdout: "inherit", stderr: "inherit" }).exited;
     const left = readdirSync(tmp).filter((name) => name.startsWith("login-"));
     if (left.length) console.log(`The tests left ${left.length} folders behind, such as ${left[0]}: close what a test opens.`);

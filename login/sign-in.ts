@@ -19,11 +19,13 @@ import { changeAddress, told as wayTold } from "./ways-in";
 const life = 30 * 60_000;
 
 /** Rows long over go. Inside the caller's transaction. */
-export function prune(db: Db): void {
-  db.run("DELETE FROM sign_ins WHERE expires_at <= ?", db.now() - 30 * 24 * 60 * 60_000);
+export const prune = (db: Db, limit: number): number => Math.max(
+  db.trim("sign_ins", "expires_at <= ?", limit, db.now() - 30 * 24 * 60 * 60_000),
   // Whoever opened the passkey sheet and walked away left a row of nobody's.
-  db.run("DELETE FROM sign_ins WHERE way = 'passkey' AND account_id IS NULL AND expires_at <= ?", db.now());
-}
+  db.trim("sign_ins", "way = 'passkey' AND account_id IS NULL AND expires_at <= ?", limit, db.now()));
+
+/** What a backup's copy leaves out: a restore ends it anyway. */
+export const leftOutOfBackups = ["DELETE FROM sign_ins"];
 
 /** Every sign-in under way is over. Inside the caller's transaction. */
 export const endAll = (db: Db): void => void db.run(`UPDATE sign_ins SET ended_at = ?, "end" = 'replaced' WHERE ended_at IS NULL`, db.now());

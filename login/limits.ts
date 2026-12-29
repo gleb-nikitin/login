@@ -203,10 +203,11 @@ export function limitBook(db: Db, keys: Keys, limits: Limits, trustedNetworks: s
     },
 
     /** Counts older than the longest window, and devices unused for a year. */
-    prune(): void {
-      db.run("DELETE FROM tries WHERE at <= ? AND what <> 'password-row'", db.now() - day);
-      db.run("DELETE FROM tries WHERE at <= ?", db.now() - 30 * day);
-      db.run("DELETE FROM devices WHERE used_at <= ?", db.now() - 365 * day);
+    prune(limit: number): number {
+      return Math.max(
+        db.trim("tries", "at <= ? AND what <> 'password-row'", limit, db.now() - day),
+        db.trim("tries", "at <= ?", limit, db.now() - 30 * day),
+        db.trim("devices", "used_at <= ?", limit, db.now() - 365 * day));
     },
   };
 }

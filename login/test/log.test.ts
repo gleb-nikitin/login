@@ -28,7 +28,7 @@ describe("log", () => {
     log.record(row);
     log.flush(); log.prune(); log.prune();
     expect(log.rows()).toHaveLength(1);
-    expect(log.days().map((d) => [d.result, d.fault, d.count])).toEqual([["done", "", 2], ["no", "TypeError", 1]]);
+    expect(log.days().map((d) => [d.result, d.fault, d.count])).toEqual([["done", "", 2], ["no", "TypeError", 1], ["done", "", 1]]);
     log.close();
   });
   test("over the most rows the oldest go first", () => {

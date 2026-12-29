@@ -1,6 +1,6 @@
 // createLogin: the login inside the host. It answers its own requests and tells the host who a request is from.
 import { join } from "node:path";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import type { Server } from "bun";
 import * as accounts from "./accounts";
 import * as activity from "./activity";
@@ -14,7 +14,7 @@ import { reworded } from "./words";
 import * as operator from "./operator";
 import { changesForHost } from "./server";
 import type { Core } from "./core";
-import { fitting, openDb } from "./db";
+import { fitting, openDb, ownerOnly } from "./db";
 import { backup, folderBackups, opens, overdue, refusal as startRefusal, state, timed } from "./db/backup";
 import { openKeys } from "./db/keys";
 import { compose, loginOrigin, mailIsShort } from "./letters";
@@ -47,6 +47,8 @@ export type Who =
   };
 
 const minute = 60_000, day = 24 * 60 * minute;
+/** How many rows of one kind a round of the daily tidying erases. */
+const tidyRows = 5000;
 
 export type Options = {
   now?: () => number;
@@ -61,11 +63,14 @@ export type Options = {
 export async function createLogin(given: Settings, hooks: Hooks, options: Options = {}) {
   const settings = check(given, hooks), now = options.now ?? Date.now;
   mkdirSync(settings.folder, { recursive: true, mode: 0o700 });
+  ownerOnly(settings.folder);
   const keys = openKeys(settings.secretFile);
   const file = join(settings.folder, "login.db");
   const store = timed(hooks.backups ?? folderBackups(settings.backupFolder!));
   const why = await startRefusal(store, state(file));
   if (why) throw new Error(why);
+  // What a backup or a restore left behind when the server was stopped in its middle: whole copies of the database.
+  for (const left of readdirSync(settings.folder)) if (/^(work|restore)-/.test(left)) rmSync(join(settings.folder, left), { recursive: true, force: true });
 
   const db = openDb(file, now);
   try {
@@ -150,45 +155,55 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
   // kind goes its own way, so that a slow mail service or backup place holds up only itself.
   async function chores(): Promise<void> {
     // Closed accounts whose day has come (R-ACC-6). Each is asked again inside its own transaction.
-    for (const id of accounts.due(db)) db.tx(() => accounts.due(db).includes(id) && accounts.erase(db, id));
+    for (const id of accounts.due(db)) db.tx(() => accounts.isDue(db, id) && accounts.erase(db, id));
     operator.applyRecoveries(core);
     tellOfStops();
     log.flush();
-    if (db.now() - Number(db.meta("tidied_at") ?? 0) >= day) {
-      db.tx(() => db.setMeta("tidied_at", db.now()));
-      db.tx(() => {
-        core.sessions.prune();
-        core.limits.prune();
-        core.mails.prune();
-        core.outbox.prune();
-        activity.prune(db);
-        changes.prune(db);
-        signIn.prune(db);
-        accounts.pruneUndos(db);
-        passes.prune(db);
-        browser.prune(db);
-      });
-      log.prune();
+    if (db.now() - Number(db.meta("tidied_at") ?? 0) >= day) await tidy();
+  }
+  /** Once a day, a few thousand rows of each kind a round, so that requests are answered in between. */
+  async function tidy(): Promise<void> {
+    let more = false;
+    for (const part of [
+      core.sessions.prune, core.limits.prune, core.mails.prune, core.outbox.prune, (n: number) => activity.prune(db, n),
+      (n: number) => changes.prune(db, n), (n: number) => signIn.prune(db, n), (n: number) => passes.prune(db, n),
+      (n: number) => browser.prune(db, n),
+    ]) {
+      more = db.tx(() => part(tidyRows)) >= tidyRows || more;
+      await Bun.sleep(0);
     }
+    if (more) return;
+    db.tx(() => {
+      accounts.pruneUndos(db);
+      db.setMeta("tidied_at", db.now());
+    });
+    log.prune();
   }
   async function backups(): Promise<void> {
     const everyMs = settings.backupMinutes * minute;
     const made = await backup(db, settings.folder, store, everyMs);
     if ("failed" in made) console.error(`A backup failed: ${made.failed instanceof Error ? made.failed.message : made.failed}`);
     if ("old" in made || overdue(db, everyMs)) warn("backup-overdue");
-    // Once a day the newest is fetched back and opened.
-    if (db.now() - Number(db.meta("checked_backup_at") ?? 0) >= day) {
-      db.tx(() => db.setMeta("checked_backup_at", db.now()));
-      if (db.meta("backup_ok_at") && !(await opens(settings.folder, store))) warn("backup-broken");
-    }
+    // Beside the backups, which go on while it looks.
+    if (db.now() - Number(db.meta("checked_backup_at") ?? 0) >= day) void look.run().catch((error) => console.error(error));
+  }
+  /** Once a day the newest backup is fetched back and opened, in a process of its own. */
+  const stopping = new AbortController();
+  async function lookAtBackup(): Promise<void> {
+    db.tx(() => db.setMeta("checked_backup_at", db.now()));
+    if (db.meta("backup_ok_at") && !(await opens(settings.folder, store, stopping.signal))) warn("backup-broken");
   }
   /** One run of a kind at a time; a second call waits for the one under way. */
   const apart = (run: () => Promise<void>) => {
     let running: Promise<void> | null = null;
     return { run: () => (running ??= run().finally(() => (running = null))), done: () => running };
   };
+  const look = apart(lookAtBackup);
   const kinds = [apart(chores), apart(withdraw), apart(() => core.outbox.sendDue()), apart(backups)];
-  const tick = async () => void (await Promise.all([...kinds.map((kind) => kind.run()), newAccounts.run()]));
+  const tick = async () => {
+    await Promise.all([...kinds.map((kind) => kind.run()), newAccounts.run()]);
+    await look.done();
+  };
   const timer = options.timer === false ? undefined : setInterval(() => {
     for (const { run } of [...kinds, newAccounts]) run().catch((error) => console.error(error));
   }, 1000);
@@ -268,6 +283,8 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
       if (timer) clearInterval(timer);
       await newAccounts.stop();
       await Promise.all(kinds.map((kind) => kind.done()));
+      stopping.abort();
+      await look.done();
       log.close();
       db.close();
     },

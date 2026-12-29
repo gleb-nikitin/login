@@ -8,6 +8,13 @@ import { createGunzip, createGzip } from "node:zlib";
 import type { Backups } from "../settings";
 import type { Db } from "./index";
 import { within } from "../follow";
+import { leftOutOfBackups as trips } from "../browser";
+import { leftOutOfBackups as waitingMails } from "../mail";
+import { leftOutOfBackups as mailActions } from "../mail-actions";
+import { leftOutOfBackups as challenges } from "../passkeys";
+import { leftOutOfBackups as passes } from "../passes";
+import { leftOutOfBackups as sessions } from "../sessions";
+import { leftOutOfBackups as signIns } from "../sign-in";
 
 const minute = 60_000, hour = 60 * minute, day = 24 * hour;
 
@@ -58,6 +65,15 @@ export function outdated(names: string[], now: number): string[] {
 
 const scratch = (near: string) => mkdtempSync(join(near, "work-"));
 
+/** What a restore ends anyway takes no room in a backup: each table's own file says what. Counts of tries stay. */
+function emptyVoided(copy: Database): void {
+  // The copy is thrown away after packing, so it needs no journal. Freed pages are zeroed and pack to next to nothing.
+  for (const pragma of ["journal_mode = OFF", "synchronous = OFF", "secure_delete = ON"]) copy.run(`PRAGMA ${pragma}`);
+  copy.transaction(() => {
+    for (const part of [signIns, mailActions, passes, trips, challenges, waitingMails, sessions]) part.forEach((sql) => copy.run(sql));
+  })();
+}
+
 /** A whole copy while others write, marked and packed. */
 export async function snapshot(database: string, packed: string): Promise<void> {
   const copy = `${packed}.db`;
@@ -70,9 +86,14 @@ export async function snapshot(database: string, packed: string): Promise<void> 
     source.close();
   }
   const marked = new Database(copy);
-  marked.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('restore_mark', '1')");
-  marked.close();
-  await pipeline(createReadStream(copy), createGzip(), createWriteStream(packed, { mode: 0o600 }));
+  try {
+    marked.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('restore_mark', '1')");
+    emptyVoided(marked);
+  } finally {
+    marked.close();
+  }
+  // The fastest packing: a backup has to be done within its interval.
+  await pipeline(createReadStream(copy), createGzip({ level: 1 }), createWriteStream(packed, { mode: 0o600 }));
   rmSync(copy);
 }
 
@@ -156,15 +177,11 @@ export async function backup(db: Db, folder: string, store: Backups, everyMs: nu
 export const overdue = (db: Db, everyMs: number) =>
   db.now() - Number(db.meta("backup_ok_at") ?? db.meta("first_start_at") ?? db.now()) > Math.max(15 * minute, 3 * everyMs);
 
-/** Once a day: the newest is fetched back and opened. false: it cannot be. */
-export async function opens(folder: string, store: Backups): Promise<boolean> {
-  const work = scratch(folder);
+/** Whether a packed backup unpacks into a whole database. Slow with a large one, so it runs in a process of its own. */
+export async function sound(packed: string, database: string): Promise<boolean> {
   try {
-    const newest = ours(await store.list())[0];
-    if (!newest) return false;
-    await store.fetch(newest.name, join(work, "a.gz"));
-    await unpack(join(work, "a.gz"), join(work, "a.db"));
-    const db = new Database(join(work, "a.db"), { readonly: true });
+    await unpack(packed, database);
+    const db = new Database(database, { readonly: true });
     try {
       return db.query<{ integrity_check: string }, []>("PRAGMA integrity_check").get()?.integrity_check === "ok";
     } finally {
@@ -172,9 +189,35 @@ export async function opens(folder: string, store: Backups): Promise<boolean> {
     }
   } catch {
     return false;
+  }
+}
+
+/** Once a day: the newest is fetched back and opened. false: it cannot be. A stop ends the look, which then says true. */
+export async function opens(folder: string, store: Backups, stop?: AbortSignal): Promise<boolean> {
+  const work = scratch(folder);
+  try {
+    const newest = ours(await store.list())[0];
+    if (!newest) return false;
+    await store.fetch(newest.name, join(work, "a.gz"));
+    if (stop?.aborted) return true;
+    const child = Bun.spawn([process.execPath, import.meta.path, "--check", join(work, "a.gz"), join(work, "a.db")], { stderr: "ignore" });
+    const end = () => child.kill(9);
+    const stuck = setTimeout(end, 30 * minute);
+    stop?.addEventListener("abort", end, { once: true });
+    const code = await child.exited.finally(() => {
+      clearTimeout(stuck);
+      stop?.removeEventListener("abort", end);
+    });
+    return code === 0 || !!stop?.aborted;
+  } catch {
+    return false;
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
 }
 
-if (import.meta.main) await snapshot(process.argv[2]!, process.argv[3]!);
+if (import.meta.main) {
+  const [first, second, third] = process.argv.slice(2);
+  if (first === "--check") process.exit((await sound(second!, third!)) ? 0 : 1);
+  await snapshot(first!, second!);
+}

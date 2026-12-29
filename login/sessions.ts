@@ -48,6 +48,15 @@ export function endAccountSessions(db: Db, account: string, reason: string): voi
 /** A restore ends every session. Servers hear of it by the new epoch. Inside the caller's transaction. */
 export const endEverySession = (db: Db): void => void db.run(`UPDATE sessions SET ended_at = ?, "end" = 'restore' WHERE ended_at IS NULL`, db.now());
 
+/**
+ * What a backup's copy leaves out: a restore ends every session. Those that had ended stay, so that a token of one is
+ * told it was signed out. All out and the ended ones back: far quicker than taking the others out of every index one by one.
+ */
+export const leftOutOfBackups = [
+  `CREATE TEMP TABLE ended AS SELECT * FROM sessions WHERE ended_at IS NOT NULL AND "end" <> 'restore'`,
+  "DELETE FROM sessions",
+  "INSERT INTO sessions SELECT * FROM ended",
+];
 /** This app may be told of this account from now on. Inside the caller's transaction. */
 export const usedApp = (db: Db, app: string, account: string): void =>
   void db.run("INSERT OR IGNORE INTO app_users (app, account_id) VALUES (?, ?)", app, account);
@@ -80,7 +89,7 @@ export function sessions(db: Db, keys: Keys, limits: Limits) {
   function used(r: Row | undefined): Session | null {
     if (!r) return null;
     if (db.now() - r.used_at >= 60_000) {
-      db.run("UPDATE sessions SET used_at = ? WHERE id = ?", db.now(), r.id);
+      db.ifFree("UPDATE sessions SET used_at = ? WHERE id = ?", db.now(), r.id);
       r.used_at = db.now();
     }
     return session(r);
@@ -144,7 +153,7 @@ export function sessions(db: Db, keys: Keys, limits: Limits) {
     accountOf: (id: string) => db.get<{ account_id: string }>("SELECT account_id FROM sessions WHERE id = ?", id)?.account_id ?? null,
     /** A request that names sessions counts as their use. */
     touch: (ids: string[], app: string): void => {
-      for (const id of ids) db.run("UPDATE sessions SET used_at = ? WHERE id = ? AND app = ? AND ended_at IS NULL", db.now(), id, app);
+      for (const id of ids) db.ifFree("UPDATE sessions SET used_at = ? WHERE id = ? AND app = ? AND ended_at IS NULL", db.now(), id, app);
     },
     byAccess: (token: string) => used(live("s.access_digest = ? AND s.access_until > ?", keys.digest("access", token), db.now())[0]),
     byCookie: (cookie: string) => used(live("s.cookie_digest = ?", keys.digest("cookie", cookie))[0]),
@@ -201,9 +210,9 @@ export function sessions(db: Db, keys: Keys, limits: Limits) {
         `UPDATE sessions SET ended_at = ?, "end" = ? WHERE account_id = ? AND id <> ? AND ended_at IS NULL RETURNING id, account_id`,
         db.now(), reason, account, keep));
     },
-    prune(): void {
+    prune(limit: number): number {
       const before = db.now() - 30 * 24 * 60 * 60_000;
-      db.run("DELETE FROM sessions WHERE ended_at <= ? OR used_at <= ?", before, before - limits.sessionIdle);
+      return db.trim("sessions", "ended_at <= ? OR used_at <= ?", limit, before, before - limits.sessionIdle);
     },
   };
 }

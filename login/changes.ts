@@ -49,9 +49,12 @@ export function since(db: Db, app: string, number: string | null): { rebuild: bo
 /** A restore: every number given before is now another one. */
 export const newEpoch = (db: Db, backup: number): void => db.setMeta("epoch", backup);
 
-export function prune(db: Db): void {
-  const last = db.get<{ n: number | null }>("SELECT max(n) n FROM changes WHERE at <= ?", db.now() - month)?.n;
-  if (!last) return;
-  db.run("DELETE FROM changes WHERE n <= ?", last);
-  db.setMeta("changes_pruned_to", last);
+/** The oldest go first, and the list remembers up to which number. */
+export function prune(db: Db, limit: number): number {
+  const last = db.get<{ n: number }>("SELECT n FROM changes WHERE at <= ? ORDER BY at DESC, n DESC LIMIT 1", db.now() - month)?.n;
+  if (!last) return 0;
+  const to = Math.min(last, db.get<{ n: number }>("SELECT min(n) n FROM changes")!.n + limit - 1);
+  const gone = db.run("DELETE FROM changes WHERE n <= ?", to);
+  db.setMeta("changes_pruned_to", to);
+  return gone;
 }

@@ -68,6 +68,8 @@ export const traded = (db: Db, id: string, session: string): boolean =>
 /** Worth nothing from here on. */
 export const kill = (db: Db, id: string): void => void db.run("UPDATE passes SET dead_at = ? WHERE id = ? AND dead_at IS NULL", db.now(), id);
 
+/** What a backup's copy leaves out: a restore voids it anyway. */
+export const leftOutOfBackups = ["DELETE FROM passes"];
 /** A restore: none of them counts. Inside the caller's transaction. */
 export const endAll = (db: Db): void => void db.run("UPDATE passes SET dead_at = ? WHERE dead_at IS NULL", db.now());
-export const prune = (db: Db): void => void db.run("DELETE FROM passes WHERE expires_at <= ?", db.now() - 30 * 24 * 60 * 60_000);
+export const prune = (db: Db, limit: number): number => db.trim("passes", "expires_at <= ?", limit, db.now() - 30 * 24 * 60 * 60_000);

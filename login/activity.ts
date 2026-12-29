@@ -17,4 +17,4 @@ export const since = (db: Db, account: string, kind: string, from: number): bool
   !!db.get("SELECT 1 FROM activity WHERE account_id = ? AND at > ? AND kind = ?", account, from, kind);
 /** A deleted account keeps no history (R-ACC-6). */
 export const erase = (db: Db, account: string): void => void db.run("DELETE FROM activity WHERE account_id = ?", account);
-export const prune = (db: Db): void => void db.run("DELETE FROM activity WHERE at <= ?", db.now() - 365 * 24 * 60 * 60_000);
+export const prune = (db: Db, limit: number): number => db.trim("activity", "at <= ?", limit, db.now() - 365 * 24 * 60 * 60_000);

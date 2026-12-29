@@ -22,6 +22,8 @@ const action = (r: Row): Action => ({
 });
 const open = "spent_at IS NULL AND void_at IS NULL AND expires_at > ? AND tries < ?";
 
+/** What a backup's copy leaves out: a restore voids it anyway. */
+export const leftOutOfBackups = ["DELETE FROM mail_actions"];
 /** The account's address changed, or it starts clean: nothing mailed before works. */
 export const voidFor = (db: Db, account: string): void =>
   void db.run("UPDATE mail_actions SET void_at = ? WHERE account_id = ? AND spent_at IS NULL AND void_at IS NULL", db.now(), account);
@@ -99,8 +101,8 @@ export function mailActions(db: Db, keys: Keys, limits: Limits) {
     voidSignIn(signIn: string): void {
       db.run("UPDATE mail_actions SET void_at = ? WHERE sign_in_id = ? AND spent_at IS NULL AND void_at IS NULL", db.now(), signIn);
     },
-    prune(): void {
-      db.run("DELETE FROM mail_actions WHERE expires_at <= ?", db.now() - 30 * 24 * 60 * 60_000);
+    prune(limit: number): number {
+      return db.trim("mail_actions", "expires_at <= ?", limit, db.now() - 30 * 24 * 60 * 60_000);
     },
   };
 }

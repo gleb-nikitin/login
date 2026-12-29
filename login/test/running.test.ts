@@ -105,7 +105,8 @@ describe("the log's limit holds as rows are written (R-LOG-1)", () => {
     for (let i = 0; i < 400; i++) log.record({ app: "a", name: "n", result: "done", ms: 1 });
     log.flush();
     expect(log.rows().length).toBeLessThanOrEqual(51);
-    expect(log.days().reduce((n, d) => n + d.count, 0) + log.rows().length).toBe(400);
+    // Every one is counted for its day, those cut included.
+    expect(log.days().reduce((n, d) => n + d.count, 0)).toBe(400);
     log.close();
   });
 });

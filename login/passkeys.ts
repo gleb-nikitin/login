@@ -111,6 +111,8 @@ export const used = (db: Db, id: string, counter: number): void =>
   void db.run("UPDATE passkeys SET counter = ?, used_at = ? WHERE id = ?", counter, db.now(), id);
 export const removeOne = (db: Db, account: string, id: string): boolean =>
   db.run("DELETE FROM passkeys WHERE id = ? AND account_id = ?", id, account) === 1;
+/** What a backup's copy leaves out: no passkey sheet outlives a restore. */
+export const leftOutOfBackups = ["DELETE FROM challenges"];
 export const remove = (db: Db, account: string): void => void db.run("DELETE FROM passkeys WHERE account_id = ?", account);
 /** A stolen database (R-RST-3). An account nobody confirmed keeps them: a mail may reach nobody there. */
 export function removeAll(db: Db): void {
