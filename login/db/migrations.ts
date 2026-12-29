@@ -170,6 +170,10 @@ export const steps: string[] = [
   -- The operator's search: SQLite lowers ASCII letters only, so the name is kept lowered too.
   ALTER TABLE accounts ADD COLUMN name_lower TEXT;
   `,
+  `
+  -- When another server last named a session as used. Small rows of their own: thousands are written every 15 seconds.
+  CREATE TABLE seen (session_id TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE, at INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+  `,
 ];
 
 /** A name or a search for one, so that capital letters don't matter in any alphabet. */

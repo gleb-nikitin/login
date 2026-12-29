@@ -87,22 +87,29 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
       if ("done" in answer || ("no" in answer && (answer.no === "signed_out" || answer.no === "restored"))) store.remove(s.cookie_digest);
     }
     // Only a server hears of its users' changes. It names the sessions used, 1,000 in a call at most.
+    // Taken out before the call: one used while it runs is named again in the next.
     const unsent = [...used];
+    used.clear();
     while (server) {
       const sentAt = now(), sessions = unsent.slice(0, 1000);
       // The first answer and one after a restore hold every user: they get longer than other calls.
       const { answer } = await ask("/api/server/changes", { ...(store.cursor() ? { after: store.cursor()!.number } : {}), used: sessions }, {}, minute);
-      if (!("done" in answer)) return behind("no" in answer ? answer.no : "no answer");
+      if (!("done" in answer)) {
+        for (const id of unsent) used.add(id);
+        return behind("no" in answer ? answer.no : "no answer");
+      }
       unsent.splice(0, sessions.length);
-      for (const id of sessions) used.delete(id);
-      const list = answer.done as { number: string; rebuild?: boolean; users?: Listing[]; changes: Told[]; more?: boolean; ended?: string[] };
+      const list = answer.done as { number: string; rebuild?: boolean; users?: Listing[]; changes: Told[]; more?: boolean; ended?: string[]; expired?: string[] };
       // "Everything of a user ended" is older than a sign-in made after it, such as the one a new password gives. So
       // each of this server's sessions of that user is asked about; without an answer the batch waits.
       const ended = new Set(list.changes.filter((c) => c.kind === "user_ended" || c.kind === "changed_hands").map((c) => c.user));
       for (const user of ended)
         for (const s of store.ofUser(user)) {
           const token = await access(s.cookie_digest, {}, true);
-          if (typeof token !== "string" && "no" in token && !ENDED.has(token.no)) return behind(token.no);
+          if (typeof token !== "string" && "no" in token && !ENDED.has(token.no)) {
+            for (const id of unsent) used.add(id);
+            return behind(token.no);
+          }
         }
       // A rebuild names who changed hands on the user, not as a change: what is newer than we knew is told the same way.
       const changedHands = (list.users ?? []).flatMap((u) => u.changed_hands !== undefined && u.changed_hands > (store.user(u.user)?.changed_hands_at ?? 0)
@@ -117,9 +124,9 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
     return false;
   }
   /** In the order they happened; from one the hook fails on, they wait for the next round. */
-  async function tell(): Promise<void> {
+  async function deliver(): Promise<void> {
     if (!options.onChange) return;
-    for (;;) {
+    while (!stopped) {
       const batch = store.untold();
       for (const { n, change } of batch) {
         try {
@@ -129,12 +136,16 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
           return;
         }
         store.heard(n);
+        if (stopped) return;
       }
       if (!batch.length) return;
     }
   }
-  let following: Promise<boolean> | null = null;
-  const tick = () => (following ??= follow().then(async (whole) => (await tell(), whole)).finally(() => (following = null)));
+  // The hook has a worker of its own: however long it takes, changes are asked for and sign-outs sent every 15 seconds.
+  let following: Promise<boolean> | null = null, telling: Promise<void> | null = null, stopped = false;
+  const take = () => (following ??= follow().finally(() => (following = null)));
+  const tell = () => (telling ??= deliver().finally(() => (telling = null)));
+  const tick = () => take().then(async (whole) => (await tell(), whole));
 
   /** R-SES-6: trusted for 60 minutes from when the last answered question was sent. */
   const isFresh = (checkedAt: number) => now() - Math.max(checkedAt, (server && store.cursor()?.complete_at) || 0) < 60 * minute;
@@ -260,7 +271,9 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
   };
   const pages = webPages(port);
 
-  await tick().catch(() => false);
+  // The server's start does not wait for the hook.
+  await take().catch(() => false);
+  void tell().catch((error) => console.error(error));
   const timer = deps.timer === false ? undefined : setInterval(() => void tick().catch((error) => console.error(error)), 15_000);
 
   return {
@@ -278,7 +291,10 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
     },
     async stop() {
       if (timer) clearInterval(timer);
+      stopped = true;
       await following;
+      // A hook under way finishes first; what it has not heard stays for the next start.
+      await telling;
       store.close();
     },
   };

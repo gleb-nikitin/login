@@ -239,11 +239,13 @@ const kit = await createWebKit({
 It asks for the changes of its users every 15 seconds, so an ended session or a blocked user is seen within 30. Without an answer
 it trusts what it has for 60 minutes. `onChange` hears each change: stop what an earlier owner left running when an account
 `changed_hands`. It may return a promise. What it throws on, or takes over 30 seconds for, it is told again at the next round,
-and those after it wait; so make it safe to hear a change twice. A session that ended by time is over there at the latest a
-round after somebody uses it. After the key of the app was replaced, everybody signs in there again.
+and those after it wait; so make it safe to hear a change twice. The hook works apart from the asking: however slow it is,
+sign-outs arrive as before, and it hears the changes one by one in the login's order. A session that ended by time is over
+there at the latest a round after somebody uses it. After the key of the app was replaced, everybody signs in there again.
 
 A server in another language makes the calls of `api.json` itself. In `/api/server/changes` it names in `used` the sessions it
-served since last asking, at most 1,000 in a call, and ends those the answer lists in `ended`; it gives the call 60 seconds.
+served since last asking, at most 1,000 in a call, and ends those the answer lists in `ended` (of those in `expired`, over by time, `changes` never tells); it gives the call
+60 seconds.
 
 ## One sign-in for the web apps
 
@@ -408,11 +410,12 @@ busy (load 8 to 29): the numbers were measured on a busy shared disk, so yours w
 - **While a backup is made the server is slow:** in the same run half of the requests took 11 s and the slowest 30 s,
   because the disk is busy copying. A backup took 3 minutes and packed to 420 MB. With a database this large, give the
   server a fast disk of its own, or make `backupMinutes` much longer than the time a backup takes on yours.
-- With a second web server that names 5,000 sessions in use every 15 seconds (the same run without tidying or backup,
-  twice): half of the requests within 0.14 s, half of the sign-ins within 0.9 s. Without it, run back to back: 0.09 s and
-  0.8 s, and once 4 s when the disk was slow, so single runs here say little (two more runs with it, at a quieter moment:
-  0.02 s and 0.66 s). One of its calls, 1,000 sessions, holds the login's server for about 40 ms; its first list,
-  5,000 users of the app, for about 1.2 s.
+- With a second web server that names 5,000 sessions in use every 15 seconds (the same run without tidying or backup, four
+  times with it and as often without): in three of the runs half of the requests took 0.08 s or less and half of the
+  sign-ins 0.9 s or less, the same as without it. The fourth took 5 s; runs without it took up to 3 s when the disk was
+  slow, so single runs here say little. One of its calls, 1,000 sessions, is answered in 0.1 to 0.2 s (1 to 2 s on a slow
+  disk); its first list, 5,000 users of the app, holds the login's server for about 1 s. The mailed-code requests of these
+  runs were attempted calls: the mail limit refused them all.
 - The daily tidying erased 900,000 rows in steps, pausing between them; in a run beside
   it half of the requests took 1.7 s, and none failed.
 - The first start after updating from 1.1.0 adds indexes and takes 30 to 40 s: give your health check that long.

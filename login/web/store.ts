@@ -121,7 +121,7 @@ export function openStore(path: string, key: string, now: () => number = Date.no
      * A whole answer of the changes call, applied with its number in one transaction (R-APP-3). With `hook`, its changes
      * and `more` of the same kind are kept until the hook has heard them.
      */
-    apply(answer: { number: string; rebuild?: boolean; users?: Listing[]; changes: Told[]; ended?: string[] }, sentAt: number, hook: boolean, more: Told[] = []) {
+    apply(answer: { number: string; rebuild?: boolean; users?: Listing[]; changes: Told[]; ended?: string[]; expired?: string[] }, sentAt: number, hook: boolean, more: Told[] = []) {
       db.transaction(() => {
         if (answer.rebuild) {
           // Sessions started before the question was asked are over; users are read again.
@@ -133,14 +133,15 @@ export function openStore(path: string, key: string, now: () => number = Date.no
             put({ id: u.user, name: u.name, email: u.email, confirmed: +u.confirmed, changed_hands_at: u.changed_hands ?? null, closed: +u.closed, blocked: +u.blocked, deleted: 0 });
           for (const c of answer.changes) learn(c);
         } else for (const c of answer.changes) learn(c);
-        // Sessions this server used that are over at the login, by time or otherwise (R-SES-2).
-        const over: Told[] = [];
+        // Sessions this server used that are over at the login are over here at once. Only of those over by time is the hook
+        // told from here: the others are in the numbered list, on this page or a later one (R-SES-2, R-APP-3).
+        const over: Told[] = [], expired = new Set(answer.expired);
         for (const id of answer.ended ?? []) {
           const s = db.query<Kept, [string]>("SELECT * FROM sessions WHERE session_id = ? AND sign_out IS NULL").get(id);
           if (!s) continue;
           db.query("INSERT OR REPLACE INTO ended VALUES (?, ?, ?)").run(s.cookie_digest, s.refresh_enc, now());
           db.query("DELETE FROM sessions WHERE cookie_digest = ?").run(s.cookie_digest);
-          over.push({ kind: "session_ended", user: s.user_id, at: sentAt, session: id });
+          if (expired.has(id)) over.push({ kind: "session_ended", user: s.user_id, at: sentAt, session: id });
         }
         if (hook) for (const c of [...answer.changes, ...over, ...more]) db.query("INSERT INTO untold (change) VALUES (?)").run(JSON.stringify(c));
         // A browser that never comes back must not leave a token here for good.

@@ -31,12 +31,12 @@ export type Sessions = ReturnType<typeof sessions>;
 
 type Row = {
   id: string; account_id: string; app: string; kind: Kind; device_id: string | null; browser_id: string | null; label: string; way: string;
-  signed_in_at: number; used_at: number; proved_at: number | null; proved_by: string | null; strong_at: number | null;
+  signed_in_at: number; used_at: number; last: number; proved_at: number | null; proved_by: string | null; strong_at: number | null;
   generation: number; family_digest: string | null; access_until: number | null; refreshed_at: number | null;
 };
 const session = (r: Row): Session => ({
   id: r.id, account: r.account_id, app: r.app, kind: r.kind, device: r.device_id, browser: r.browser_id, label: r.label, way: r.way,
-  signedInAt: r.signed_in_at, usedAt: r.used_at, provedAt: r.proved_at, provedBy: r.proved_by ? (JSON.parse(r.proved_by) as Proof) : {}, strongAt: r.strong_at,
+  signedInAt: r.signed_in_at, usedAt: r.last, provedAt: r.proved_at, provedBy: r.proved_by ? (JSON.parse(r.proved_by) as Proof) : {}, strongAt: r.strong_at,
 });
 
 /** Everything of this account. Other servers are told even if nothing was left to end here. */
@@ -54,6 +54,7 @@ export const endEverySession = (db: Db): void => void db.run(`UPDATE sessions SE
  */
 export const leftOutOfBackups = [
   `CREATE TEMP TABLE ended AS SELECT * FROM sessions WHERE ended_at IS NOT NULL AND "end" <> 'restore'`,
+  "DELETE FROM seen",
   "DELETE FROM sessions",
   "INSERT INTO sessions SELECT * FROM ended",
 ];
@@ -63,6 +64,13 @@ export const usedApp = (db: Db, app: string, account: string): void =>
 
 /** An account an import replaces, or a deleted one (R-ACC-6): its sessions go without a trace. Inside the caller's transaction. */
 export const removeSessions = (db: Db, account: string): void => void db.run("DELETE FROM sessions WHERE account_id = ?", account);
+
+/**
+ * The last use: what the session's row says, or the later time another server named it. The row may be up to a day
+ * behind that, so every question about use asks for both.
+ */
+const lastUse = "max(s.used_at, coalesce((SELECT at FROM seen WHERE session_id = s.id), 0))";
+const day = 24 * 60 * 60_000;
 
 export function sessions(db: Db, keys: Keys, limits: Limits) {
   // Every token carries a mark of our own, so one the database has never seen (after a restore) is still known as ours.
@@ -81,16 +89,16 @@ export function sessions(db: Db, keys: Keys, limits: Limits) {
 
   /** Rows that are live: not ended, used in 30 days, signed in within 180, the account neither blocked nor closed. */
   const live = (where: string, ...values: (string | number)[]) =>
-    db.all<Row>(`SELECT s.* FROM sessions s JOIN accounts a ON a.id = s.account_id
-                 WHERE ${where} AND s.ended_at IS NULL AND s.used_at > ? AND s.signed_in_at > ?
-                   AND a.blocked_at IS NULL AND a.closed_at IS NULL AND a.deleted_at IS NULL ORDER BY s.used_at DESC`,
+    db.all<Row>(`SELECT s.*, ${lastUse} AS last FROM sessions s JOIN accounts a ON a.id = s.account_id
+                 WHERE ${where} AND s.ended_at IS NULL AND ${lastUse} > ? AND s.signed_in_at > ?
+                   AND a.blocked_at IS NULL AND a.closed_at IS NULL AND a.deleted_at IS NULL ORDER BY last DESC`,
       ...values, db.now() - limits.sessionIdle, db.now() - limits.sessionLife);
   /** A request made with it counts as use; written at most once a minute. */
   function used(r: Row | undefined): Session | null {
     if (!r) return null;
-    if (db.now() - r.used_at >= 60_000) {
+    if (db.now() - r.last >= 60_000) {
       db.ifFree("UPDATE sessions SET used_at = ? WHERE id = ?", db.now(), r.id);
-      r.used_at = db.now();
+      r.last = db.now();
     }
     return session(r);
   }
@@ -152,15 +160,25 @@ export function sessions(db: Db, keys: Keys, limits: Limits) {
     /** Whose a session was, ended or not. */
     accountOf: (id: string) => db.get<{ account_id: string }>("SELECT account_id FROM sessions WHERE id = ?", id)?.account_id ?? null,
     /**
-     * A request that names sessions counts as their use. One that is over by time stays over (R-SES-2). Written at most
-     * every 5 minutes a session: a server names thousands every 15 seconds, and writing each stalls the login.
+     * A request that names sessions counts as their use, each time: expiry is counted from the last one. One that is over
+     * by time stays over (R-SES-2). A server names thousands every 15 seconds, so each use goes to `seen`, and the
+     * session's own row, which is far dearer to write, is brought up once a day. The `+` keeps SQLite on the ids: by the
+     * index of ended_at it would read every running session.
      */
     touch: (ids: string[], app: string): void => {
-      const now = db.now();
-      for (const id of ids)
-        db.ifFree("UPDATE sessions SET used_at = ? WHERE id = ? AND app = ? AND ended_at IS NULL AND used_at <= ? AND used_at > ? AND signed_in_at > ?",
-          now, id, app, now - 5 * 60_000, now - limits.sessionIdle, now - limits.sessionLife);
+      if (!ids.length) return;
+      const now = db.now(), named = JSON.stringify(ids);
+      const running = `s.app = ? AND +s.ended_at IS NULL AND ${lastUse} > ? AND s.signed_in_at > ?`;
+      const values = [app, now - limits.sessionIdle, now - limits.sessionLife] as const;
+      db.ifFree(`UPDATE sessions AS s SET used_at = ? WHERE s.id IN (SELECT value FROM json_each(?)) AND s.used_at <= ? AND ${running}`,
+        now, named, now - day, ...values);
+      db.ifFree(`INSERT INTO seen (session_id, at) SELECT s.id, ? FROM sessions s WHERE s.id IN (SELECT value FROM json_each(?)) AND ${running}
+                 ON CONFLICT (session_id) DO UPDATE SET at = excluded.at`, now, named, ...values);
     },
+    /** Over by time alone: no change in the numbered list will ever say so. */
+    expired: (id: string, app: string): boolean =>
+      !!db.get(`SELECT 1 FROM sessions s WHERE s.id = ? AND s.app = ? AND s.ended_at IS NULL AND (${lastUse} <= ? OR s.signed_in_at <= ?)`,
+        id, app, db.now() - limits.sessionIdle, db.now() - limits.sessionLife),
     byAccess: (token: string) => used(live("s.access_digest = ? AND s.access_until > ?", keys.digest("access", token), db.now())[0]),
     byCookie: (cookie: string) => used(live("s.cookie_digest = ?", keys.digest("cookie", cookie))[0]),
     /** The account of a live session's refresh token: its renewals count for that account (R-LIM-11). Changes nothing. */

@@ -4,7 +4,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { createWebKit } from "../web";
 import { openStore } from "../web/store";
-import { browser, closesAfterEach, LOGIN, PHOTOS, world } from "./web-support";
+import { browser, closesAfterEach, HOST, LOGIN, PASSWORD, PHOTOS, world } from "./web-support";
 
 closesAfterEach();
 const day = 24 * 60 * 60_000, RITA = "rita@company.com";
@@ -147,5 +147,148 @@ describe("a second server's kept tokens (F10)", () => {
     } finally {
       await mine.stop();
     }
+  });
+});
+
+describe("expiry is counted from the last use (R-SES-2)", () => {
+  const atSecondServer = (w: World) => login(w, "SELECT \"end\" FROM sessions WHERE app = 'photos'");
+
+  test("uses that only the second server sees are kept apart, the session's row follows once a day, and tidying keeps it", async () => {
+    const w = await world(), b = browser(w.sites);
+    await w.signUp(b, PHOTOS);
+    await w.photos.tick();
+    const row = () => login(w, "SELECT used_at FROM sessions WHERE app = 'photos'")[0]?.used_at;
+    const used = async () => {
+      await w.photos.tick();
+      expect(user(w, b)).toStartWith("usr_");
+      await w.photos.tick();
+    };
+    await used();
+    const first = row();
+    w.clock.wait(60 * 60_000);
+    await used();
+    expect(row()).toBe(first!);
+    expect(login(w, "SELECT at FROM seen")).toEqual([{ at: w.clock.now() }]);
+    for (let days = 0; days < 80; days += 20) {
+      w.clock.wait(20 * day);
+      await used();
+      expect(row()).toBe(w.clock.now());
+    }
+    // 30 days after the row was last brought up, less an hour: the last use, an hour later than the row, decides.
+    w.clock.wait(60 * 60_000);
+    await used();
+    w.clock.wait(30 * day - 60_000);
+    await used();
+  });
+
+  test("a use four minutes after signing in counts 30 days later, less a minute", async () => {
+    const w = await world(), b = browser(w.sites);
+    await w.signUp(b, PHOTOS);
+    await w.photos.tick();
+    w.clock.wait(4 * 60_000);
+    expect(user(w, b)).toStartWith("usr_");
+    await w.photos.tick();
+    w.clock.wait(30 * day - 60_000);
+    await w.photos.tick();
+    expect(user(w, b)).toStartWith("usr_");
+    await w.photos.tick();
+    expect(user(w, b)).toStartWith("usr_");
+    expect(atSecondServer(w)).toHaveLength(1);
+  });
+
+  test("a person who stays active is not signed out when sessions idle out after 2 minutes", async () => {
+    const w = await world({ home: "/", limits: { sessionIdle: 120_000 } }), b = browser(w.sites);
+    await w.signUp(b, PHOTOS);
+    await w.photos.tick();
+    for (let i = 0; i < 40; i++) {
+      w.clock.wait(15_000);
+      expect(user(w, b)).toStartWith("usr_");
+      await w.photos.tick();
+    }
+    // And one who stops is out after those 2 minutes, however often the server asks.
+    w.clock.wait(121_000);
+    await w.photos.tick();
+    user(w, b);
+    await w.photos.tick();
+    expect(signedIn(w, b)).toEqual({ signedOut: true });
+  });
+
+  test("a use made while the call is under way is named in the next", async () => {
+    const w = await world();
+    let during = () => {};
+    const kit = await createWebKit(
+      { address: LOGIN, app: "photos", key: w.key, origin: PHOTOS, company: "Company", file: w.file, proxy: "x-forwarded-for", home: "/" },
+      { now: w.clock.now, timer: false, fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+        if (String(url).endsWith("/api/server/changes")) during();
+        return (w.network as typeof fetch)(url, init);
+      }) as typeof fetch });
+    try {
+      const mine = browser({ ...w.sites, [PHOTOS]: (r) => kit.handle(r) });
+      await w.signUp(mine, PHOTOS);
+      const use = () => void kit.who(w.request(PHOTOS, mine));
+      const at = () => login(w, `SELECT max(used_at, coalesce((SELECT at FROM seen WHERE session_id = sessions.id), 0)) AS at
+        FROM sessions WHERE app = 'photos'`)[0]!.at;
+      use();
+      during = () => { during = () => {}; use(); };
+      await kit.tick();
+      w.clock.wait(60_000);
+      await kit.tick();
+      expect(at()).toBe(w.clock.now());
+    } finally {
+      await kit.stop();
+    }
+  });
+});
+
+describe("the change hook does not hold the changes back (R-SES-5)", () => {
+  test("\"sign out on all devices\" arrives while the hook is busy, and the hook still hears in order", async () => {
+    const heard: string[] = [];
+    let release = () => {}, hold = false;
+    const busy = new Promise<void>((done) => (release = done));
+    const w = await world({ home: "/", onChange: async (c) => {
+      heard.push(c.kind);
+      if (hold) await busy;
+    } });
+    const b = browser(w.sites);
+    await w.signUp(b, PHOTOS);
+    const account = (signedIn(w, b) as { user: string }).user, change = (kind: string) =>
+      login(w, "INSERT INTO changes (at, kind, account_id) VALUES (?, ?, ?) RETURNING n", w.clock.now(), kind, account);
+    await w.photos.tick();
+    heard.length = 0;
+    hold = true;
+    change("renamed");
+    const first = w.photos.tick();
+    while (!heard.length) await Bun.sleep(5);
+    login(w, "UPDATE sessions SET ended_at = 1, \"end\" = 'x' WHERE account_id = ? RETURNING id", account);
+    change("user-ended");
+    const second = w.photos.tick();
+    for (let i = 0; i < 200 && user(w, b); i++) await Bun.sleep(5);
+    expect(signedIn(w, b)).toEqual({ signedOut: true });
+    expect(heard).toEqual(["renamed"]);
+    release();
+    await Promise.all([first, second]);
+    await w.photos.tick();
+    expect(heard).toEqual(["renamed", "user_ended"]);
+  });
+
+  test("an end that is on a later page is heard once, after what came before it", async () => {
+    const heard: string[] = [];
+    const w = await world({ home: "/", onChange: (c) => void heard.push(c.kind) }), b = browser(w.sites), other = browser(w.sites);
+    await w.signUp(b, PHOTOS);
+    await other.post(`${HOST}/sign-up`, { way: "password", email: "sam@company.com", password: PASSWORD });
+    const { user: account, session: id } = signedIn(w, b) as { user: string; session: string };
+    await w.photos.tick();
+    await w.photos.tick();
+    heard.length = 0;
+    // A full page of another app's changes, so that the two of this user are on the next.
+    login(w, `WITH RECURSIVE i(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM i WHERE i < 1000)
+      INSERT INTO changes (at, kind, account_id) SELECT ?, 'renamed', (SELECT id FROM accounts WHERE email = 'sam@company.com') FROM i RETURNING n`, w.clock.now());
+    login(w, "INSERT INTO changes (at, kind, account_id) VALUES (?, 'renamed', ?) RETURNING n", w.clock.now(), account);
+    login(w, "UPDATE sessions SET ended_at = 1, \"end\" = 'ended-by-app' WHERE id = ? RETURNING id", id);
+    login(w, "INSERT INTO changes (at, kind, account_id, session_id) VALUES (?, 'session-ended', ?, ?) RETURNING n", w.clock.now(), account, id);
+    user(w, b);
+    await w.photos.tick();
+    expect(signedIn(w, b)).toEqual({ signedOut: true });
+    expect(heard).toEqual(["renamed", "session_ended"]);
   });
 });

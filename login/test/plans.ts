@@ -14,6 +14,7 @@ const allowed = [
   "UPDATE trips SET spent_at = coalesce(",
   `UPDATE sign_ins SET ended_at = ?, "end" = 'replaced' WHERE ended_at IS NULL`,
   "UPDATE mail_actions SET void_at = ? WHERE spent_at IS NULL AND void_at IS NULL",
+  `UPDATE sessions SET ended_at = ?, "end" = 'restore' WHERE ended_at IS NULL`,
   "UPDATE accounts SET operator_since = NULL, guarded_since = NULL",
   "DELETE FROM passwords",
   "DELETE FROM authenticators",
@@ -36,6 +37,9 @@ const allowed = [
 /** Indexes of only the rows that matter: reading one whole reads few. */
 const partial = /USING (COVERING )?INDEX (accounts_waiting|accounts_operators|accounts_delete|outbox_due|sign_ins_left|rows_faults)\b/;
 
+/** A search that says it uses an index and still reads nearly the whole table: nearly every session is one that has not ended. */
+const nearlyAll = /USING (COVERING )?INDEX sessions_ended \(ended_at=\?\)/;
+
 const found: string[] = [], seen = new Set<string>();
 const root = join(import.meta.dir, "..") + sep, tests = root + "test" + sep;
 const query = Database.prototype.query;
@@ -54,7 +58,8 @@ Database.prototype.query = function (this: Database, sql: string) {
       for (const { detail } of plan) {
         const read = detail.match(/^SCAN (\w+)/)?.[1];
         const table = read && (names.get(read) ?? read);
-        if (table && large.has(table) && !partial.test(detail) && !allowed.some((start) => flat.startsWith(start))) found.push(`${detail} | ${flat}`);
+        const whole = nearlyAll.test(detail) || (!!table && large.has(table) && !partial.test(detail));
+        if (whole && !allowed.some((start) => flat.startsWith(start))) found.push(`${detail} | ${flat}`);
       }
     }
   }
