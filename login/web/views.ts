@@ -375,12 +375,13 @@ ${warned
     : `<button class="button main">Send the link</button>`}`)}`);
 };
 
-export const secure = (look: Look, o: Form & { as: string; keepsPassword: boolean }) =>
+export const secure = (look: Look, o: Form & { as: string; keepsPassword: boolean; error?: string }) =>
   page(look, "Secure my account", `${back("/account", "account")}${title("Secure my account")}
 <p>This signs out every other browser, device and app at once, your other apps in this browser too. You stay signed in here.</p>
 <p>${o.keepsPassword ? "Your password keeps working until you set a new one, because your email isn’t confirmed. Set one right after." : "Your password is switched off."}</p>
 <p>Then check each way in and remove what isn’t yours.</p>
-${form(o, "/account/secure", `${hidden("as", o.as)}<button class="button main">Secure my account</button>`)}`);
+${o.error ? `<p class="notice" role="alert">${esc(o.error)}</p>` : ""}
+${form(o, "/account/secure", `${hidden("as", o.as)}${hidden("promised", o.keepsPassword ? "stays" : "goes")}<button class="button main">Secure my account</button>`)}`);
 
 /** After it, where the old password still opens the account: a new one, right here (R-ACC-4). */
 export const oldPasswordWorks = (look: Look, o: Form & { as: string; email: string }) =>

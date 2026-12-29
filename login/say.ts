@@ -26,6 +26,7 @@ export const sentences = {
   signed_out: "Please sign in again.",
   restored: "We restored a backup from {time}. If you changed your email or a way to sign in after that, change it again.",
   refused: "This request was refused.",
+  account_changed: "Your account has changed, so nothing was done. Press again to go on.",
   invalid: "Something went wrong. Try again.",
   name_long: "Use 64 characters or fewer.",
   password_long: "Use 256 characters or fewer.",

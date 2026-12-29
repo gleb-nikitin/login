@@ -252,14 +252,17 @@ export function stopMove(core: Core, caller: Caller): Answer {
 
 // --- "Secure my account" and closing (R-ACC-4, R-ACC-6) ------------------------
 
-export function secure(core: Core, caller: Caller): Answer {
+export function secure(core: Core, caller: Caller, body: { password?: "stays" | "goes" }): Answer {
   return change(core, caller, (account, s) => {
+    // The screen said what happens to the password. Compared here, where nothing can confirm the address in between.
+    const stays = account.confirmedAt === null;
+    if (body.password && passwords.of(core.db, account.id) && (body.password === "stays") !== stays) return no("refused", sentences.account_changed, { field: "password" });
     core.sessions.endOthers(account.id, s.id, "secured");
     core.limits.forget(account.id, s.device);
     endFor(core.db, account.id);
     voidFor(core.db, account.id);
     // Without a confirmed address the password may be the only way in: it works until a new one is set.
-    if (account.confirmedAt !== null) passwords.remove(core.db, account.id);
+    if (!stays) passwords.remove(core.db, account.id);
     told(core, caller, account, "secured", "Everything else was signed out");
     return view(core, caller);
   });

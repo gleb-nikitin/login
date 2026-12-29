@@ -217,6 +217,34 @@ describe("Secure my account", () => {
   });
 });
 
+describe("\"Secure my account\" does what the screen said (R-ACC-4)", () => {
+  test("a confirmation between the screen and the press, or during the fresh proof, changes nothing", async () => {
+    const h = await host();
+    closing.push(async () => { await h.login.stop(); h.remove(); });
+    const made = await h.call("/api/sign-up", { email: EMAIL, password: PASSWORD });
+    const as = { token: made.done!.session.access as string };
+    await h.login.tick();
+    const code = h.code(EMAIL);
+    const other = await h.call("/api/sign-in/password", { email: EMAIL, password: PASSWORD }, { device: "other" });
+    expect((await h.call("/api/account/confirm/code", { code }, as)).done).toEqual({});
+    const stale = await h.call("/api/account/secure", { password: "stays" }, as);
+    expect(stale).toMatchObject({ no: "refused", field: "password" });
+    expect((await h.call("/api/account", {}, as)).done!.account).toMatchObject({ password: true });
+    expect((await h.call("/api/account", {}, { token: other.done!.session.access })).done).toBeDefined();
+    expect((await h.call("/api/account/secure", { password: "goes" }, as)).done!.account).toMatchObject({ password: false });
+  });
+
+  test("an unconfirmed account told the password goes is not left with one; an older app says nothing and is served", async () => {
+    const h = await host();
+    closing.push(async () => { await h.login.stop(); h.remove(); });
+    const made = await h.call("/api/sign-up", { email: EMAIL, password: PASSWORD });
+    const as = { token: made.done!.session.access as string };
+    expect(await h.call("/api/account/secure", { password: "goes" }, as)).toMatchObject({ no: "refused", field: "password" });
+    expect((await h.call("/api/account/secure", { password: "stays" }, as)).done!.account).toMatchObject({ password: true });
+    expect((await h.call("/api/account/secure", {}, as)).done!.account).toMatchObject({ password: true });
+  });
+});
+
 describe("closing", () => {
   test("mails the day; taken back on day six, gone on day seven, and the address then makes a new account", async () => {
     const w = await rita();
@@ -351,7 +379,11 @@ describe("the pages", () => {
 });
 
 describe("review of phase 4", () => {
-  const form = (text: string) => ({ as: text.match(/name="as" value="([^"]+)"/)![1]! });
+  // As a browser posts it: the page's hidden fields.
+  const form = (text: string) => {
+    const promised = text.match(/name="promised" value="([^"]+)"/)?.[1];
+    return { as: text.match(/name="as" value="([^"]+)"/)![1]!, ...(promised ? { promised } : {}) };
+  };
   test("Secure my account ends the other web app of the same browser too (R-SES-1, R-ACC-4)", async () => {
     const w = await world(), b = browser(w.sites);
     await w.confirmed(b);
@@ -386,6 +418,23 @@ describe("review of phase 4", () => {
     expect(again.text).not.toContain("Your old password still works");
     const other = browser(w.sites);
     expect((await other.post(`${HOST}/sign-in`, { way: "password", email: EMAIL, password: PASSWORD })).text).toContain("Wrong");
+  });
+
+  test("a page that said the password stays does nothing once the address is confirmed (R-ACC-4)", async () => {
+    const w = await world(), b = browser(w.sites);
+    await w.signUp(b);
+    const before = await b.send(`${HOST}/account/secure`);
+    expect(before.text).toContain("Your password keeps working until you set a new one");
+    await openLink(b, (await w.mail()).link);
+    const stale = await b.post(`${HOST}/account/secure`, form(before.text), `${HOST}/account/secure`);
+    // Shown again where it was pressed, saying why, with what a press does now.
+    const now = stale;
+    expect(now.text).toContain("nothing was done");
+    expect(now.text).toContain("Your password is switched off.");
+    const other = browser(w.sites);
+    expect((await other.post(`${HOST}/sign-in`, { way: "password", email: EMAIL, password: PASSWORD })).text).not.toContain("Wrong");
+    await b.post(`${HOST}/account/secure`, form(now.text), `${HOST}/account/secure`);
+    expect((await browser(w.sites).post(`${HOST}/sign-in`, { way: "password", email: EMAIL, password: PASSWORD })).text).toContain("Wrong");
   });
 
   test("an unconfirmed user who secures the account and goes back stays signed in to the other apps (R-WEB-1)", async () => {

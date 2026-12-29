@@ -14,6 +14,10 @@ private final class Played: @unchecked Sendable {
     private var made: [(path: String, access: String?, body: JSON)] = []
     private var lost = false
     private var down: Set<String> = []
+    private var rules: [String: (JSON) -> JSON] = [:]
+
+    /// An answer made when the call arrives.
+    func when(_ path: String, _ make: @escaping (JSON) -> JSON) { lock.withLock { rules[path] = make } }
 
     /// This path alone gets no answer.
     func lose(_ path: String) { lock.withLock { _ = down.insert(path) } }
@@ -28,7 +32,7 @@ private final class Played: @unchecked Sendable {
         let found: JSON? = lock.withLock {
             if lost || down.contains(path) { return nil }
             made.append((path, access, body))
-            return answers[path] ?? .object(["done": .object([:])])
+            return rules[path]?(body) ?? answers[path] ?? .object(["done": .object([:])])
         }
         guard let found else { throw URLError(.cannotConnectToHost) }
         return (try JSONEncoder().encode(found), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
@@ -72,6 +76,38 @@ private func account(email: String? = "rita@company.example", unconfirmed: Strin
     if let email { one["email"] = .string(email) }
     if let unconfirmed { one["email_unconfirmed"] = .string(unconfirmed) }
     return .object(["done": .object(["account": .object(one)])])
+}
+
+/// The login's side of "Secure my account" for one person who has a password and has not confirmed the address yet.
+private final class Unconfirmed: @unchecked Sendable {
+    var confirmed = false, password = true, proofFirst = false
+    /// Run as the request arrives: what happens between the press and the login's work.
+    var meanwhile: () -> Void = {}
+    /// Run once the account has been read: the answer is already out of date when it arrives.
+    var behindTheRead: () -> Void = {}
+
+    func play(_ login: Played) {
+        login.when("/api/account") { _ in
+            let was = self.screen
+            self.behindTheRead()
+            return was
+        }
+        login.when("/api/account/secure") { body in
+            self.meanwhile()
+            if self.proofFirst { self.proofFirst = false; return ["ask": "fresh_proof"] }
+            if let told = body["password"].text, self.password, (told == "stays") == self.confirmed {
+                return ["no": "refused", "say": "Your account has changed, so nothing was done.", "field": "password"]
+            }
+            if self.confirmed { self.password = false }
+            return self.screen
+        }
+        login.on("/api/account/prove", ["done": ["signIn": "sig_1", "ways": .array([["id": "password"]])]])
+        login.on("/api/sign-in/password", ["done": ["proved": true]])
+        login.on("/api/refresh", signedIn())
+    }
+    private var screen: JSON {
+        account(email: confirmed ? "rita@company.example" : nil, unconfirmed: confirmed ? nil : "rita@company.example", password: password)
+    }
 }
 
 private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "field": "code"]
@@ -310,22 +346,6 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         #expect(model.account?.secureSays.contains("switches your password off") == true)
     }
 
-    @Test func secureMyAccountDoesNothingWhenWhatItPromisedHasChanged() async {
-        let login = Played()
-        let session = session(login, MemoryStore())
-        await session.adopt(signedIn(confirmed: false)["done"]["session"])
-        let model = AccountModel(session)
-        login.on("/api/account", account(email: nil, unconfirmed: "rita@company.example"))
-        await model.load()
-        // Confirmed on another device since.
-        login.on("/api/account", account())
-        await model.secure()
-        #expect(login.calls("/api/account/secure").isEmpty)
-        #expect(model.account?.secureSays.contains("nothing was done") == true)
-        await model.secure()
-        #expect(login.calls("/api/account/secure").count == 1)
-    }
-
     @Test func aRememberedSignInIsMarkedUncheckedAndOfflineStaysSignedIn() async throws {
         let login = Played(), store = MemoryStore(), told = Told()
         store.write("refresh", "ses_1.a")
@@ -339,5 +359,50 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         login.on("/api/refresh", signedIn())
         await session.refresh()
         #expect(told.last?.checked == true)
+    }
+
+    /// The screen has told an unconfirmed person that the password stays.
+    private func toldItStays() async -> (Played, LoginSession, Unconfirmed, AccountModel) {
+        let login = Played(), server = Unconfirmed()
+        server.play(login)
+        let session = session(login, MemoryStore())
+        await session.adopt(signedIn(confirmed: false)["done"]["session"])
+        let model = AccountModel(session)
+        await model.load()
+        #expect(model.account?.keepsPassword == true)
+        return (login, session, server, model)
+    }
+    /// One press must leave the password and say why; the next one goes by what is now on the screen.
+    private func keptThenRemoved(_ server: Unconfirmed, _ model: AccountModel) async {
+        #expect(server.password && model.said == nil)
+        #expect(model.account?.changed == true && model.account?.keepsPassword == false)
+        await model.secure()
+        #expect(!server.password && model.said?.contains("Set a new password") == true)
+    }
+
+    @Test func aLinkOpenedDuringThePasswordPromptDoesNotCostThePromisedPassword() async {
+        let (_, session, server, model) = await toldItStays()
+        server.proofFirst = true
+        await model.secure()
+        #expect(model.proof != nil)
+        server.confirmed = true
+        _ = await session.said(link: URL(string: "https://app.company.com/mail-link#token")!)
+        _ = await model.prove("/api/sign-in/password", ["password": "a passphrase"])
+        await keptThenRemoved(server, model)
+    }
+
+    @Test func aConfirmationThatLandsBehindAnAccountReadDoesNotCostThePromisedPassword() async {
+        let (_, _, server, model) = await toldItStays()
+        server.behindTheRead = { server.confirmed = true }
+        await model.secure()
+        #expect(server.password)
+    }
+
+    @Test func aConfirmationThatLandsBeforeTheRequestDoesNotCostThePromisedPassword() async {
+        let (login, _, server, model) = await toldItStays()
+        server.meanwhile = { server.confirmed = true }
+        await model.secure()
+        #expect(login.calls("/api/account/secure").map { $0.body["password"].text } == ["stays"])
+        await keptThenRemoved(server, model)
     }
 }

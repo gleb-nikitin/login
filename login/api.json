@@ -5032,7 +5032,16 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+         "password": {
+          "type": "string",
+          "description": "What the screen said happens to the password. Where that is no longer so, nothing is done: refused, with field password.",
+          "enum": [
+           "stays",
+           "goes"
+          ]
+         }
+        },
         "additionalProperties": false
        }
       }

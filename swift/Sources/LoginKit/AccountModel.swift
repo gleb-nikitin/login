@@ -112,22 +112,20 @@ public struct AccountInfo: Sendable, Equatable {
     public func removeAuthenticator() async { await run("/api/account/authenticator/remove", asking: { await self.removeAuthenticator() }, then: load) }
     public func removeProvider(_ name: String) async { await run("/api/account/provider/remove", ["provider": .string(name)], asking: { await self.removeProvider(name) }, then: load) }
     public func endDevice(_ id: String) async { await run("/api/account/devices/end", ["session": .string(id)], asking: { await self.endDevice(id) }, then: load) }
-    public func secure() async {
-        // What the screen promised must still be true: the address may have been confirmed since, here or elsewhere.
-        let promised = account?.keepsPassword
-        await load()
-        guard case .done = last else { return }
-        if account?.keepsPassword != promised {
-            account?.changed = true
-            onChange?()
-            return
-        }
-        await run("/api/account/secure", asking: { await self.secure() }, then: {
+    public func secure() async { await secure(keeps: account?.keepsPassword == true) }
+    /// `keeps` is what the screen said at the press. It goes with every retry, and the login does nothing if it no longer holds.
+    private func secure(keeps: Bool) async {
+        await run("/api/account/secure", ["password": keeps ? "stays" : "goes"], asking: { await self.secure(keeps: keeps) }, then: {
             guard case .done = self.last else { return }
-            self.said = self.account?.keepsPassword == true
+            self.said = keeps
                 ? "Everything else is signed out. Your old password still works: set a new one now."
                 : "Everything else is signed out. Set a new password, then check your ways in."
         })
+        guard case .no(let no) = last, no.code == "refused", no.field == "password" else { return }
+        await load()
+        guard case .done = last else { return }
+        account?.changed = true
+        onChange?()
     }
     public func close() async { await run("/api/account/close", asking: { await self.close() }) }
 

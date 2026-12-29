@@ -826,8 +826,14 @@ export function webPages(port: Port) {
       return go("/account");
     }
     if (path === "/account/secure") {
-      if (get) {
+      /** What the button will do, as the login has the account now. */
+      const securePage = async (error?: string) => {
         const mine = await call("/api/account", {});
+        const account = "done" in mine ? (mine.done.account as view.AccountView) : undefined;
+        const keepsPassword = !!account && !account.email && account.password;
+        return html(view.secure(look, { token: formToken, as: held.user, keepsPassword, error }), error ? 403 : 200);
+      };
+      if (get) {
         // Where "Secure my account" lands an unconfirmed user, after the browser's sign-in was renewed. Said once: Back and
         // reload show the account as it is by then.
         if (url.searchParams.has("kept")) {
@@ -835,11 +841,13 @@ export function webPages(port: Port) {
           drop(COOKIE.kept);
           return html(view.oldPasswordWorks(look, { token: formToken, as: held.user, email: held.emailUnconfirmed ?? "" }));
         }
-        const keepsPassword = !held.email && "done" in mine && (mine.done.account as view.AccountView).password;
-        return html(view.secure(look, { token: formToken, as: held.user, keepsPassword }));
+        return securePage();
       }
-      const answer = await call("/api/account/secure", {});
+      const promised = val("promised");
+      const answer = await call("/api/account/secure", promised === "stays" || promised === "goes" ? { password: promised } : {});
       if ("ask" in answer && answer.ask === "fresh_proof") return go("/prove");
+      // The page was out of date: shown again, with what happens now.
+      if ("no" in answer && answer.field === "password") return securePage(answer.say);
       const after = "done" in answer ? (answer.done.account as view.AccountView) : undefined;
       // No older copy of the login's cookie opens anything now: the browser in use gets a new one.
       if (after?.password && !after.email) {

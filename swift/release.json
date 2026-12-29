@@ -7,7 +7,7 @@
   "NOTICE": "9391260891d5af34b6a8d029b6763044adef511c448ce940c15d15842460ab55",
   "Package.swift": "6f98a9a07bc84b12040994d02eb87a0e522c9e97fbeae3b35a5942e0d51fbd03",
   "README.md": "d4e8f36a0e30ac7789d1f20ae1ec427793bce58a40631da612619cc051ca8786",
-  "Sources/LoginKit/AccountModel.swift": "b15dbd77f28d171234a9b130d4c96e30a7197a9b201af33c56f4b6d68cb1742d",
+  "Sources/LoginKit/AccountModel.swift": "e48ea5af61e8ca5c9520a66a1e3ca251f4388d52abb8939ce288cc5a6b6d5753",
   "Sources/LoginKit/Answer.swift": "941ead50ddbf70c9827dcf1bf99157b7bf5f03be25c84a23b81ab3d800bac7ea",
   "Sources/LoginKit/Client.swift": "6ac18139603f36d2b58467fb4508b2026cbf84eb37b847a29fd57cbb3ad37b4d",
   "Sources/LoginKit/Flow.swift": "31de06fef81f32046b1493430b8e870694c4b49f9cbe7a60d8fb7576d74f52b5",
@@ -28,7 +28,7 @@
   "Sources/LoginUI/Sheets.swift": "943d318b553e0a0427521eb9dba30cff1d1a4369ffc98c4002930de03528bb52",
   "Sources/LoginUI/Theme.swift": "4ca5cba453919a1956c1106c528f1896adcf3ad201989dd07c5385dcbb64e55c",
   "Tests/LoginKitTests/CasesTests.swift": "d299469fa954974c27771698cc62d9fe96821e138dcb3b273c7fedcfef247a3b",
-  "Tests/LoginKitTests/FormTests.swift": "ce8968c8ff5132c552e1151f3087b05e9d3d8a1b2350118a270bfccba65c2587",
+  "Tests/LoginKitTests/FormTests.swift": "0590cbf06d5f7f4d226207324ee8a614195be1b2244a6cfc486cf46b8fc40e83",
   "Tests/LoginKitTests/LiveTests.swift": "027be2f30548b8fd3880180427fde8269c4114b09ccc8a4f3de3b2a11b68faa4",
   "Tests/LoginKitTests/cases.json": "fe178e137775660f5cd25415c77feddc6157b3cbd9347b8cdf399195481accc4"
  },
