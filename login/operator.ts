@@ -189,13 +189,13 @@ export const recover = (core: Core, by: Session, id: string, to: string, note: s
     // The same second look as for a new account: after 72 hours the account belongs to that mailbox.
     found = warnings(email, undefined, accept);
     if (found.length) return { error: found[0]!.say };
-    const dueAt = core.db.now() + recoveryWait;
+    const dueAt = core.db.now() + recoveryWait, move = core.db.newId("rcv");
     core.db.run("INSERT INTO recoveries (id, account_id, email_enc, email_norm, note, asked_at, due_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      core.db.newId("rcv"), a.id, core.keys.seal("recovery", email), accounts.normalEmail(email), note.trim().slice(0, 1000), core.db.now(), dueAt);
+      move, a.id, core.keys.seal("recovery", email), accounts.normalEmail(email), note.trim().slice(0, 1000), core.db.now(), dueAt);
     activity.write(core.db, { account: a.id, kind: "recover-asked", by: "operator", detail: operator });
-    if (a.email) core.outbox.queue({ letter: "recover-old", to: a.email, data: { dueAt }, expiresAt: dueAt });
-    core.outbox.queue({ letter: "recover-new", to: email, data: { dueAt }, expiresAt: dueAt });
-    tellOperators(core, "move-asked", { id: a.id, dueAt, by: nameOfAccount(core, operator) });
+    if (a.email) core.outbox.queue({ letter: "recover-old", to: a.email, data: { move, dueAt }, expiresAt: dueAt });
+    core.outbox.queue({ letter: "recover-new", to: email, data: { move, dueAt }, expiresAt: dueAt });
+    tellOperators(core, "move-asked", { id: a.id, move, dueAt, by: nameOfAccount(core, operator) });
     return { said: "Both addresses have been mailed. The move happens in 72 hours." };
   }));
   return { ...out, ...(found.length ? { warnings: found } : {}) };

@@ -78,10 +78,20 @@ const moveNotices = new Set(["recover-old", "recover-new", "move-asked"]);
 export const mayHearAsOperator = (a: accounts.Account): boolean =>
   a.operatorAt !== null && a.email !== null && a.confirmedAt !== null && !a.blockedAt && !a.closedAt;
 
+/**
+ * Whether the very move a mail tells of goes on. A mail queued by 1.3.x has no id of its move: it holds its day and goes
+ * to the old or the new address, which together name it.
+ */
+const stillMoves = (core: Core, to: string, account: accounts.Account | undefined, data: { move?: string; dueAt?: number }): boolean =>
+  !!(data.move
+    ? core.db.get("SELECT 1 FROM recoveries WHERE id = ? AND stopped_at IS NULL", data.move)
+    : core.db.get("SELECT 1 FROM recoveries WHERE due_at = ? AND (account_id = ? OR email_norm = ?) AND stopped_at IS NULL",
+      data.dueAt!, account?.id ?? null, accounts.normalEmail(to)));
+
 export const compose = (core: Core, step: Step): Letter | null => ownWords(core, step, written(core, step));
 
 function written(core: Core, step: Step): Letter | null {
-  const { company, contact } = core.settings, data = step.data as { token?: string; code?: string; purpose?: string; app?: string; why?: string; label?: string; what?: string; known?: boolean; by?: string; given?: boolean; undo?: string; stopped?: number; refused?: number; deleteAt?: number; provider?: string; id?: string; at?: number; dueAt?: number };
+  const { company, contact } = core.settings, data = step.data as { token?: string; code?: string; purpose?: string; app?: string; why?: string; label?: string; what?: string; known?: boolean; by?: string; given?: boolean; undo?: string; stopped?: number; refused?: number; deleteAt?: number; provider?: string; id?: string; at?: number; dueAt?: number; move?: string };
   const account = accounts.byEmail(core.db, step.to);
   // A mail waits and is retried, and a right can end meanwhile: asked again at every try. The company's contact gets one
   // only while no operator can, also where the contact is an operator's own address.
@@ -89,8 +99,8 @@ function written(core: Core, step: Step): Letter | null {
   const lostIt = step.letter === "right-changed" && !data.given && !!account && data.id === account.id && !account.blockedAt && !account.closedAt;
   if (operatorNotices.has(step.letter) && !lostIt && !(account && mayHearAsOperator(account))
     && !(step.to === contact && !accounts.operators(core.db).some(mayHearAsOperator))) return null;
-  // A move that was stopped is not announced. Its day is what every such mail holds.
-  if (moveNotices.has(step.letter) && !core.db.get("SELECT 1 FROM recoveries WHERE due_at = ? AND stopped_at IS NULL", data.dueAt!)) return null;
+  // A move that was stopped is not announced.
+  if (moveNotices.has(step.letter) && !stillMoves(core, step.to, account, data)) return null;
   const letter = (subject: string, ...lines: string[]): Letter => ({ to: step.to, subject, text: `${lines.filter(Boolean).join("\n\n")}\n\n${company}\n` });
   if (step.letter === "new-device")
     return letter(`A new sign-in to your ${company} account`, `Signed in on ${data.label}.`,

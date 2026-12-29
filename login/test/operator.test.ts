@@ -469,6 +469,50 @@ describe("every act has a name and a move has a brake (review F21, F23)", () => 
     expect(told(w, "Your account is being moved")).toEqual(["rita@company.com"]);
   });
 
+  /** Two moves asked in the same millisecond, the first stopped before any mail of either could go. */
+  async function twoMoves() {
+    const all = await secondOperator();
+    await all.w.login.tick();
+    all.w.mails.length = 0;
+    all.w.mailOut(true);
+    await all.does("recover", asked);
+    await all.onMax("recover", { email: "max@new.com", note: "Called back." });
+    await all.does("stop-move");
+    return all;
+  }
+  const announced = (w: Awaited<ReturnType<typeof secondOperator>>["w"]) =>
+    w.mails.filter((m) => /is being moved|moves to this address|move to another address/i.test(m.subject)).map((m) => m.to).sort();
+
+  test("of two moves with one time, only the one still waiting is announced", async () => {
+    const { w } = await twoMoves();
+    w.mailOut(false);
+    w.clock.wait(5 * minute);
+    await w.login.tick();
+    expect(announced(w)).toEqual([BOSS, "max@company.com", "max@company.com", "max@new.com"]);
+  });
+
+  test("so too for mails queued without the id of their move", async () => {
+    const { w } = await twoMoves();
+    // As 1.3.x queued them: the day and nothing else.
+    const db = openDb(join(w.dir, "data", "login.db"), w.clock.now);
+    try {
+      const mail = outbox(db, openKeys(join(w.dir, "secret")), { decide: () => null, send: async () => {} });
+      const { due } = db.get<{ due: number }>("SELECT max(due_at) due FROM recoveries")!;
+      db.tx(() => {
+        db.run("DELETE FROM outbox WHERE letter IN ('recover-old', 'recover-new')");
+        for (const [letter, to] of [["recover-old", "rita@company.com"], ["recover-new", asked.email], ["recover-old", "max@company.com"], ["recover-new", "max@new.com"]] as const)
+          mail.queue({ letter, to, data: { dueAt: due }, expiresAt: due });
+      });
+    } finally {
+      db.close();
+    }
+    w.mailOut(false);
+    w.clock.wait(5 * minute);
+    await w.login.tick();
+    // The operators' notices keep their id: 1.3.x queued none of them.
+    expect(announced(w)).toEqual([BOSS, "max@company.com", "max@company.com", "max@new.com"]);
+  });
+
   test("a block notice queued without a name reads without one", async () => {
     const { w, id } = await withRita();
     const db = openDb(join(w.dir, "data", "login.db"), w.clock.now);
