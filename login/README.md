@@ -240,8 +240,11 @@ Every number is in `limits` of your settings (`RULES.md` section K says them all
 - To open one network again, on the server: `bun login/command.ts lift 203.0.113.9`. The status page says how many are
   stopped, and the operators are mailed, once an hour at most.
 - One network asks for 100 mails a day (`networkMailsPerDay`); over it, devices new to an account get no further emailed
-  code or link there until the oldest request is a day old. Those already sent still work, and remembered devices and the
-  confirmation a password sign-up sends are outside this number. `lift` and `trustedNetworks` cover it too.
+  code or link there until the oldest request is a day old. Those already sent still work, and remembered devices of a
+  confirmed address are outside this number. A password sign-up's confirmation is inside it: over it the account is made,
+  and the user sends the mail later from the account. `lift` and `trustedNetworks` cover it too.
+- Password work takes one place at a time for one account, and one network holds 8 of the 36 places at once (an IPv6
+  /48 16). A request over that answers "Busy. Try again in a moment." and counts as no wrong try.
 
 ## Updates
 

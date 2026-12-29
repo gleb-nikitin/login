@@ -21,10 +21,39 @@ export const isCommon = (password: string) => length(password) <= 4 || common.ha
 /** What a form hints at while somebody types (R-IN-4). */
 export const mostUsed = () => list.slice(0, 1000);
 
+/** Who asks for a password's work: whose it is, and the networks it comes from. */
+export type Asker = { account: string; networks: { own: string; wider: string | null } };
+
+// One account has one at a time, and one network (or IPv6 /48) holds only a share of the places, so that right passwords
+// of somebody's own accounts keep nobody else waiting for long.
+const held = new Map<string, number>(), turns = new Map<string, Promise<void>>();
+async function inTurn<T>(who: Asker, work: () => Promise<T>): Promise<T> {
+  const { own, wider } = who.networks;
+  const shares: [string, number][] = [[own, 8], ...(wider ? [[`48 ${wider}`, 16] as [string, number]] : [])];
+  if (shares.some(([name, most]) => (held.get(name) ?? 0) >= most)) throw new Busy("Too many password checks from one network.");
+  for (const [name] of shares) held.set(name, (held.get(name) ?? 0) + 1);
+  const before = turns.get(who.account);
+  let done!: () => void;
+  const mine = new Promise<void>((go) => (done = go));
+  turns.set(who.account, mine);
+  try {
+    await before;
+    return await atOnce(work);
+  } finally {
+    done();
+    if (turns.get(who.account) === mine) turns.delete(who.account);
+    for (const [name] of shares) {
+      const left = held.get(name)! - 1;
+      if (left) held.set(name, left);
+      else held.delete(name);
+    }
+  }
+}
+
 // Each hash takes 64 MiB: 4 run, 32 wait, more are turned away.
 let running = 0;
 const waiting: (() => void)[] = [];
-async function inTurn<T>(work: () => Promise<T>): Promise<T> {
+async function atOnce<T>(work: () => Promise<T>): Promise<T> {
   if (running >= 4) {
     if (waiting.length >= 32) throw new Busy("Too many password checks at once.");
     await new Promise<void>((go) => waiting.push(go));
@@ -39,12 +68,12 @@ async function inTurn<T>(work: () => Promise<T>): Promise<T> {
 }
 
 const argon = { algorithm: "argon2id", memoryCost: 65536, timeCost: 3 } as const;
-export const hash = (password: string) => inTurn(() => Bun.password.hash(normal(password), argon));
+export const hash = (password: string, who: Asker) => inTurn(who, () => Bun.password.hash(normal(password), argon));
 
 let nobodys: Promise<string> | undefined;
 /** With no password to compare, a made-up one is, so the answer takes as long (R-IN-3). */
-export async function check(kept: string | undefined, typed: string): Promise<boolean> {
-  return inTurn(async () => {
+export async function check(kept: string | undefined, typed: string, who: Asker): Promise<boolean> {
+  return inTurn(who, async () => {
     const against = kept ?? (await (nobodys ??= Bun.password.hash(randomToken(), argon)));
     const right = await Bun.password.verify(normal(typed), against);
     return right && kept !== undefined;

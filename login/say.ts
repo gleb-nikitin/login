@@ -31,6 +31,7 @@ export const sentences = {
   password_long: "Use 256 characters or fewer.",
   email_long: "That address is too long.",
   busy: "Busy. Try again in a moment.",
+  confirm_later: "We couldn’t send the confirmation mail now. Send it later from your account.",
   mail_full: "No more mail today.",
   too_many: "Too many requests from here. Try again in a minute.",
   stopped_here: "Too many wrong tries from here. Get a code by email.",

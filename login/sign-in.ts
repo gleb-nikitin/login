@@ -7,6 +7,7 @@ import type { Db } from "./db";
 import { randomToken } from "./db/keys";
 import { hints, warnings } from "./hints";
 import * as passkeys from "./passkeys";
+import { budgetNetworks } from "./limits";
 import * as passwords from "./passwords";
 import { limited, no, refusal, sentences, type Answer } from "./say";
 import type { Purpose } from "./mail-actions";
@@ -75,6 +76,8 @@ export type Start = { intent: Intent; way: string; email?: string; account?: str
 const kindOf = (c: Caller): Kind => (c.cookie ? "host" : c.app.kind === "host" || c.app.kind === "web" ? "web" : "installed");
 const from = (core: Core, caller: Caller, account: string | undefined) =>
   ({ network: caller.network, device: caller.device, known: !!account && core.limits.isKnown(caller.device, account) });
+/** Whose password work this is: the account's where there is one, else the typed address's. */
+const asker = (caller: Caller, of: string): passwords.Asker => ({ account: of, networks: budgetNetworks(caller.network) });
 /** Addresses are accepted up to 254 bytes (R-IN-4). */
 const tooLong = (email: string) => Buffer.byteLength(email.trim()) > 254;
 export const signUpOpen = async (core: Core, email: string): Promise<boolean> =>
@@ -219,12 +222,20 @@ export function proceed(core: Core, caller: Caller, u: Under): Answer {
     ...(given.password ? { password: true } : {}), ...(given.mail ? { mail: true } : {}), ...(tie ? { provider: true } : {}), ...(given.app && app ? { app: app.addedAt } : {}), ...(given.passkey ? { passkey: given.passkey } : {}),
   };
   if (tie && !tie.known) {
-    if (accounts.addTie(db, { ...tie, account: account.id }) && !first) wayTold(core, account, "provider-added", `${title[tie.provider]} was connected`);
+    if (accounts.addTie(db, { ...tie, account: account.id }) && !first) wayTold(core, caller, account, "provider-added", `${title[tie.provider]} was connected`);
   } else if (tie?.revoke) accounts.keepRevoke(db, tie.provider, tie.subject, tie.revoke);
   if (row.intent === "prove") {
     core.sessions.proved(row.session_id!, account.id, proof);
     finish(core, u, "done");
     return { done: { proved: row.session_id! } };
+  }
+  // The confirmation mail goes by itself (R-NEW-1), counted like any mail (R-LIM-5, R-LIM-6). Where none may go now, the
+  // account stands and the answer says so. Asked before the device counts as the account's own.
+  let confirm = given.offer === "confirm_email";
+  if (confirm && mayMail(core, caller, account.email!)) {
+    confirm = false;
+    given.offer = undefined;
+    given.said = sentences.confirm_later;
   }
   const newDevice = !core.limits.isKnown(row.device_id, account.id);
   const made = core.sessions.start({
@@ -235,11 +246,9 @@ export function proceed(core: Core, caller: Caller, u: Under): Answer {
   core.limits.markKnown(row.device_id, account.id);
   accounts.signedIn(db, account.id);
   activity.write(db, { account: account.id, kind: "signed-in", by: "user", session: made.id });
-  if (newDevice && !first && account.email)
-    core.outbox.queue({ letter: "new-device", to: account.email, data: { label: caller.label }, expiresAt: db.now() + 24 * 60 * 60_000 });
+  if (newDevice && !first) notice(core, caller, account, { letter: "new-device", data: { label: caller.label } });
   finish(core, u, "done");
-  // The confirmation mail goes by itself (R-NEW-1).
-  if (given.offer === "confirm_email" && given.tie) sendConfirm(core, caller, account.id, account.email!, made.id);
+  if (confirm) sendConfirm(core, caller, account.id, account.email!, made.id);
   return { done: { session: sessionAnswer(account, made.id, row.way, made, given) } };
 }
 
@@ -299,10 +308,20 @@ function sendCode(core: Core, caller: Caller, u: Under, email: string, purpose: 
 /** Null when a mail may go now, or what to answer. */
 export function mayMail(core: Core, caller: Caller, email: string): Answer | null {
   const account = accounts.byEmail(core.db, email);
-  const slow = core.limits.mail(email, from(core, caller, account?.id));
+  const slow = core.limits.mail(email, from(core, caller, account?.id), account?.confirmedAt !== null);
   if (slow) return limited(slow, "email");
   const daily = core.settings.mailsADay;
   return daily !== undefined && core.outbox.today() >= daily ? no("limit", sentences.mail_full, { also: "Use another way to sign in." }) : null;
+}
+
+/**
+ * A mail that tells the account's address of something done. To an address nobody confirmed it counts as a mail asked
+ * for (R-LIM-4 to R-LIM-6) and is left out over those numbers, since anybody can give an account such an address. What
+ * it tells of goes through either way, and it holds no code.
+ */
+export function notice(core: Core, caller: Caller, account: accounts.Account, mail: { letter: string; data?: Record<string, unknown> }): void {
+  if (!account.email || (account.confirmedAt === null && mayMail(core, caller, account.email))) return;
+  core.outbox.queue({ ...mail, to: account.email, expiresAt: core.db.now() + 24 * 60 * 60_000 });
 }
 
 export async function requestCode(
@@ -414,7 +433,15 @@ export async function password(
   const taken = core.limits.take("password", email, from(core, caller, account?.id));
   if ("limit" in taken) return limited(taken, "password");
   const kept = account && passwords.of(core.db, account.id);
-  if (!(await passwords.check(kept?.hash, body.password))) return no("wrong", sentences.wrong_password, { field: "password" });
+  let right: boolean;
+  try {
+    right = await passwords.check(kept?.hash, body.password, asker(caller, account?.id ?? accounts.normalEmail(email)));
+  } catch (error) {
+    // Nothing was checked, so it is no wrong try.
+    if (error instanceof passwords.Busy) taken.back();
+    throw error;
+  }
+  if (!right) return no("wrong", sentences.wrong_password, { field: "password" });
   taken.right();
   return core.db.tx(() => {
     // Read again: the password may have changed while it was being checked (R-SEC-5).
@@ -447,7 +474,7 @@ export async function signUp(
   const slow = core.limits.newAccount(from(core, caller, undefined));
   if (slow) return limited(slow);
   if (accounts.byEmail(core.db, body.email)) return refusal("taken", "email");
-  const hashed = await passwords.hash(body.password);
+  const hashed = await passwords.hash(body.password, asker(caller, accounts.normalEmail(body.email)));
   return core.db.tx(() => {
     const email = body.email.trim();
     const id = accounts.create(core.db, { email, app: caller.app.name, way: "password", name: body.name, source: cleanSource(core, body.source) });
@@ -455,10 +482,7 @@ export async function signUp(
     passwords.set(core.db, id, hashed, passwords.isCommon(body.password!));
     const u = begin(core, caller, { intent: "sign-up", way: "password", account: id });
     u.given = { password: true, common: false, offer: "confirm_email" };
-    const answer = proceed(core, caller, u);
-    // The confirmation mail goes by itself (R-NEW-1).
-    if ("done" in answer) sendConfirm(core, caller, id, email, (answer.done.session as { session: string }).session);
-    return answer;
+    return proceed(core, caller, u);
   });
 }
 
@@ -533,7 +557,7 @@ export async function newPassword(
     if (!body.password || !passwords.fits(body.password)) return no("invalid", sentences.password_long, { field: "password" });
     const found = warnings(undefined, body.password, body.accept);
     if (found.length) return { ask: "accept", warnings: found, signIn: body.signIn };
-    hashed = await passwords.hash(body.password);
+    hashed = await passwords.hash(body.password, asker(caller, before.row.account_id!));
   }
   return core.db.tx(() => {
     const u = find(core, caller, body.signIn);
@@ -543,7 +567,7 @@ export async function newPassword(
       passwords.set(core.db, account.id, hashed, passwords.isCommon(body.password!));
       if (u.row.intent === "reset") core.sessions.endAccount(account.id, "password-changed");
       core.limits.forget(account.id, u.row.device_id);
-      told(core, account, "password-changed");
+      told(core, caller, account, "password-changed");
     }
     u.given.newPassword = true;
     u.given.offer = undefined;
@@ -552,9 +576,9 @@ export async function newPassword(
 }
 
 /** A changed way in: an activity line and a mail that says where to secure the account (R-ACC-5). */
-function told(core: Core, account: accounts.Account, kind: "password-changed"): void {
+function told(core: Core, caller: Caller, account: accounts.Account, kind: "password-changed"): void {
   activity.write(core.db, { account: account.id, kind, by: "user" });
-  if (account.email) core.outbox.queue({ letter: kind, to: account.email, expiresAt: core.db.now() + 24 * 60 * 60_000 });
+  notice(core, caller, account, { letter: kind });
 }
 
 // --- the authenticator app (R-BACK-3) ---------------------------------------
@@ -726,7 +750,7 @@ export async function changePassword(core: Core, caller: Caller, body: { passwor
   if (!body.password || !passwords.fits(body.password)) return no("invalid", sentences.password_long, { field: "password" });
   const found = warnings(undefined, body.password, body.accept);
   if (found.length) return { ask: "accept", warnings: found };
-  const hashed = await passwords.hash(body.password);
+  const hashed = await passwords.hash(body.password, asker(caller, s.account));
   return core.db.tx(() => {
     const now = core.sessions.live(s.account, s.id);
     if (!now) return refusal("signed_out");
@@ -735,7 +759,7 @@ export async function changePassword(core: Core, caller: Caller, body: { passwor
     passwords.set(core.db, account.id, hashed, passwords.isCommon(body.password));
     core.sessions.endAccount(account.id, "password-changed");
     core.limits.forget(account.id, now.device);
-    told(core, account, "password-changed");
+    told(core, caller, account, "password-changed");
     // Every session ends, this one too, and this device gets a new one of the same sign-in.
     const made = core.sessions.start({
       account: account.id, app: caller.app.name, kind: kindOf(caller), device: caller.device, browser: now.browser ?? undefined,

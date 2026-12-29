@@ -23,6 +23,9 @@ export function world() {
 }
 export type World = ReturnType<typeof world>;
 
+/** Who asks for a password's work: an account and the network it comes from. */
+export const asker = (account = "usr_1", network = "10.0.0.1") => ({ account, networks: { own: network, wider: null } });
+
 export function account(w: World, email: string | null = "rita@company.com", confirmed = true): string {
   const id = w.db.newId("usr");
   w.db.tx(() => {

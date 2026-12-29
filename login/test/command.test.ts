@@ -9,7 +9,7 @@ import * as activity from "../activity";
 import * as passwords from "../passwords";
 import { sessions } from "../sessions";
 import { check, defaults, type Settings } from "../settings";
-import { day, world, type World } from "./support";
+import { day, world, type World, asker } from "./support";
 
 let w: World, said: string[], settings: Settings;
 beforeEach(() => {
@@ -30,7 +30,7 @@ const hooks = { sendMail: async () => {} };
 const run = (...args: string[]) => command(args, (line) => said.push(line), async () => ({ settings: check(settings, hooks), hooks }));
 const database = () => openDb(join(w.dir, "login.db"));
 
-const hash = await passwords.hash("12345678");
+const hash = await passwords.hash("12345678", asker());
 const rita = () => ({
   id: "usr_1", email: "rita@company.com", confirmed: true, name: "Rita", password: hash, source: { utm_source: "ad", app: "site", made: 1000 },
   sessions: [
@@ -70,7 +70,7 @@ describe("command", () => {
   test("import: passwords, deleted ids and running sessions are there; the answer file is the owner's alone", async () => {
     await run("import", file(rita(), tom, { id: "usr_3", deleted: true }));
     const db = database();
-    expect(await passwords.check(passwords.of(db, "usr_1")!.hash, "12345678")).toBe(true);
+    expect(await passwords.check(passwords.of(db, "usr_1")!.hash, "12345678", asker())).toBe(true);
     expect(passwords.of(db, "usr_1")!.common).toBeNull();
     expect(passwords.of(db, "usr_2")).toBeUndefined();
     expect(accounts.get(db, "usr_3")?.deletedAt).not.toBeNull();

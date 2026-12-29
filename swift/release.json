@@ -1,5 +1,9 @@
 {
- "version": "1.5.0",
+ "version": "1.5.1",
+ "security": {
+  "affected": "< 1.5.1",
+  "do": "Take 1.5.1 in: bun login/update.ts --propose"
+ },
  "releases": "https://github.com/gleb-nikitin/login/releases",
  "advisories": "https://github.com/gleb-nikitin/login/security/advisories",
  "files": {

@@ -13,7 +13,7 @@ import { forgetDevices } from "./limits";
 import { warnings } from "./hints";
 import { endByHand } from "./letters";
 import { voidAt, voidFor, voidOfSession } from "./mail-actions";
-import { endFor, fresh, mayMail } from "./sign-in";
+import { endFor, fresh, mayMail, notice } from "./sign-in";
 import { qrOf } from "./web/html";
 
 /** One change, in one transaction, by a session that still holds and has proved itself lately. */
@@ -28,9 +28,9 @@ export function change(core: Core, caller: Caller, make: (account: accounts.Acco
 }
 
 /** An activity line, and a mail that says where to secure the account. */
-export function told(core: Core, account: accounts.Account, kind: string, what: string): void {
+export function told(core: Core, caller: Caller, account: accounts.Account, kind: string, what: string): void {
   activity.write(core.db, { account: account.id, kind, by: "user" });
-  if (account.email) core.outbox.queue({ letter: "way-changed", to: account.email, data: { what }, expiresAt: core.db.now() + 24 * 60 * 60_000 });
+  notice(core, caller, account, { letter: "way-changed", data: { what } });
 }
 
 // --- the authenticator app (R-BACK-3) ----------------------------------------
@@ -54,7 +54,7 @@ export function startApp(core: Core, caller: Caller): Answer {
 export function confirmApp(core: Core, caller: Caller, body: { code: string }): Answer {
   return change(core, caller, (account) => {
     if (!authenticator.finish(core.db, core.keys, account.id, body.code)) return no("wrong", sentences.wrong_code, { field: "code" });
-    told(core, account, "app-added", "An authenticator app was added");
+    told(core, caller, account, "app-added", "An authenticator app was added");
     return { done: {} };
   });
 }
@@ -65,7 +65,7 @@ export function secondStep(core: Core, caller: Caller, body: { on: boolean }): A
     if (!app) return refusal("refused");
     if (app.secondStep !== body.on) {
       authenticator.setSecondStep(core.db, account.id, body.on);
-      told(core, account, body.on ? "second-step-on" : "second-step-off", `The second step was turned ${body.on ? "on" : "off"}`);
+      told(core, caller, account, body.on ? "second-step-on" : "second-step-off", `The second step was turned ${body.on ? "on" : "off"}`);
     }
     return { done: body.on ? { say: sentences.mailbox_still_opens } : {} };
   });
@@ -87,7 +87,7 @@ export function removeApp(core: Core, caller: Caller): Answer {
   return change(core, caller, (account) => {
     const kept = authenticator.of(core.db, account.id) ? needed(core, account, "app") : null;
     if (kept) return kept;
-    if (authenticator.of(core.db, account.id)) told(core, account, "app-removed", "The authenticator app was removed");
+    if (authenticator.of(core.db, account.id)) told(core, caller, account, "app-removed", "The authenticator app was removed");
     authenticator.remove(core.db, account.id);
     return { done: {} };
   });
@@ -118,7 +118,7 @@ export async function addPasskey(core: Core, caller: Caller, body: { credential:
   // Asked again after the check: a session that ended or switched in between stores nothing (R-SEC-5).
   return change(core, caller, (account, s) => {
     if (!passkeys.add(core.db, account.id, made, body.label?.trim() || s.label)) return no("invalid", sentences.passkey_failed);
-    told(core, account, "passkey-added", "A passkey was added");
+    told(core, caller, account, "passkey-added", "A passkey was added");
     return { done: {} };
   });
 }
@@ -129,7 +129,7 @@ export function removePasskey(core: Core, caller: Caller, body: { id: string }):
     const kept = needed(core, account, "passkey");
     if (kept) return kept;
     passkeys.removeOne(core.db, account.id, body.id);
-    told(core, account, "passkey-removed", "A passkey was removed");
+    told(core, caller, account, "passkey-removed", "A passkey was removed");
     return { done: {} };
   });
 }
@@ -260,7 +260,7 @@ export function secure(core: Core, caller: Caller): Answer {
     voidFor(core.db, account.id);
     // Without a confirmed address the password may be the only way in: it works until a new one is set.
     if (account.confirmedAt !== null) passwords.remove(core.db, account.id);
-    told(core, account, "secured", "Everything else was signed out");
+    told(core, caller, account, "secured", "Everything else was signed out");
     return view(core, caller);
   });
 }
@@ -270,7 +270,7 @@ export function close(core: Core, caller: Caller): Answer {
     if (accounts.onlyOperator(core.db, account.id)) return no("refused", sentences.last_operator);
     endFor(core.db, account.id);
     const deleteAt = accounts.close(core.db, account.id);
-    if (account.email) core.outbox.queue({ letter: "account-closed", to: account.email, data: { deleteAt }, expiresAt: core.db.now() + 24 * 60 * 60_000 });
+    notice(core, caller, account, { letter: "account-closed", data: { deleteAt } });
     return { done: { deleteAt, ...(endByHand(core, account.id) ? { say: sentences.apple_by_hand } : {}) } };
   });
 }

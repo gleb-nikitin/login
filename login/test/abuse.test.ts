@@ -410,3 +410,102 @@ describe("mail cannot be used up by strangers (R-LIM-5, R-LIM-12)", () => {
     expect((await probe()).no).toBe("limit");
   });
 });
+
+describe("right passwords keep nobody else out (R-LIM-13)", () => {
+  test("accounts of one's own, pressed from one address, leave room for others, and Busy is no wrong try", async () => {
+    const h = await open({ settings: { limits: { networkAccounts: 100, networkMails: 100 } } });
+    await account(h);
+    const theirs = Array.from({ length: 8 }, (_, i) => `their${i}@elsewhere.org`);
+    for (const [i, email] of theirs.entries()) await h.call("/api/sign-up", { email, password: PASSWORD }, { network: `192.0.2.${i + 10}` });
+    const press = Array.from({ length: 80 }, (_, i) =>
+      h.call("/api/sign-in/password", { email: theirs[i % 8]!, password: PASSWORD }, { network: i % 2 ? "203.0.113.1" : "203.0.113.2", device: `their${i % 8}` }));
+    const rita = await h.call("/api/sign-in/password", { email: "rita@company.com", password: PASSWORD }, { network: "198.51.100.9" });
+    expect(rita.done).toBeDefined();
+    const answers = await Promise.all(press);
+    expect(answers.filter((a) => a.say === "Busy. Try again in a moment.").length).toBeGreaterThan(0);
+    expect(count(h, "tries WHERE what IN ('wrong', 'password-row', 'password-hour')")).toBe(0);
+  }, 120_000);
+
+  test("Busy does not end the run of wrong passwords", async () => {
+    const h = await open();
+    await account(h);
+    const net = { network: "203.0.113.9", device: "stranger" };
+    const wrong = () => h.call("/api/sign-in/password", { email: "rita@company.com", password: "not it at all" }, net);
+    for (let i = 0; i < 4; i++) expect((await wrong()).no).toBe("wrong");
+    // Eight places of this network are taken while the next try for this address asks.
+    const others = Array.from({ length: 8 }, (_, i) => h.call("/api/sign-in/password", { email: `n${i}@elsewhere.org`, password: "not it at all" }, net));
+    expect((await wrong()).say).toBe("Busy. Try again in a moment.");
+    await Promise.all(others);
+    expect((await wrong()).no).toBe("wrong");
+    expect((await wrong()).no).toBe("limit");
+  }, 60_000);
+});
+
+describe("a sign-up's mail and an unconfirmed account's notices are counted (R-LIM-4 to R-LIM-6)", () => {
+  const net = (network: string, device = network) => ({ network, device });
+  const signUp = (h: Host, email: string, network = "203.0.113.9") => h.call("/api/sign-up", { email, password: PASSWORD }, net(network));
+  const sent = async (h: Host, to?: string) => {
+    for (let i = 0; i < 3; i++) await h.login.tick();
+    return h.mails.filter((m) => !to || m.to === to).length;
+  };
+
+  test("over a network's mails the account is made, the answer says the letter waits, and it can be sent later", async () => {
+    const h = await open({ settings: { limits: { networkMails: 2 } } });
+    for (const i of [0, 1]) expect((await signUp(h, `m${i}@elsewhere.org`)).done.session.offer).toBe("confirm_email");
+    const third = (await signUp(h, "new@elsewhere.org")).done.session;
+    expect(third).toMatchObject({ said: "We couldn’t send the confirmation mail now. Send it later from your account.", email_unconfirmed: "new@elsewhere.org" });
+    expect(third.offer).toBeUndefined();
+    expect(await sent(h)).toBe(2);
+    // Its own device counts by its network as long as nobody confirmed the address.
+    expect((await h.call("/api/account/confirm", {}, { ...net("203.0.113.9"), token: third.access })).no).toBe("limit");
+    h.at.now += 16 * minute;
+    const later = await h.call("/api/sign-in/password", { email: "new@elsewhere.org", password: PASSWORD }, net("198.51.100.2", "203.0.113.9"));
+    expect((await h.call("/api/account/confirm", {}, { ...net("198.51.100.2", "203.0.113.9"), token: later.done.session.access })).ask).toBe("code");
+    expect(await sent(h, "new@elsewhere.org")).toBe(1);
+  });
+
+  test("sign-ups with made-up addresses use no more of the company's day than one network may", async () => {
+    const h = await open({ settings: { mailsADay: 20, limits: { networkMailsPerDay: 3 } } });
+    for (let i = 0; i < 10; i++) expect((await signUp(h, `m${i}@elsewhere.org`)).done).toBeDefined();
+    expect(await sent(h)).toBe(3);
+    expect((await h.call("/api/sign-in/code", { email: "rita@company.com" }, net("198.51.100.2"))).ask).toBe("code");
+  });
+
+  test("a password changed again and again mails an unconfirmed address five times in a quarter, and no more of the day", async () => {
+    const h = await open({ settings: { mailsADay: 8 } });
+    const token = (await signUp(h, "victim@elsewhere.org")).done.session.access as string;
+    let as = token;
+    for (let i = 0; i < 12; i++) {
+      const changed = await h.call("/api/account/password", { password: `${PASSWORD} ${i}` }, { ...net("203.0.113.9"), token: as });
+      expect(changed.done).toBeDefined();
+      as = changed.done.session?.access ?? as;
+    }
+    // The confirmation, and five notices asked from the account's own device (R-LIM-4).
+    expect(await sent(h, "victim@elsewhere.org")).toBe(6);
+    expect((await h.call("/api/sign-in/code", { email: "rita@company.com" }, net("198.51.100.2"))).ask).toBe("code");
+  }, 60_000);
+
+  test("a confirmed address gets every notice", async () => {
+    const h = await open();
+    const made = await account(h);
+    let as = made.access;
+    for (let i = 0; i < 8; i++) {
+      const changed = await h.call("/api/account/password", { password: `${PASSWORD} ${i}` }, { token: as, network: "192.0.2.1" });
+      expect(changed.done).toBeDefined();
+      as = changed.done.session?.access ?? as;
+    }
+    await sent(h);
+    expect(h.mails.filter((m) => m.subject === "Password changed")).toHaveLength(8);
+  }, 60_000);
+});
+
+test("on the pages, a sign-up whose mail may not go lands on the account and says so (R-NEW-1)", async () => {
+  const w = await world({ home: "/", limits: { networkMails: 1 } });
+  await browser(w.sites).post(`${HOST}/sign-up`, { way: "password", email: "other@elsewhere.org", password: PASSWORD });
+  const b = browser(w.sites);
+  const to = (await w.signUp(b)).to!;
+  expect(to).toBe("/account");
+  expect((await b.send(`${HOST}${to}`)).text).toContain("Send it later from your account.");
+  const again = await b.post(`${HOST}/account/confirm`, { as: (w.login.who(w.request(HOST, b)) as { user: string }).user }, `${HOST}/account`);
+  expect((await b.send(`${HOST}${again.to}`)).text).toContain("Try again in");
+}, 60_000);

@@ -109,7 +109,7 @@ async function arrived(core: Core, caller: Caller, secret: string, name: Name, p
       signIn.finish(core, u, "done");
       if (tie && tie.account !== account.id) return no("taken", `That ${title[name]} account is connected to another account here.`);
       if (accounts.addTie(core.db, { provider: name, subject: profile.subject, account: account.id, email: profile.email, vouched: profile.vouched, revoke }))
-        told(core, account, "provider-added", `${title[name]} was connected`);
+        told(core, caller, account, "provider-added", `${title[name]} was connected`);
       return { done: { connected: name } };
     }
 
@@ -232,7 +232,7 @@ export function remove(core: Core, caller: Caller, body: { provider: string }): 
     // Without the secret file of before, Apple's token can't be opened, and only its user can end the permission.
     const unread = name === "apple" && endByHand(core, account.id);
     gone.forEach((t) => accounts.untie(core.db, t));
-    told(core, account, "provider-removed", `${title[name]} was removed`);
+    told(core, caller, account, "provider-removed", `${title[name]} was removed`);
     const vouches = gone.some((t) => signIn.vouchedFor({ provider: name, subject: t.subject, known: true, vouched: !!t.vouched, email: t.email ?? undefined }, account.email));
     const say = [
       vouches ? `${title[name]} connects again the next time you use it. A new email stops that.` : "",

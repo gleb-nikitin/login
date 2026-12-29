@@ -1,4 +1,5 @@
 // Every case of cases.json, played against a real login on a real database file.
+import { asker } from "./support";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -53,7 +54,7 @@ async function world(given: Case["given"]) {
   const db = openDb(join(settings.folder, "login.db"), clock.now);
   const keys = openKeys(secret), totps: Record<string, string> = {};
   for (const a of given.accounts ?? []) {
-    const hashed = a.password === undefined ? undefined : await passwords.hash(a.password);
+    const hashed = a.password === undefined ? undefined : await passwords.hash(a.password, asker());
     db.tx(() => {
       const id = accounts.create(db, { email: a.email, app: "phone", way: "password", confirmed: a.confirmed })!;
       if (hashed) passwords.set(db, id, hashed, passwords.isCommon(a.password!));

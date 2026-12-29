@@ -10,8 +10,8 @@ const minute = 60_000, quarter = 15 * minute, hour = 60 * minute, day = 24 * hou
 
 export type Secret = "password" | "code" | "app-only" | "second-step";
 export type Limited = { limit: "R-LIM-2" | "R-LIM-3" | "R-LIM-4" | "R-LIM-5" | "R-LIM-7" | "R-LIM-10"; waitMs: number };
-/** A try under way. It counts as wrong unless `right()` is called. */
-export type Ticket = { right: () => void };
+/** A try under way. It counts as wrong unless `right()` is called, or `back()` where nothing was checked. */
+export type Ticket = { right: () => void; back: () => void };
 export type From = { network: string; device: string; known: boolean };
 export type LimitBook = ReturnType<typeof limitBook>;
 
@@ -119,10 +119,15 @@ export function limitBook(db: Db, keys: Keys, limits: Limits, trustedNetworks: s
         if (!from.known) counts.push(...networks("wrong", from.network, limits.networkWrong, quarter, "R-LIM-5"));
         const rows = count(counts, net);
         if (!Array.isArray(rows)) return rows;
-        if (what === "password") add({ what: "password-row", subject: row, known: from.known, max: 0, window: 0, limit: "R-LIM-3" }, net);
+        const inRow = what === "password" ? add({ what: "password-row", subject: row, known: from.known, max: 0, window: 0, limit: "R-LIM-3" }, net) : null;
+        const remove = (ids: number[]) => {
+          for (const id of ids) db.run("DELETE FROM tries WHERE rowid = ?", id);
+        };
         return {
+          // This try alone: the run in a row stays as it was before it.
+          back: () => db.tx(() => remove(inRow === null ? rows : [...rows, inRow])),
           right: () => db.tx(() => {
-            for (const id of rows) db.run("DELETE FROM tries WHERE rowid = ?", id);
+            remove(rows);
             if (what === "password") db.run("DELETE FROM tries WHERE what = 'password-row' AND subject_digest = ?", row);
           }),
         };
@@ -130,7 +135,7 @@ export function limitBook(db: Db, keys: Keys, limits: Limits, trustedNetworks: s
     },
 
     /** One request for a mail to an address (R-LIM-4, R-LIM-5): counted and allowed, or refused. */
-    mail(address: string, from: From): Limited | null {
+    mail(address: string, from: From, confirmed = true): Limited | null {
       const net = digest(network(from.network));
       const email = digest(normalEmail(address));
       const to: Count = { what: "mail", subject: email, known: from.known, max: limits.mailsPerDay, window: day, limit: "R-LIM-4" };
@@ -138,7 +143,9 @@ export function limitBook(db: Db, keys: Keys, limits: Limits, trustedNetworks: s
         const soon = wait({ ...to, max: limits.mailsPerQuarter, window: quarter });
         if (soon > 0) return { limit: "R-LIM-4" as const, waitMs: soon };
         const counts = [to];
-        if (!from.known) {
+        // A device known only to an account whose address nobody confirmed is counted by its network like any other:
+        // anybody makes such an account.
+        if (!from.known || !confirmed) {
           if (!isTrusted(from.network)) {
             const waitMs = Math.max(0, ...networks("mail-network", from.network, limits.networkMailsPerDay, day, "R-LIM-5").map(wait));
             if (waitMs > 0) return { limit: "R-LIM-5" as const, waitMs };
