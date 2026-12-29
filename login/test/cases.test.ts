@@ -1,4 +1,4 @@
-// Every case of cases.json that is built, played against a real login on a real database file.
+// Every case of cases.json, played against a real login on a real database file.
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,16 +17,13 @@ import { passkeyDevice } from "./passkey-device";
 import { standIn } from "./provider-stand";
 import { challengeOf } from "../providers";
 
-/** The phases that are built. */
-const built = [1, 3, 4, 5];
-
 type Given = { email: string; password?: string; confirmed?: boolean; signedIn?: boolean; deleted?: boolean; apps?: string[]; authenticator?: boolean; secondStep?: boolean };
 type Step = {
   call?: string; body?: unknown; answer?: unknown; device?: string; network?: string; key?: string; auth?: string;
   version?: number | null; times?: number; origin?: string; save?: Record<string, string>; before?: Step; keep?: string; wait?: number;
   mails?: { to: string; count: number };
 };
-type Case = { id: string; phase: number; given: { accounts?: Given[]; apps?: string[]; settings?: Partial<Settings> }; steps: Step[] };
+type Case = { id: string; given: { accounts?: Given[]; apps?: string[]; settings?: Partial<Settings> }; steps: Step[] };
 
 const stand = standIn(), appReturn = "https://company.com/back", verifier = "v".repeat(43);
 const webKey = (name: string) => `${name}-`.padEnd(40, "k");
@@ -86,7 +83,7 @@ async function world(given: Case["given"]) {
 
 const codeOf = (letter: Letter) => letter.text.match(/Code: (\d+)\s(\d+)/)!.slice(1).join("");
 
-for (const c of (file.cases as unknown as Case[]).filter((c) => built.includes(c.phase))) {
+for (const c of file.cases as unknown as Case[]) {
   describe("case", () => {
     test(c.id, async () => {
       const w = await world(c.given);

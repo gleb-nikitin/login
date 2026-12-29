@@ -17,7 +17,9 @@ A hole in security is never a pull request: see `SECURITY.md`.
 
 ## Releases, for the maintainer
 
-`bun check.ts release <version>` writes `login/release.json` and `swift/release.json`; commit them, `bun run check`, then push a tag
+`bun check.ts release <version>` writes `login/release.json` and `swift/release.json` (a security fix adds
+`--security "<range of versions that have the hole>"`, with `--do "<what a project does>"` if taking the release is not all);
+commit them, `bun run check`, then push a tag
 `v<version>` whose message says what changed, whether it is a security fix, whom it concerns and what to do (`git tag -a`);
 GitHub publishes the release from it (`.github/workflows/release.yml`). Within version 1, calls,
 fields and tables are only added, so any release goes over any older one.

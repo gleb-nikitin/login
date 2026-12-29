@@ -13,7 +13,7 @@ Each project that copied `login/` runs `bun login/update.ts` every day. It turns
 ## For the maintainer: a security release
 
 1. Fix the hole and nothing else, with a test that fails without the fix.
-2. `bun check.ts release <next version>`, commit, `bun run check`.
+2. `bun check.ts release <next version> --security "< <next version>"`, commit, `bun run check`.
 3. Push a tag `v<version>` (`git tag -a`); GitHub publishes the release from it. The tag's message starts with `Security fix:` and says whom it concerns and what to do.
 4. Publish a security advisory: affected versions as a range such as `< 1.0.1`, the patched version `1.0.1`, and the
    settings it concerns. Lock the release (immutable releases, in the repository's settings).

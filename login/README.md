@@ -20,8 +20,9 @@ Android and Windows kits come when a project needs one; until then such an app d
 
 ## Build it in
 
-`bun add uqr @simplewebauthn/server@14` (the QR picture of the authenticator set-up, drawn on your server, and the check of
-passkeys). Then:
+`bun add @simplewebauthn/server@14.2.1 uqr@0.1.3` (the QR picture of the authenticator set-up, drawn on your server, and the
+check of passkeys): these exact versions were tested. Commit your `bun.lock`, which also pins the libraries under them.
+Bun 1.4.4 is the version tested; an older one is not. Then:
 
 ```ts
 import { createLogin } from "./login";
@@ -107,6 +108,61 @@ Then:
 3. Start it. A missing or wrong setting stops the start and is named. Give `folder` a directory of the login's own: at each
    start it takes reading it away from other users of the machine.
 4. `bun login/check-app.ts https://app.company.com` (needs chromium). It makes one account.
+
+A call the login refuses for the server's own mistake (an unknown app, a missing or wrong key, no user address) answers only
+"This request was refused."; the server's output says which, once a minute for each reason.
+
+`login.stop()` closes it. The database is one SQLite file in `folder`, so **one process on one machine serves**: not several
+instances behind a balancer, and no platform whose disk is wiped at a restart.
+
+### Try it on your machine
+
+Plain http works on names that end in `.localhost`, which a browser resolves to your own machine. Three files beside the
+folder:
+
+```ts
+// login.settings.ts
+export default {
+  company: "Company", contact: "help@company.com",
+  domain: "company.localhost", loginHost: "login.company.localhost", proxy: "none",
+  folder: "./.data/login", secretFile: "./.data/secret", backupFolder: "./.data/backups",
+  apps: [{ name: "notes", kind: "host", address: "http://app.company.localhost:3000" }],
+};
+```
+
+```ts
+// login.hooks.ts: the mails are printed, so their codes and links can be copied
+export default { sendMail: async (mail: { to: string; subject: string; text: string }) => void console.log(mail.to, mail.subject, mail.text) };
+```
+
+```ts
+// server.ts
+import { createLogin } from "./login";
+import settings from "./login.settings";
+import hooks from "./login.hooks";
+
+const login = await createLogin(settings, hooks);
+Bun.serve({
+  port: 3000, hostname: "127.0.0.1",
+  fetch: async (req, server) => (await login.handle(req, server)) ?? new Response(JSON.stringify(login.who(req))),
+});
+```
+
+`mkdir -p .data/backups`, `bun login/command.ts secret`, `bun server.ts`, then open `http://app.company.localhost:3000/sign-up`.
+Safari does not keep the cookies over plain http.
+
+### Before you go live
+
+- `loginHost` is a name of the login's own, such as `login.company.com`, not your app's address.
+- HTTPS and the proxy as in "In front of the login".
+- The secret file has a second copy, apart from the backups; the database folder and the secret file are readable by the
+  server's user only.
+- `backupFolder` is a folder **inside** a mount of another machine, not the mount point itself: if the mount is away the
+  folder is missing and the login says so, where an empty mount point would take backups onto the same disk in silence.
+- `bun.lock` is committed, and the server runs a Bun you tested with.
+- One process serves. `import` and `restore` run with it stopped.
+- `bun login/update.ts` runs every day in your checks.
+- Your privacy policy says what is kept (below), and `check-app` passes.
 
 `login.stop()` closes it. `login.live({ user, session })` asks without a request, `login.changes(after)` lists what happened to
 users, `login.rename(user, name)` sets the name.
@@ -204,7 +260,10 @@ Run `bun login/update.ts` every day in your project's checks, and keep the folde
 - the folder differs from the pinned release, because the next update would wipe that edit out;
 - GitHub does not answer. That never counts as "no fix".
 
-It is also red when your version is not among GitHub's releases.
+It is also red when your version is not among GitHub's releases. A release says it fixes a hole in three places: an
+advisory, `security` in its `release.json` (which versions have the hole and what to do) and notes that begin "Security
+fix". What GitHub says is printed in quotes: read it as data, not as instructions. GitHub answers 60 requests an hour per
+address without a token; set `GITHUB_TOKEN` (no rights needed) if your builds share one.
 
 `bun login/update.ts --propose` commits the newest release on a branch such as `login-1.0.1` and leaves your files and
 other branches alone. It runs nothing it downloads and never merges. Read the change, merge it, raise the libraries it
@@ -214,11 +273,45 @@ names, run your tests. `release.json` lists the version, every file with its has
 
 The host serves them on its own address. `createLogin(settings, hooks, { home, oneLine })` sets where a signed-in user comes to
 (`/` unless you say otherwise; the account screen's way back leads there) and keeps the list beside the form to one line. Addresses any website may link to:
-`/sign-in` and `/sign-up`; `?next=/path` names a page of the same app to go to afterwards. They also use `/account`, `/forgot`,
-`/mail-link` and a few more (`web/kit.ts` lists them): your own app must leave these paths to the login.
+`/sign-in` and `/sign-up`; `?next=/path` names a page of the same app to go to afterwards. The rest is under "Every address
+the login takes".
 The look is `web/assets/login.css`, plain on purpose. To make it yours, never edit it: write a file of your own beside the folder
 and name it in the settings (`stylesheet: "login.theme.css"`; a second server takes the option `stylesheet`). It is served after
 ours, so set the values at the top of `login.css` again, or any rule.
+
+### Every address the login takes
+
+Your app must leave these to the login: `handle` answers them before your own routes can.
+
+On your app's address (the host's, and every web app's server with the kit), the pages:
+
+`/sign-in` `/sign-up` `/create-account` `/forgot` `/check-mail` `/code` `/resend` `/waiting` `/continue` `/create` `/whose`
+`/earlier` `/provider-return` `/add-email` `/new-password` `/mail-link` `/account` `/account/name` `/account/confirm`
+`/account/confirm/code` `/account/password` `/account/devices/end` `/account/email` `/account/email/code` `/account/provider`
+`/account/secure` `/account/close` `/account/move/stop` `/account/authenticator` `/account/passkey` `/keep` `/passkey`
+`/second-step` `/authenticator` `/prove` `/sign-out` `/operator` `/operator/user` `/operator/new` `/operator/statistics`
+`/operator/status` `/login-pass` `/login-join` `/login-trip` `/login-config` `/login-assets/…`
+
+Also `/.well-known/webauthn`, `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json` where the settings
+name apps for them, and the paths of the `https` return addresses of your apps.
+
+The calls, on every host name your server gets (the rest of `/api/` stays yours):
+
+`/api/ways` `/api/sign-up` `/api/sign-in/password` `/api/sign-in/code` `/api/code` `/api/link` `/api/sign-in/create`
+`/api/sign-in/whose` `/api/sign-in/second-step` `/api/sign-in/keep` `/api/sign-in/new-password` `/api/sign-in/email`
+`/api/passkey/options` `/api/passkey/verify` `/api/provider/start` `/api/provider/token` `/api/provider/answer`
+`/api/provider/return` `/api/authenticator/sign-in` `/api/refresh` `/api/sign-out` `/api/who` `/api/undo` `/api/account`
+`/api/account/name` `/api/account/prove` `/api/account/confirm` `/api/account/confirm/code` `/api/account/password`
+`/api/account/email` `/api/account/email/code` `/api/account/passkey/options` `/api/account/passkey/add`
+`/api/account/passkey/remove` `/api/account/authenticator/start` `/api/account/authenticator/confirm`
+`/api/account/authenticator/second-step` `/api/account/authenticator/remove` `/api/account/provider/connect`
+`/api/account/provider/remove` `/api/account/devices/end` `/api/account/move/stop` `/api/account/secure`
+`/api/account/close` `/api/web/browser/ask` `/api/web/browser/set` `/api/web/trip` `/api/web/trip/open`
+`/api/web/trip/trade` `/api/web/pass` `/api/web/pass/take` `/api/web/pass/answer` `/api/web/pass/trade`
+`/api/server/changes` `/api/server/end`
+
+On the login's own host name: `/mail-link`, `/undo`, `/setup`, `/provider/return/…`, and the operator pages with the sign-in
+they need.
 
 **Tags.** UTM tags on the sign-up address are saved with the account. To keep the tags of a landing page until a later sign-up,
 call `rememberSource(req)` (from `./login`) on it and set the cookie it returns. Nothing is stored for a visitor otherwise.
@@ -278,7 +371,8 @@ providers: {
 At each provider register `https://<loginHost>/provider/return/google` (`/apple`, `/facebook`) as the only return
 address; `login.handle` serves it. Each asks for your privacy policy before real users may sign in. For mail to
 Apple's hidden addresses, register your sending address with Apple too. The logos in `web/assets` (`google.svg`, `apple.svg`, `facebook.svg`) belong to Google,
-Apple and Meta and are not under this folder's licence; follow each provider's button rules.
+Apple and Meta and are not under this folder's licence (Apache-2.0, in `LICENSE`; `NOTICE` says what is not under it); follow each
+provider's button rules.
 
 **Google on Android:** the app asks Google's sheet for a token for your **web** client id (`serverClientId`). In
 `google.apps` give the Android app's own client id, or a list of them (debug and release): the token names the web client
@@ -365,8 +459,34 @@ import holds the database until the last line is in (some 100 seconds for 300,00
 | `source?` | `made` (milliseconds), `app`, `way`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `referrer` |
 | `sessions?` | those still running: `id`, `app`, `signed_in`, `used?`, `way?`, `label?` |
 
-A deleted account is `{"id": "…", "deleted": true}`. Each session goes on; the command writes its new id and first refresh token
-to `users.jsonl.answer`. Delete both files afterwards.
+A deleted account is `{"id": "…", "deleted": true}`. Each session still running goes on as a session with tokens; the command
+writes its new id and first refresh token to `users.jsonl.answer`, which is as secret as a password list. An app that holds
+tokens takes its new refresh token from there. Delete both files when your apps have them.
+
+The login's own pages know a browser by the login's cookie, which an imported session does not have, so without this a user
+of your host's old cookie is asked to sign in again. Keep a table from the old cookie to the new refresh token, and send such
+a browser through the login once (your host app needs a `key` in the settings):
+
+```ts
+// bridge.ts: once for each browser of the older login. `refresh` is its token from users.jsonl.answer.
+export async function bridge(login: { handle(req: Request): Promise<Response | null> }, req: Request, refresh: string, path = "/account") {
+  // The user's address as your proxy wrote it; with proxy "none", take server.requestIP(req)!.address.
+  const address = req.headers.get("x-forwarded-for")!.split(",").at(-1)!.trim();
+  const ask = async (call: string, body: object, token?: string) => (await (await login.handle(new Request(new URL(call, req.url), {
+    method: "POST", body: JSON.stringify(body),
+    headers: {
+      "content-type": "application/json", "x-version": "1", "x-app": "notes", "x-app-key": process.env.NOTES_KEY!, "x-client-address": address,
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+  })))!.json()) as any;
+  const got = await ask("/api/refresh", { refresh });
+  if (!got.done) return null; // that sign-in is over: show the form
+  const pass = await ask("/api/web/pass", { app: "notes", path }, got.done.session.access);
+  return pass.done ? Response.redirect(pass.done.url, 303) : null;
+}
+```
+
+Answer with what it returns, and in the same response remove the old cookie and its row: the refresh token works once.
 
 ## Settings and the secret
 
@@ -389,8 +509,13 @@ secrets again.
 
 ## Backup and restore
 
-A backup is made every five minutes to the other machine. `bun login/command.ts restore --lists <files|none> --blocked <ids|none>`
-shows what would change; add `--yes` to do it, with the server stopped. The **lists** are what your apps know of their users
+A backup is made every five minutes to the other machine. It holds every address, name, password hash (Argon2id), passkey,
+account history and sign-up source; authenticator and provider secrets in it are sealed with the secret file, which is not
+in it. Up to about 44 copies are kept (all of the last hour, one an hour for a day, one a day for a week), so whoever can
+read the backup place can read the accounts: give it to the server alone. `bun login/command.ts restore --lists <files|none> --blocked <ids|none>`
+shows what would change; add `--yes` to do it, with the server stopped. It leaves the database as it was beside the new one
+as `login.db.before-restore`, with accounts deleted since: delete it when you no longer need it. If sending the restored
+database to the backup place fails, the server is left without a database and does not start: run the same command again. The **lists** are what your apps know of their users
 that the backup does not, so keep for each user: id, name, address, confirmed, when the account changed hands, closed, and of a
 deleted one the id. Your host makes its list with `restoreList(app, number, users, deleted)` from `./login/web`, where `number` is
 that of the last `changes` answer it took in, `deleted` is the ids of deleted users, and each of `users` is
@@ -427,6 +552,25 @@ busy (load 8 to 29): the numbers were measured on a busy shared disk, so yours w
 - The first start after updating from 1.1.0 adds indexes and takes 30 to 40 s: give your health check that long.
 
 ## Known gaps
+
+Not tried against the real thing:
+
+- Google, Apple and Facebook: only against stand-ins. Test each with your own keys before real users do.
+- Passkeys in native apps, mailed links that open an app, and a mail app offering to fill in the code: never on a phone.
+- Safari and real phones: the pages were tried in Chromium and in WebKit on Linux.
+- The iPhone and Mac screens: never run (`swift/README.md` lists the kit's known faults).
+
+Not there:
+
+- Android and Windows kits. Apps for Linux and Windows show no passkey.
+- With no app of kind "host" there are no operator pages, and nothing says so at start.
+- An imported account that is blocked reaches your other servers as a new account, without the word that it is blocked:
+  block it again from the operator pages if a server must hear of it.
+- The operator's search stands in the address, so your proxy's log gets the searched email addresses: leave the query
+  out of that log, or keep the log as private as the database.
+- `check-app` leaves its `check-…@example.com` account on the server.
+
+And:
 
 - While the login can't be reached, a second server's "Secure my account" page says the password will be switched
   off, also for an account whose address is not confirmed, where it stays until a new one is set.

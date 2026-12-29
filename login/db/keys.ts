@@ -1,6 +1,6 @@
 // The secret file and what it does: keyed digests, encryption and random tokens (R-SEC-4).
 import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from "node:crypto";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 
 export type Keys = ReturnType<typeof openKeys>;
 
@@ -12,6 +12,7 @@ export function makeSecretFile(path: string): void {
 }
 
 export function openKeys(path: string) {
+  if (!existsSync(path)) throw new Error(`The setting secretFile names ${path}, which isn't there. For a new login, make it: bun login/command.ts secret. Else put the old file back.`);
   if (statSync(path).mode & 0o077) throw new Error(`The secret file ${path} is readable by others: chmod 600 it.`);
   const file = JSON.parse(readFileSync(path, "utf8")) as { version?: number; key?: string };
   const master = Buffer.from(file.key ?? "", "base64url");

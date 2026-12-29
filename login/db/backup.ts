@@ -110,7 +110,7 @@ export async function refusal(store: Backups, database: { number: number; marked
   try {
     newest = ours(await store.list())[0];
   } catch {
-    return database ? null : "There is no database, and the backups cannot be reached to tell whether there should be one.";
+    return database ? null : "There is no database, and the backups cannot be reached to tell whether there should be one. Check the setting backupFolder (the folder must be there; for a mount, it must be mounted) or your hook `backups`.";
   }
   if (!newest) return null;
   if (!database) return `There is no database, but there are backups. ${restore}`;

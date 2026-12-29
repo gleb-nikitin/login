@@ -196,7 +196,10 @@ export function api(core: Core, log: Log) {
     const started = performance.now(), requestId = core.db.newId("req");
     let appName = "", fault: ReturnType<typeof failed>["fault"], given: Answer;
     const from = addressOf(core.settings.proxy, req, server);
-    if (from === null) return new Response(JSON.stringify(refusal("refused")), { status: 403, headers });
+    if (from === null) {
+      sayRefused(requestId, `no usable address: the setting proxy is "${core.settings.proxy}"`);
+      return new Response(JSON.stringify(refusal("refused")), { status: 403, headers });
+    }
     const cookie = parseCookies(req)[browser.COOKIE];
     const full = flood(from, "login", path, headers, web.accountIn(core, cookie));
     if (full) return new Response(JSON.stringify(full), { status: 429, headers });
@@ -209,7 +212,10 @@ export function api(core: Core, log: Log) {
         else {
           const app = call.from === "app" ? web.webApp(core, body.app) : undefined;
           const allowed = call.from === "app" ? !!app && web.originOf(app) === origin : origin === loginOrigin(core);
-          if (!allowed) given = refusal("refused");
+          if (!allowed) {
+            sayRefused(requestId, `${path} from an origin that is not ${call.from === "app" ? "that web app's address" : "the login's"}`);
+            given = refusal("refused");
+          }
           else {
             const { app: about, ...answered } = call.run(core, page, body);
             appName = app?.name ?? about ?? "login";
@@ -223,6 +229,17 @@ export function api(core: Core, log: Log) {
     record(appName, path, given, started, fault);
     if (page.setCookie) headers.set("set-cookie", `${browser.COOKIE}=${page.setCookie}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${browser.cookieLife}`);
     return new Response(JSON.stringify("no" in given ? { ...given, request: requestId } : given), { status: "no" in given ? status[given.no] ?? 400 : 200, headers });
+  }
+
+  const said = new Map<string, number>();
+  /**
+   * A refusal reads the same to a caller whatever is wrong, so the server's output says which it was: each reason once a
+   * minute, however often somebody runs into it. The reasons name settings and apps, never what a caller sent.
+   */
+  function sayRefused(requestId: string, why: string): void {
+    if (core.db.now() - (said.get(why) ?? -60_000) < 60_000) return;
+    said.set(why, core.db.now());
+    console.warn(`Request ${requestId} refused: ${why}.`);
   }
 
   /** The login's own pages and the host's forms: the same call without the network, and a session they start holds a cookie. */
@@ -247,6 +264,7 @@ export function api(core: Core, log: Log) {
     const started = performance.now(), requestId = core.db.newId("req");
     const headers = new Headers({ "cache-control": "no-store", "referrer-policy": "no-referrer", "content-type": "application/json" });
     let appName = "", name = path, fault: ReturnType<typeof failed>["fault"];
+    const refused = (why: string) => (sayRefused(requestId, why), send(refusal("refused")));
     const send = (given: Answer): Response => {
       record(appName, name, given, started, fault);
       const body = "no" in given ? { ...given, request: requestId } : given;
@@ -255,17 +273,19 @@ export function api(core: Core, log: Log) {
     try {
       if (req.method !== "POST" || !req.headers.get("content-type")?.startsWith("application/json")) return send(refusal("invalid"));
       const app = core.settings.apps.find((a) => a.name === req.headers.get("x-app"));
-      if (!app) return send(refusal("refused"));
+      if (!app) return refused("x-app names no app of the settings");
       appName = app.name;
       const key = req.headers.get("x-app-key");
       const serves = app.kind === "web" || app.kind === "host";
       const withKey = key !== null && serves && !!app.key && sameKey(key, app.key);
-      if ((key !== null && !withKey) || (call.needs === "key" && !withKey)) return send(refusal("refused"));
+      if ((key !== null && !withKey) || (call.needs === "key" && !withKey))
+        return refused(key === null ? `${path} needs x-app-key` : `x-app-key is not the key of ${app.name}`);
       // A web app on another server speaks for its users: it gives their address, believed only with its key. Its own
       // is never counted. Everyone else comes through your proxy, or straight (R-APP-7).
       const network = withKey ? address(req.headers.get("x-client-address")) : addressOf(core.settings.proxy, req, from);
-      if (withKey ? (call.mails || call.counts) && !network : network === null) return send(refusal("refused"));
-      if (serves && call.mails && !withKey) return send(refusal("refused"));
+      if (withKey ? (call.mails || call.counts) && !network : network === null)
+        return refused(withKey ? "no usable address in x-client-address" : `no usable address: the setting proxy is "${core.settings.proxy}"`);
+      if (serves && call.mails && !withKey) return refused(`a call of a web app or host that sends mail needs x-app-key (${app.name})`);
 
       const body: unknown = await readJson(req);
       if (!fits(body, document.paths[path]!.post.requestBody.content["application/json"].schema)) return send(refusal("invalid"));

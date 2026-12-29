@@ -2,7 +2,7 @@
 
 Sign-up, sign-in, recovery and the account screen inside your app, in SwiftUI. Your app shows its own screens and talks
 to the login on your server; a browser opens only for Google and Facebook. Copy this folder into your project; do not
-edit it. iOS 17 and macOS 14 or later, Swift 6. No third-party library.
+edit it. iOS 17 and macOS 14 or later, Swift 6. No third-party library. Apache-2.0 (`LICENSE`); `NOTICE` says what is not under it.
 
 ## What has been tried, and what has not
 

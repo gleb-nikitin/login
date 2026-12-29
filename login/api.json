@@ -19,7 +19,6 @@
      "Get in"
     ],
     "summary": "Which ways to show on a form, whether new accounts are open, and the hints.",
-    "x-phase": 1,
     "x-rules": [
      "R-IN-4",
      "R-IN-7"
@@ -119,7 +118,6 @@
      "Get in"
     ],
     "summary": "Makes an account with an email and a password, or with a mailed code if the password is left out.",
-    "x-phase": 1,
     "x-rules": [
      "R-IN-4",
      "R-IN-7",
@@ -284,7 +282,6 @@
      "Get in"
     ],
     "summary": "Signs in with a password, or proves the password inside a sign-in under way.",
-    "x-phase": 1,
     "x-rules": [
      "R-IN-1",
      "R-IN-2",
@@ -460,7 +457,6 @@
      "Get in"
     ],
     "summary": "Sends a mail with a code and a link, for signing in, signing up or a forgotten password; with signIn, sends it again.",
-    "x-phase": 1,
     "x-rules": [
      "R-IN-3",
      "R-MAIL-1",
@@ -594,7 +590,6 @@
      "Get in"
     ],
     "summary": "Takes the code the user typed.",
-    "x-phase": 1,
     "x-rules": [
      "R-MAIL-2",
      "R-MAIL-5",
@@ -764,7 +759,6 @@
      "Get in"
     ],
     "summary": "Takes a mailed link: with the sign-in or session that asked for it, it goes on; from anywhere else it answers the code to type there. A link that confirms an address or proves a new one was asked for by a session: hand it in with that session's access token and it answers done.",
-    "x-phase": 1,
     "x-rules": [
      "R-MAIL-2",
      "R-MAIL-3"
@@ -966,7 +960,6 @@
      "Get in"
     ],
     "summary": "Creates the account after its code showed there is none yet.",
-    "x-phase": 1,
     "x-rules": [
      "R-IN-3"
     ],
@@ -1089,7 +1082,6 @@
      "Get in"
     ],
     "summary": "On an account nobody confirmed: \"It was me\" or \"It was someone else\".",
-    "x-phase": 1,
     "x-rules": [
      "R-NEW-3"
     ],
@@ -1214,7 +1206,6 @@
      "Get in"
     ],
     "summary": "Takes the code of an authenticator app as the second step.",
-    "x-phase": 4,
     "x-rules": [
      "R-IN-2",
      "R-BACK-3",
@@ -1374,7 +1365,6 @@
      "Get in"
     ],
     "summary": "Answers \"Keep my account?\" for a closed account.",
-    "x-phase": 4,
     "x-rules": [
      "R-ACC-6"
     ],
@@ -1515,7 +1505,6 @@
      "Get in"
     ],
     "summary": "Sets the password at the end of a reset or a clean start; skip leaves a clean start without one.",
-    "x-phase": 1,
     "x-rules": [
      "R-SES-3",
      "R-NEW-3",
@@ -1675,7 +1664,6 @@
      "Get in"
     ],
     "summary": "Begins a passkey sign-in.",
-    "x-phase": 4,
     "x-rules": [
      "R-IN-2"
     ],
@@ -1766,7 +1754,6 @@
      "Get in"
     ],
     "summary": "Takes what the passkey signed.",
-    "x-phase": 4,
     "x-rules": [
      "R-IN-2"
     ],
@@ -1934,7 +1921,6 @@
      "Get in"
     ],
     "summary": "Begins a provider sign-in: a nonce for the system's own sheet, or an address for the system browser.",
-    "x-phase": 5,
     "x-rules": [
      "R-IN-6"
     ],
@@ -2054,7 +2040,6 @@
      "Get in"
     ],
     "summary": "Takes the signed token of the system's own Google or Apple sheet.",
-    "x-phase": 5,
     "x-rules": [
      "R-IN-5",
      "R-IN-6"
@@ -2249,7 +2234,6 @@
      "Get in"
     ],
     "summary": "The login's own page hands in what the provider sent the browser back with.",
-    "x-phase": 5,
     "x-rules": [
      "R-IN-6",
      "R-SEC-3"
@@ -2336,7 +2320,6 @@
      "Get in"
     ],
     "summary": "The app trades the code it got back for the sign-in's outcome.",
-    "x-phase": 5,
     "x-rules": [
      "R-IN-6"
     ],
@@ -2528,7 +2511,6 @@
      "Get in"
     ],
     "summary": "Before a provider makes a new account: an email as a second way in, which may be skipped.",
-    "x-phase": 5,
     "x-rules": [
      "R-NEW-4"
     ],
@@ -2687,7 +2669,6 @@
      "Get in"
     ],
     "summary": "The way back with an authenticator app alone: the address and one code.",
-    "x-phase": 4,
     "x-rules": [
      "R-BACK-3",
      "R-LIM-7",
@@ -2814,7 +2795,6 @@
      "Stay in"
     ],
     "summary": "Trades the refresh token for new tokens; the same one again within a minute gets the same answer.",
-    "x-phase": 1,
     "x-rules": [
      "R-SES-2",
      "R-SES-4"
@@ -2898,7 +2878,6 @@
      "Stay in"
     ],
     "summary": "Ends this session, or everything of the account; repeating it changes nothing.",
-    "x-phase": 1,
     "x-rules": [
      "R-SES-3",
      "R-SES-7"
@@ -2983,7 +2962,6 @@
      "Stay in"
     ],
     "summary": "Who an access token belongs to, asked by another server of the company with its key.",
-    "x-phase": 1,
     "x-rules": [
      "R-APP-2",
      "R-SES-5"
@@ -3120,7 +3098,6 @@
      "Account"
     ],
     "summary": "Everything the account screen shows.",
-    "x-phase": 1,
     "x-rules": [
      "R-APP-2",
      "R-BACK-2",
@@ -3204,7 +3181,6 @@
      "Account"
     ],
     "summary": "Sets the user's name, one for all apps.",
-    "x-phase": 1,
     "x-rules": [
      "R-ACC-7"
     ],
@@ -3287,7 +3263,6 @@
      "Account"
     ],
     "summary": "Begins a fresh proof: the sign-in calls then finish it inside this session.",
-    "x-phase": 1,
     "x-rules": [
      "R-ACC-1"
     ],
@@ -3377,7 +3352,6 @@
      "Account"
     ],
     "summary": "Sends the mail that confirms the address.",
-    "x-phase": 1,
     "x-rules": [
      "R-NEW-1",
      "R-MAIL-1"
@@ -3463,7 +3437,6 @@
      "Account"
     ],
     "summary": "Takes the confirmation code typed inside the account.",
-    "x-phase": 1,
     "x-rules": [
      "R-NEW-2",
      "R-NEW-3"
@@ -3550,7 +3523,6 @@
      "Account"
     ],
     "summary": "Sets or changes the password. Every session of the account ends, this one too, and the answer gives this device a new one.",
-    "x-phase": 1,
     "x-rules": [
      "R-SES-3",
      "R-ACC-1"
@@ -3683,7 +3655,6 @@
      "Account"
     ],
     "summary": "Asks for a new address, which replaces the old one once proved.",
-    "x-phase": 4,
     "x-rules": [
      "R-ACC-2"
     ],
@@ -3829,7 +3800,6 @@
      "Account"
     ],
     "summary": "Takes the code mailed to the new address.",
-    "x-phase": 4,
     "x-rules": [
      "R-ACC-2"
     ],
@@ -3916,7 +3886,6 @@
      "Account"
     ],
     "summary": "Puts the old address back, from the page its notice links to.",
-    "x-phase": 4,
     "x-rules": [
      "R-ACC-2",
      "R-LIM-9"
@@ -3993,7 +3962,6 @@
      "Account"
     ],
     "summary": "Begins adding a passkey.",
-    "x-phase": 4,
     "x-rules": [
      "R-ACC-1",
      "R-SEC-6"
@@ -4086,7 +4054,6 @@
      "Account"
     ],
     "summary": "Stores the passkey just made.",
-    "x-phase": 4,
     "x-rules": [
      "R-ACC-1"
     ],
@@ -4181,7 +4148,6 @@
      "Account"
     ],
     "summary": "Removes a passkey.",
-    "x-phase": 4,
     "x-rules": [
      "R-ACC-3",
      "R-SEC-6"
@@ -4276,7 +4242,6 @@
      "Account"
     ],
     "summary": "Shows the secret to put into an authenticator app.",
-    "x-phase": 4,
     "x-rules": [
      "R-BACK-3"
     ],
@@ -4381,7 +4346,6 @@
      "Account"
     ],
     "summary": "Turns the app on with its first right code.",
-    "x-phase": 4,
     "x-rules": [
      "R-BACK-3"
     ],
@@ -4475,7 +4439,6 @@
      "Account"
     ],
     "summary": "Turns the second step on or off.",
-    "x-phase": 4,
     "x-rules": [
      "R-IN-2"
     ],
@@ -4571,7 +4534,6 @@
      "Account"
     ],
     "summary": "Removes the app; the second step goes with it.",
-    "x-phase": 4,
     "x-rules": [
      "R-BACK-3",
      "R-SEC-6"
@@ -4659,7 +4621,6 @@
      "Account"
     ],
     "summary": "Begins tying a provider account to this account. /api/provider/token or /api/provider/return then finishes it, with the same access token.",
-    "x-phase": 5,
     "x-rules": [
      "R-IN-5",
      "R-IN-6"
@@ -4791,7 +4752,6 @@
      "Account"
     ],
     "summary": "Unties a provider account.",
-    "x-phase": 5,
     "x-rules": [
      "R-ACC-3",
      "R-IN-5"
@@ -4889,7 +4849,6 @@
      "Account"
     ],
     "summary": "Signs out one line of the device list.",
-    "x-phase": 1,
     "x-rules": [
      "R-SES-3"
     ],
@@ -4971,7 +4930,6 @@
      "Account"
     ],
     "summary": "Stops the move to another address that an operator began, and shows the account.",
-    "x-phase": 4,
     "x-rules": [
      "R-BACK-4",
      "R-ACC-1"
@@ -5064,7 +5022,6 @@
      "Account"
     ],
     "summary": "\"Secure my account\": ends every other session and switches the password off (without a confirmed address it stays until a new one is set), then lists the ways in.",
-    "x-phase": 4,
     "x-rules": [
      "R-ACC-1",
      "R-ACC-4"
@@ -5157,7 +5114,6 @@
      "Account"
     ],
     "summary": "Closes the account; it is deleted after seven days unless taken back.",
-    "x-phase": 4,
     "x-rules": [
      "R-ACC-6"
     ],
@@ -5253,7 +5209,6 @@
      "Web"
     ],
     "summary": "A web app's page asks in the background who is signed in in this browser. Sent with the login's cookie from the app's exact origin.",
-    "x-phase": 3,
     "x-rules": [
      "R-WEB-1",
      "R-WEB-2",
@@ -5398,7 +5353,6 @@
      "Web"
     ],
     "summary": "The page tells the login which account is now signed in in this browser.",
-    "x-phase": 3,
     "x-rules": [
      "R-WEB-1",
      "R-SEC-3"
@@ -5477,7 +5431,6 @@
      "Web"
     ],
     "summary": "A web app's server asks for a redirect address at the login, for another listed domain.",
-    "x-phase": 3,
     "x-rules": [
      "R-WEB-1"
     ],
@@ -5581,7 +5534,6 @@
      "Web"
     ],
     "summary": "The login's page, opened by that address, sends this by script.",
-    "x-phase": 3,
     "x-rules": [
      "R-WEB-1",
      "R-WEB-2",
@@ -5700,7 +5652,6 @@
      "Web"
     ],
     "summary": "The app's server trades the code it got back.",
-    "x-phase": 3,
     "x-rules": [
      "R-WEB-1"
     ],
@@ -5816,7 +5767,6 @@
      "Web"
     ],
     "summary": "A signed-in app asks for a pass that opens a web app.",
-    "x-phase": 3,
     "x-rules": [
      "R-WEB-2"
     ],
@@ -5914,7 +5864,6 @@
      "Web"
     ],
     "summary": "The web app's page takes the pass, through its server.",
-    "x-phase": 3,
     "x-rules": [
      "R-WEB-2"
     ],
@@ -6038,7 +5987,6 @@
      "Web"
     ],
     "summary": "\"Switch\" or \"Stay\".",
-    "x-phase": 3,
     "x-rules": [
      "R-WEB-2"
     ],
@@ -6151,7 +6099,6 @@
      "Web"
     ],
     "summary": "The web app's server trades a taken pass for a session of its own.",
-    "x-phase": 3,
     "x-rules": [
      "R-WEB-2"
     ],
@@ -6239,7 +6186,6 @@
      "A server elsewhere"
     ],
     "summary": "Everything after a number that a server's users went through, and which sessions it used since last asking.",
-    "x-phase": 1,
     "x-rules": [
      "R-APP-3",
      "R-SES-5"
@@ -6375,7 +6321,6 @@
      "A server elsewhere"
     ],
     "summary": "A web app's server ends sessions of its own app.",
-    "x-phase": 1,
     "x-rules": [
      "R-APP-4"
     ],

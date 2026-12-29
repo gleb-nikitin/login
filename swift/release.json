@@ -1,10 +1,12 @@
 {
- "version": "1.4.0",
+ "version": "1.5.0",
  "releases": "https://github.com/gleb-nikitin/login/releases",
  "advisories": "https://github.com/gleb-nikitin/login/security/advisories",
  "files": {
+  "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+  "NOTICE": "9391260891d5af34b6a8d029b6763044adef511c448ce940c15d15842460ab55",
   "Package.swift": "6f98a9a07bc84b12040994d02eb87a0e522c9e97fbeae3b35a5942e0d51fbd03",
-  "README.md": "13525176e379fd6384e809639fd34c6a7b11ae6ec771da508c3797c867687131",
+  "README.md": "b758654db8c3288e87aa8d1def6cc4b7b12f4e98b2e4439b838b13bdfe897639",
   "Sources/LoginKit/AccountModel.swift": "750e421bd4587494d4c40bf7be26fa3e7f90423e08e6c449ce56be21a7fdfd5d",
   "Sources/LoginKit/Answer.swift": "941ead50ddbf70c9827dcf1bf99157b7bf5f03be25c84a23b81ab3d800bac7ea",
   "Sources/LoginKit/Client.swift": "6ac18139603f36d2b58467fb4508b2026cbf84eb37b847a29fd57cbb3ad37b4d",
@@ -28,7 +30,7 @@
   "Tests/LoginKitTests/CasesTests.swift": "d299469fa954974c27771698cc62d9fe96821e138dcb3b273c7fedcfef247a3b",
   "Tests/LoginKitTests/FormTests.swift": "a4a20d47249fb177459d1646e1ae051088b3c51be9a626f21abd3e6a7d32127b",
   "Tests/LoginKitTests/LiveTests.swift": "027be2f30548b8fd3880180427fde8269c4114b09ccc8a4f3de3b2a11b68faa4",
-  "Tests/LoginKitTests/cases.json": "8c5d088c3272613d7242532cc50a33a2e134fecba1a71e70f18113b1feaa0293"
+  "Tests/LoginKitTests/cases.json": "fe178e137775660f5cd25415c77feddc6157b3cbd9347b8cdf399195481accc4"
  },
  "neverRun": [
   "Sources/LoginUI/AccountView.swift",

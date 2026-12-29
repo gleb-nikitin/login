@@ -12,11 +12,11 @@ type Step = {
 };
 const components = api.components.schemas as unknown as Record<string, Schema>;
 const paths = api.paths as unknown as Record<string, { post: {
-  security?: Record<string, unknown>[]; "x-phase": number;
+  security?: Record<string, unknown>[];
   requestBody: { content: { "application/json": { schema: Schema } } };
   responses: Record<string, { content: { "application/json": { schema: Schema } } }>;
 } }>;
-const cases = file.cases as unknown as { id: string; phase: number; steps: Step[] }[];
+const cases = file.cases as unknown as { id: string; steps: Step[] }[];
 
 const placeholder = (v: unknown) => typeof v === "string" && /\{[^}]+\}/.test(v);
 
@@ -117,7 +117,6 @@ describe("contract", () => {
         for (const [, name] of JSON.stringify(step.answer ?? {}).matchAll(/\{([A-Za-z]+)\}/g)) if (!saved.has(name!)) problems.push(`${where}: {${name}} was never saved`);
         if (!step.call) continue;
         const op = paths[step.call]!.post;
-        if (op["x-phase"] > c.phase) problems.push(`${where}: built in phase ${op["x-phase"]}, the case is of phase ${c.phase}`);
         if (step.auth && step.auth !== "nothing") {
           if (!saved.has(step.auth)) problems.push(`${where}: auth ${step.auth} was never saved`);
           if (!op.security?.some((s) => "access" in s)) problems.push(`${where}: the call takes no access token`);

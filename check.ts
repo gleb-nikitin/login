@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { browsers } from "./login/check-app";
-import { filesIn, sha, type Release } from "./login/update";
+import { filesIn, isRange, sha, type Release, type Security } from "./login/update";
 
 const root = import.meta.dir;
 const read = (path: string) => readFileSync(join(root, path), "utf8");
@@ -20,14 +20,15 @@ const libraries = (): Record<string, string> => {
   }));
 };
 const listed = (folder: string) => Object.fromEntries(filesIn(join(root, folder)).map((path) => [path, sha(readFileSync(join(root, folder, path)))]));
-const manifest = (version: string): Release => ({ version, libraries: libraries(), files: listed("login") });
+const manifest = (version: string, security?: Security): Release => ({ version, libraries: libraries(), files: listed("login"), ...(security ? { security } : {}) });
 /** A copy of the Swift folder alone still has the contract's cases, for its own tests. */
 const cases = "swift/Tests/LoginKitTests/cases.json";
 /** The Swift folder's list also says what nobody has run on Apple hardware, and where a newer one is found. */
-const swiftManifest = (version: string) => {
+const swiftManifest = (version: string, security?: Security) => {
   const files = listed("swift");
   return {
     version,
+    ...(security ? { security } : {}),
     releases: "https://github.com/gleb-nikitin/login/releases",
     advisories: "https://github.com/gleb-nikitin/login/security/advisories",
     files,
@@ -53,7 +54,8 @@ export function broken(old: unknown, now: unknown, at = "", sent = false): strin
     const required = sent ? asked(after).filter((name) => !asked(before).includes(name)) : asked(before).filter((name) => !asked(after).includes(name));
     return [
       ...required.map((name) => `${at}/required ${name}`),
-      ...Object.keys(before).filter((key) => !["description", "summary", "required"].includes(key))
+      // Releases up to 1.4 carried `x-phase`, a note on the order of building that no caller reads.
+      ...Object.keys(before).filter((key) => !["description", "summary", "required", "x-phase"].includes(key))
         .flatMap((key) => broken(before[key], after[key], `${at}/${key}`, sent || key === "requestBody")),
     ];
   }
@@ -159,13 +161,27 @@ async function faults(): Promise<string[]> {
 
   if (read(cases) !== read("login/cases.json")) found.push(`${cases} differs from login/cases.json: bun check.ts release <version>`);
 
+  // The guide tells a project to add exactly the libraries this was tested with.
+  const added = `bun add ${Object.entries(libraries()).map(([name, at]) => `${name}@${at}`).join(" ")}`;
+  if (!read("login/README.md").includes(added)) found.push(`login/README.md must say: ${added}`);
+  // A security release says so twice: the mark in its list, and the words older copies read at the head of its notes.
+  if (tag && existsSync(join(root, "login/release.json"))) {
+    const marked = !!(JSON.parse(read("login/release.json")) as Release).security;
+    for (const name of tag.split("\n")) {
+      const head = git("tag", "-l", "--format=%(contents:subject)", name) ?? "";
+      if (marked !== /^security fix/i.test(head)) found.push(marked
+        ? `The tag ${name} must begin "Security fix:": release.json is marked, and older copies read only the words.`
+        : `The tag ${name} says security fix, but release.json has no mark: bun check.ts release <version> --security "<range>"`);
+    }
+  }
+
   // A release's list must be true: on its tag, and as long as nothing has been released.
   if (tag || !git("tag", "--list", "v*")) {
     for (const [folder, list] of Object.entries(lists)) {
       const file = `${folder}/release.json`;
       const written = existsSync(join(root, file)) ? read(file) : "";
-      const version: string = written ? JSON.parse(written).version : "";
-      if (!written || written !== text(list(version))) found.push(`${file} differs from the files: bun check.ts release <version>`);
+      const { version = "", security } = written ? (JSON.parse(written) as Release) : {};
+      if (!written || written !== text(list(version, security))) found.push(`${file} differs from the files: bun check.ts release <version>`);
       else if (tag && !tag.split("\n").includes(`v${version}`)) found.push(`The tag ${tag} is not ${file}'s version ${version}.`);
     }
   }
@@ -174,12 +190,20 @@ async function faults(): Promise<string[]> {
 const text = (release: object) => JSON.stringify(release, null, 1) + "\n";
 
 if (import.meta.main) {
-  const [command, version] = process.argv.slice(2);
+  const [command, version, ...more] = process.argv.slice(2);
   if (command === "release") {
-    if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) throw new Error("bun check.ts release <version such as 1.0.1>");
+    const usage = 'bun check.ts release <version such as 1.0.1> [--security "<range such as < 1.0.1>" [--do "<what to do>"]]';
+    if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) throw new Error(usage);
+    const flags: Record<string, string> = {};
+    for (let i = 0; i < more.length; i += 2) {
+      if (!["--security", "--do"].includes(more[i]!) || !more[i + 1]) throw new Error(usage);
+      flags[more[i]!.slice(2)] = more[i + 1]!;
+    }
+    if ((flags.do && !flags.security) || (flags.security !== undefined && !isRange(flags.security))) throw new Error(usage);
+    const security = flags.security ? { affected: flags.security, do: flags.do ?? `Take ${version} in: bun login/update.ts --propose` } : undefined;
     writeFileSync(join(root, cases), read("login/cases.json"));
-    for (const [folder, list] of Object.entries(lists)) writeFileSync(join(root, folder, "release.json"), text(list(version!)));
-    console.log(`Written: login/release.json and swift/release.json ${version}. Commit them, then tag v${version}.`);
+    for (const [folder, list] of Object.entries(lists)) writeFileSync(join(root, folder, "release.json"), text(list(version!, security)));
+    console.log(`Written: login/release.json and swift/release.json ${version}. Commit them, then tag v${version}${security ? ' with notes that begin "Security fix:"' : ""}.`);
   } else {
     const found = await faults();
     for (const line of found) console.log(line);

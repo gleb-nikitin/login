@@ -63,8 +63,12 @@ export type Options = {
 
 export async function createLogin(given: Settings, hooks: Hooks, options: Options = {}) {
   const settings = check(given, hooks), now = options.now ?? Date.now;
-  mkdirSync(settings.folder, { recursive: true, mode: 0o700 });
-  ownerOnly(settings.folder);
+  try {
+    mkdirSync(settings.folder, { recursive: true, mode: 0o700 });
+    ownerOnly(settings.folder);
+  } catch (error) {
+    throw new Error(`The setting folder names ${settings.folder}, which can't be used: ${(error as Error).message}. Name a folder that this user may make and write.`);
+  }
   const keys = openKeys(settings.secretFile);
   const file = join(settings.folder, "login.db");
   const store = timed(hooks.backups ?? folderBackups(settings.backupFolder!));

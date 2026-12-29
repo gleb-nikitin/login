@@ -8,7 +8,9 @@ const repo = "gleb-nikitin/login";
 export type GitHub = { api: string; raw: string };
 const github: GitHub = { api: `https://api.github.com/repos/${repo}`, raw: `https://raw.githubusercontent.com/${repo}` };
 
-export type Release = { version: string; libraries: Record<string, string>; files: Record<string, string> };
+/** A release that fixes a hole says so in its own list: which versions have it, and what a project does about it. */
+export type Security = { affected: string; do: string };
+export type Release = { version: string; libraries: Record<string, string>; files: Record<string, string>; security?: Security };
 
 class Stop extends Error {}
 export const sha = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
@@ -27,33 +29,48 @@ const version = (text: unknown) => {
   return found ? found[1]! : null;
 };
 const order = (a: string, b: string) => Bun.semver.order(a, b);
+/** A range such as ">= 1.0.0, < 1.4.1", part by part. */
+const rangePart = /^\s*(<=|>=|<|>|=)?\s*v?(\d+\.\d+\.\d+)\s*$/;
+export const isRange = (range: unknown) => typeof range === "string" && range.split(",").every((part) => rangePart.test(part));
+const libraryName = /^(@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/;
+/** Words from GitHub are data for the reader, never lines of this check: on one line, in quotes, cut short. */
+const quoted = (text: unknown) => JSON.stringify(String(text ?? "").replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, " ").trim().slice(0, 300));
 
 /** A path from a downloaded list is used only if it stays inside the folder and touches nothing of git. */
-const safe = (path: string) => !/^\/|\\|\0/.test(path) && path.split("/").every((part) => part && part !== "." && part !== ".." && part.toLowerCase() !== ".git");
+const safe = (path: string) => !/^\/|\\|[\x00-\x1f\x7f]/.test(path) && path.split("/").every((part) => part && part !== "." && part !== ".." && part.toLowerCase() !== ".git");
 
 function read(text: string): Release {
   const it = JSON.parse(text) as Release;
   if (!version(it.version) || typeof it.files !== "object" || typeof it.libraries !== "object") throw new Stop("A release.json is not one.");
   const bad = Object.keys(it.files).find((path) => !safe(path));
-  if (bad !== undefined) throw new Stop(`A release.json names a path outside its folder: ${bad}`);
+  if (bad !== undefined) throw new Stop(`A release.json names a path outside its folder: ${quoted(bad)}`);
+  // These are printed as commands to run.
+  const odd = Object.entries(it.libraries).find(([name, at]) => !libraryName.test(name) || typeof at !== "string" || !/^\d+\.\d+\.\d+$/.test(at));
+  if (odd) throw new Stop(`A release.json names a library or a version that is none: ${quoted(odd.join(" "))}`);
+  if (it.security !== undefined && (!isRange(it.security?.affected) || typeof it.security.do !== "string")) throw new Stop("A release.json has a security mark that can't be read.");
   return it;
 }
 
-async function get(url: string): Promise<Response> {
+async function get(url: string, from: GitHub): Promise<Response> {
+  // A token raises GitHub's limit of 60 requests an hour per address. It goes to the API and nowhere else.
+  const token = new URL(url).origin === new URL(from.api).origin && /^\/(api\/|repos\/|repositories\/)/.test(new URL(url).pathname) ? process.env.GITHUB_TOKEN : undefined;
   let answer: Response;
   try {
-    answer = await fetch(url, { headers: { "user-agent": "update-check", accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(20_000) });
+    answer = await fetch(url, {
+      headers: { "user-agent": "update-check", accept: "application/vnd.github+json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      signal: AbortSignal.timeout(20_000),
+    });
   } catch {
     throw new Stop(`GitHub did not answer (${new URL(url).host}). That is never "no fix": run this again.`);
   }
-  if (!answer.ok) throw new Stop(`GitHub answered ${answer.status} for ${url}. That is never "no fix": run this again.`);
+  if (!answer.ok) throw new Stop(`GitHub answered ${answer.status} for ${url}. That is never "no fix": run this again.${answer.status === 403 || answer.status === 429 ? " GitHub limits how often one address asks: set GITHUB_TOKEN." : ""}`);
   return answer;
 }
-async function all(url: string): Promise<any[]> {
+async function all(url: string, from: GitHub): Promise<any[]> {
   const found: any[] = [];
   let next: string | undefined = `${url}?per_page=100`;
   for (let page = 0; next && page < 20; page++) {
-    const answer = await get(next);
+    const answer = await get(next, from);
     found.push(...((await answer.json()) as any[]));
     next = /<([^>]+)>;\s*rel="next"/.exec(answer.headers.get("link") ?? "")?.[1];
   }
@@ -64,7 +81,7 @@ async function all(url: string): Promise<any[]> {
 /** Whether a version is in an advisory's range, such as ">= 1.0.0, < 1.4.1". What cannot be read counts as in it. */
 export function inRange(at: string, range: unknown): boolean {
   return String(range ?? "").split(",").every((part) => {
-    const found = /^\s*(<=|>=|<|>|=)?\s*v?(\d+\.\d+\.\d+)\s*$/.exec(part);
+    const found = rangePart.exec(part);
     if (!found) return true;
     const way = found[1] ?? "=", d = order(at, found[2]!);
     return way === "<" ? d < 0 : way === "<=" ? d <= 0 : way === ">" ? d > 0 : way === ">=" ? d >= 0 : d === 0;
@@ -121,13 +138,13 @@ function locked(folder: string, library: string): string[] | null {
 
 type Found = { version: string; notes: string };
 async function published(from: GitHub): Promise<Found[]> {
-  return (await all(`${from.api}/releases`))
+  return (await all(`${from.api}/releases`, from))
     .filter((r) => !r.draft && !r.prerelease && version(r.tag_name))
     .map((r) => ({ version: version(r.tag_name)!, notes: String(r.body ?? "") }))
     .sort((a, b) => order(a.version, b.version));
 }
 const releaseAt = async (from: GitHub, at: string) => {
-  const text = await (await get(`${from.raw}/v${at}/login/release.json`)).text();
+  const text = await (await get(`${from.raw}/v${at}/login/release.json`, from)).text();
   const it = read(text);
   if (version(it.version) !== at) throw new Stop(`The release v${at} calls itself ${it.version}.`);
   return { text, it };
@@ -135,26 +152,32 @@ const releaseAt = async (from: GitHub, at: string) => {
 
 /** The fixes that concern this copy, one sentence each. */
 async function concerns(folder: string, mine: Release, releases: Found[], from: GitHub): Promise<string[]> {
-  // A fix is named by an advisory, and a release whose notes begin "Security fix" counts even before one is out.
+  // A fix is named by an advisory. Before one is out, the release's own mark counts, or notes that begin "Security fix".
   const fixes = new Map<string, { affected: boolean; why: string }>();
   const found: string[] = [];
-  for (const advisory of await all(`${from.api}/security-advisories`)) {
+  const read = new Map<string, Release>();
+  const listOf = async (at: string) => read.get(at) ?? read.set(at, (await releaseAt(from, at)).it).get(at)!;
+  for (const advisory of await all(`${from.api}/security-advisories`, from)) {
     if (advisory.state && advisory.state !== "published") continue;
     for (const hole of advisory.vulnerabilities ?? []) {
       const affected = inRange(mine.version, hole.vulnerable_version_range);
       const patched = String(hole.patched_versions ?? "").split(",").map((v) => version(v.replace(/[<>= ]/g, ""))).filter((v) => v !== null);
-      const why = `${advisory.ghsa_id}: ${advisory.summary} (${advisory.html_url})`;
+      const why = `Advisory ${quoted(advisory.ghsa_id)}: ${quoted(advisory.summary)} ${quoted(advisory.html_url)}`;
       const out = patched.filter((v) => releases.some((r) => r.version === v));
       if (!out.length && affected) found.push(`A hole with no released fix yet. ${why}`);
       for (const v of out) fixes.set(v, { affected: affected || fixes.get(v)?.affected === true, why });
     }
   }
-  // The notes are an estimate: an advisory that names the release says whom it concerns.
-  for (const r of releases)
-    if (!fixes.has(r.version) && /^\W*security fix/i.test(r.notes)) fixes.set(r.version, { affected: order(mine.version, r.version) < 0, why: r.notes.trim().split("\n")[0]! });
+  // An advisory that names the release says whom it concerns; else the release's mark does; the notes are an estimate.
+  for (const r of releases) {
+    if (fixes.has(r.version)) continue;
+    const { security } = await listOf(r.version);
+    if (security) fixes.set(r.version, { affected: inRange(mine.version, security.affected), why: `The release says: ${quoted(security.do)}` });
+    else if (/^\W*security fix/i.test(r.notes)) fixes.set(r.version, { affected: order(mine.version, r.version) < 0, why: `The release's notes say: ${quoted(r.notes.trim().split("\n")[0])}` });
+  }
   for (const [fixed, { affected, why }] of [...fixes].sort((a, b) => order(a[0], b[0]))) {
     const i = releases.findIndex((r) => r.version === fixed);
-    const now = (await releaseAt(from, fixed)).it, before = i > 0 ? (await releaseAt(from, releases[i - 1]!.version)).it : null;
+    const now = await listOf(fixed), before = i > 0 ? await listOf(releases[i - 1]!.version) : null;
     if (affected) {
       const changed = Object.keys({ ...before?.files, ...now.files }).filter((path) => before?.files[path] !== now.files[path]);
       // Held: the copy has the file, or the fix adds one to a folder the copy has.
@@ -193,7 +216,7 @@ async function propose(folder: string, mine: Release, from: GitHub, say: (line: 
   const next = await releaseAt(from, newest.version);
   const files = new Map<string, Uint8Array>();
   for (const [path, digest] of Object.entries(next.it.files)) {
-    const bytes = new Uint8Array(await (await get(`${from.raw}/v${newest.version}/login/${path.split("/").map(encodeURIComponent).join("/")}`)).arrayBuffer());
+    const bytes = new Uint8Array(await (await get(`${from.raw}/v${newest.version}/login/${path.split("/").map(encodeURIComponent).join("/")}`, from)).arrayBuffer());
     if (sha(bytes) !== digest) throw new Stop(`${path} of ${newest.version} differs from the release's own release.json. Nothing was changed.`);
     files.set(path, bytes);
   }
