@@ -5,7 +5,7 @@ import { afterAll } from "bun:test";
 import { join, sep } from "node:path";
 
 const large = new Set(["accounts", "passwords", "sign_ins", "sessions", "mail_actions", "outbox", "tries", "devices", "known", "app_users",
-  "activity", "changes", "browsers", "trips", "passes", "challenges", "ties", "passkeys", "authenticators", "rows"]);
+  "activity", "changes", "browsers", "trips", "passes", "challenges", "ties", "passkeys", "authenticators", "rows", "seen"]);
 
 /** A statement that begins so may read a whole table: nobody's request waits for it, or it is rare by nature. */
 const allowed = [

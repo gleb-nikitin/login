@@ -36,8 +36,10 @@ export type WebKitOptions = {
   /** Your own words for a sentence of ours on these pages, as the hook `words` of the host. */
   words?: Words;
   /**
-   * Hears every change of this app's users (R-APP-3): stop their jobs when an account changes hands. What it throws on, or
-   * takes over 30 seconds for, it is told again, and so it may hear a change twice.
+   * Hears the changes of this app's users (R-APP-3): stop their jobs when an account changes hands. Make it safe to repeat:
+   * it may hear a change more than once. The login's changes come in the login's order; a `session_ended` may also come from
+   * this server as it ends a sign-in, before or after them. What it throws on, or takes over 30 seconds for, is told again.
+   * Name and email are what this server has of the user at the call, none for a deleted one.
    */
   onChange?: (change: Told) => void | Promise<void>;
 };
@@ -57,7 +59,7 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
   mkdirSync(dirname(options.file), { recursive: true, mode: 0o700 });
   const server = options.key !== undefined;
   // An app on the user's computer has no lasting key: what it keeps is gone when it closes.
-  const store = openStore(options.file, options.key ?? randomBytes(32).toString("base64url"), now);
+  const store = openStore(options.file, options.key ?? randomBytes(32).toString("base64url"), now, !!options.onChange);
   const used = new Set<string>();
   // An app on the user's computer has one browser: the login knows it by this token.
   let device: string | undefined;
@@ -99,7 +101,7 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
         return behind("no" in answer ? answer.no : "no answer");
       }
       unsent.splice(0, sessions.length);
-      const list = answer.done as { number: string; rebuild?: boolean; users?: Listing[]; changes: Told[]; more?: boolean; ended?: string[]; expired?: string[] };
+      const list = answer.done as { number: string; rebuild?: boolean; users?: Listing[]; changes: Told[]; more?: boolean; ended?: string[] };
       // "Everything of a user ended" is older than a sign-in made after it, such as the one a new password gives. So
       // each of this server's sessions of that user is asked about; without an answer the batch waits.
       const ended = new Set(list.changes.filter((c) => c.kind === "user_ended" || c.kind === "changed_hands").map((c) => c.user));
@@ -114,7 +116,7 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
       // A rebuild names who changed hands on the user, not as a change: what is newer than we knew is told the same way.
       const changedHands = (list.users ?? []).flatMap((u) => u.changed_hands !== undefined && u.changed_hands > (store.user(u.user)?.changed_hands_at ?? 0)
         ? [{ kind: "changed_hands", user: u.user, at: u.changed_hands }] : []);
-      store.apply(list, sentAt, !!options.onChange, changedHands);
+      store.apply(list, sentAt, changedHands);
       if (!list.more && !unsent.length) break;
     }
     return true;
@@ -130,7 +132,7 @@ export async function createWebKit(options: WebKitOptions, deps: { fetch?: typeo
       const batch = store.untold();
       for (const { n, change } of batch) {
         try {
-          await within(30_000, Promise.resolve(options.onChange(change)));
+          await within(30_000, Promise.resolve(options.onChange(store.withUser(change))));
         } catch (error) {
           console.error("onChange did not take a change and is told it again:", error);
           return;

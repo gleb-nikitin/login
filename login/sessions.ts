@@ -175,10 +175,6 @@ export function sessions(db: Db, keys: Keys, limits: Limits) {
       db.ifFree(`INSERT INTO seen (session_id, at) SELECT s.id, ? FROM sessions s WHERE s.id IN (SELECT value FROM json_each(?)) AND ${running}
                  ON CONFLICT (session_id) DO UPDATE SET at = excluded.at`, now, named, ...values);
     },
-    /** Over by time alone: no change in the numbered list will ever say so. */
-    expired: (id: string, app: string): boolean =>
-      !!db.get(`SELECT 1 FROM sessions s WHERE s.id = ? AND s.app = ? AND s.ended_at IS NULL AND (${lastUse} <= ? OR s.signed_in_at <= ?)`,
-        id, app, db.now() - limits.sessionIdle, db.now() - limits.sessionLife),
     byAccess: (token: string) => used(live("s.access_digest = ? AND s.access_until > ?", keys.digest("access", token), db.now())[0]),
     byCookie: (cookie: string) => used(live("s.cookie_digest = ?", keys.digest("cookie", cookie))[0]),
     /** The account of a live session's refresh token: its renewals count for that account (R-LIM-11). Changes nothing. */

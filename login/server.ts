@@ -50,11 +50,9 @@ export function changesFor(core: Core, caller: Caller, body: { after?: string; u
   return core.db.tx(() => {
     const used = body.used ?? [];
     core.sessions.touch(used, caller.app.name);
-    // Said by id, so that the server ends them at once, whatever page of changes it is on. Those over by time alone are
-    // named apart: of the others the numbered list tells, in its own order (R-APP-3).
+    // Said by id, so that the server ends them at once, also one over by time or gone, of which no change will tell (R-APP-3).
     const ended = used.filter((id) => core.sessions.find(id)?.app !== caller.app.name);
-    const expired = ended.filter((id) => core.sessions.expired(id, caller.app.name));
-    return { done: { ...told(core, caller.app.name, all, body.after ?? null), ...(ended.length ? { ended } : {}), ...(expired.length ? { expired } : {}) } };
+    return { done: { ...told(core, caller.app.name, all, body.after ?? null), ...(ended.length ? { ended } : {}) } };
   });
 }
 

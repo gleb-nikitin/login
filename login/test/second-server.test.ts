@@ -268,10 +268,12 @@ describe("the change hook does not hold the changes back (R-SES-5)", () => {
     release();
     await Promise.all([first, second]);
     await w.photos.tick();
-    expect(heard).toEqual(["renamed", "user_ended"]);
+    // The login's changes in their order; this server's own word of the end comes between them.
+    expect(heard.filter((kind) => kind !== "session_ended")).toEqual(["renamed", "user_ended"]);
+    expect(heard).toContain("session_ended");
   });
 
-  test("an end that is on a later page is heard once, after what came before it", async () => {
+  test("the login's changes keep their order over two pages, and the end is heard", async () => {
     const heard: string[] = [];
     const w = await world({ home: "/", onChange: (c) => void heard.push(c.kind) }), b = browser(w.sites), other = browser(w.sites);
     await w.signUp(b, PHOTOS);
@@ -289,6 +291,96 @@ describe("the change hook does not hold the changes back (R-SES-5)", () => {
     user(w, b);
     await w.photos.tick();
     expect(signedIn(w, b)).toEqual({ signedOut: true });
-    expect(heard).toEqual(["renamed", "session_ended"]);
+    await w.photos.tick();
+    // Twice here: by this server as it ends the sign-in, and as the login's own change, which follows the new name.
+    expect(heard).toEqual(["session_ended", "renamed", "session_ended"]);
+  });
+});
+
+describe("what the change hook is told (R-APP-3)", () => {
+  type Heard = { kind: string; user: string; name?: string; email?: string; session?: string };
+  const kept = (w: World) => {
+    const db = new Database(w.file);
+    try {
+      return db.query<{ change: string }, []>("SELECT change FROM untold").all().map((r) => r.change).join("\n");
+    } finally {
+      db.close();
+    }
+  };
+
+  test("no name or address waits in the queue, and a user deleted meanwhile has none when it is told", async () => {
+    let fail = true;
+    const heard: Heard[] = [];
+    const w = await world({ home: "/", onChange: (c) => {
+      if (fail) throw new Error("not now");
+      heard.push(c);
+    } }), b = browser(w.sites);
+    await w.signUp(b, PHOTOS);
+    const account = user(w, b)!, change = (kind: string) =>
+      login(w, "INSERT INTO changes (at, kind, account_id) VALUES (?, ?, ?) RETURNING n", w.clock.now(), kind, account);
+    const errors = quiet();
+    try {
+      await w.photos.tick();
+      login(w, "UPDATE accounts SET name = 'Rita Moreno' WHERE id = ? RETURNING id", account);
+      change("renamed");
+      await w.photos.tick();
+      expect(kept(w)).toContain("renamed");
+      expect(kept(w)).not.toContain("Rita");
+      expect(kept(w)).not.toContain(RITA);
+      change("deleted");
+      await w.photos.tick();
+      fail = false;
+      await w.photos.tick();
+      expect(heard.map((c) => c.kind)).toContain("renamed");
+      expect(heard.map((c) => c.kind)).toContain("deleted");
+      expect(JSON.stringify(heard)).not.toContain("Rita");
+      expect(JSON.stringify(heard)).not.toContain(RITA);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  test("a name is the one of the moment the hook is called", async () => {
+    const heard: Heard[] = [];
+    const w = await world({ home: "/", onChange: (c) => void heard.push(c) }), b = browser(w.sites);
+    await w.signUp(b, PHOTOS);
+    await w.photos.tick();
+    const account = user(w, b)!;
+    login(w, "UPDATE accounts SET name = 'Rose' WHERE id = ? RETURNING id", account);
+    login(w, "INSERT INTO changes (at, kind, account_id) VALUES (?, 'renamed', ?) RETURNING n", w.clock.now(), account);
+    heard.length = 0;
+    await w.photos.tick();
+    expect(heard).toMatchObject([{ kind: "renamed", user: account, name: "Rose", email: RITA }]);
+  });
+
+  for (const [what, end] of [
+    ["that the login has already tidied away", (w: World) => login(w, "DELETE FROM sessions WHERE app = 'photos' RETURNING id")],
+    ["of a blocked user", (w: World) => login(w, "INSERT INTO changes (at, kind, account_id) SELECT ?, 'blocked', account_id FROM sessions WHERE app = 'photos' RETURNING n", w.clock.now())],
+    ["after a restore", (w: World) => login(w, "INSERT OR REPLACE INTO meta (key, value) VALUES ('epoch', '7') RETURNING key")],
+  ] as const)
+    test(`the end of a sign-in ${what} is told`, async () => {
+      const heard: Heard[] = [];
+      const w = await world({ home: "/", onChange: (c) => void heard.push(c) }), b = browser(w.sites);
+      await w.signUp(b, PHOTOS);
+      await w.photos.tick();
+      const id = (signedIn(w, b) as { session: string }).session;
+      end(w);
+      w.clock.wait(1_000);
+      await w.photos.tick();
+      await w.photos.tick();
+      expect(signedIn(w, b)).toEqual({ signedOut: true });
+      expect(heard.filter((c) => c.kind === "session_ended").map((c) => c.session)).toEqual([id]);
+    });
+
+  test("signing out on the second server is told", async () => {
+    const heard: Heard[] = [];
+    const w = await world({ home: "/", onChange: (c) => void heard.push(c) }), b = browser(w.sites);
+    await w.signUp(b, PHOTOS);
+    await w.photos.tick();
+    const id = (signedIn(w, b) as { session: string }).session;
+    await b.post(`${PHOTOS}/sign-out`, { as: user(w, b)! }, `${PHOTOS}/account`);
+    await w.photos.tick();
+    expect(signedIn(w, b)).toEqual({ signedOut: true });
+    expect(heard.filter((c) => c.kind === "session_ended").map((c) => c.session)).toContain(id);
   });
 });

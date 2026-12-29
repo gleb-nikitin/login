@@ -16,7 +16,8 @@ export type Listing = {
 
 export type Store = ReturnType<typeof openStore>;
 
-export function openStore(path: string, key: string, now: () => number = Date.now) {
+/** `hook`: whether anything is to be told of the changes, and so kept until it was. */
+export function openStore(path: string, key: string, now: () => number = Date.now, hook = false) {
   const db = new Database(path, { create: true, strict: true });
   for (const pragma of ["busy_timeout = 5000", "journal_mode = WAL", "synchronous = FULL"]) db.run(`PRAGMA ${pragma}`);
   db.run(`CREATE TABLE IF NOT EXISTS sessions (cookie_digest TEXT PRIMARY KEY, session_id TEXT NOT NULL, user_id TEXT NOT NULL,
@@ -30,7 +31,7 @@ export function openStore(path: string, key: string, now: () => number = Date.no
   // The device each sign-in was made on, for its renewals (R-SES-4). Beside the sessions, so that an older release reads them.
   db.run("CREATE TABLE IF NOT EXISTS devices (cookie_digest TEXT PRIMARY KEY, device_enc TEXT NOT NULL) STRICT");
   db.run("CREATE TRIGGER IF NOT EXISTS sessions_gone AFTER DELETE ON sessions BEGIN DELETE FROM devices WHERE cookie_digest = old.cookie_digest; END");
-  // What the change hook has still to hear.
+  // What the change hook has still to hear: kind, user, time and session alone, never a name or an address.
   db.run("CREATE TABLE IF NOT EXISTS untold (n INTEGER PRIMARY KEY, change TEXT NOT NULL) STRICT");
 
   // Tokens at rest are sealed with a key out of this app's own, which is not in the file.
@@ -66,11 +67,20 @@ export function openStore(path: string, key: string, now: () => number = Date.no
         confirmed = excluded.confirmed, changed_hands_at = excluded.changed_hands_at, closed = excluded.closed, blocked = excluded.blocked, deleted = excluded.deleted`)
       .run(u.id, u.name, u.email, u.confirmed, u.changed_hands_at, u.closed, u.blocked, u.deleted);
   const blank = (id: string): UserRow => ({ id, name: "", email: "", confirmed: 0, changed_hands_at: null, closed: 0, blocked: 0, deleted: 0 });
-  const endUser = (id: string) => db.query("DELETE FROM sessions WHERE user_id = ? AND sign_out IS NULL").run(id);
+  const queue = ({ kind, user, at, session }: Told) => {
+    if (hook) db.query("INSERT INTO untold (change) VALUES (?)").run(JSON.stringify({ kind, user, at, ...(session ? { session } : {}) }));
+  };
+  // Every session this server ends goes through here, so that none ends without the hook being told. Inside a transaction.
+  const drop = (where: string, value: string | number) => {
+    for (const s of db.query<{ user_id: string; session_id: string }, [string | number]>(`DELETE FROM sessions WHERE ${where} RETURNING user_id, session_id`).all(value))
+      queue({ kind: "session_ended", user: s.user_id, at: now(), session: s.session_id });
+  };
+  const endUser = (id: string) => drop("user_id = ? AND sign_out IS NULL", id);
 
   function learn(c: Told) {
     const u = userRow(c.user) ?? blank(c.user);
     if (c.name !== undefined) Object.assign(u, { name: c.name, email: c.email ?? "", confirmed: +!!c.confirmed });
+    // Not through `drop`: this change is itself the news of the end.
     if (c.kind === "session_ended") db.query("DELETE FROM sessions WHERE session_id = ?").run(c.session!);
     if (c.kind === "changed_hands") u.changed_hands_at = c.at;
     if (c.kind === "blocked" || c.kind === "unblocked") u.blocked = +(c.kind === "blocked");
@@ -101,12 +111,12 @@ export function openStore(path: string, key: string, now: () => number = Date.no
       db.query("UPDATE sessions SET access_enc = ?, refresh_enc = ?, access_until = ?, checked_at = ? WHERE cookie_digest = ?")
         .run(seal(t.access), seal(t.refresh), t.until, now(), d);
     },
-    remove: (d: string) => void db.query("DELETE FROM sessions WHERE cookie_digest = ?").run(d),
+    remove: (d: string) => db.transaction(() => drop("cookie_digest = ?", d)).immediate(),
     /** The login ended it: the row goes, and what is needed to ask why stays for its browser. */
     end(d: string) {
       db.transaction(() => {
         db.query("INSERT OR REPLACE INTO ended SELECT cookie_digest, refresh_enc, ? FROM sessions WHERE cookie_digest = ?").run(now(), d);
-        db.query("DELETE FROM sessions WHERE cookie_digest = ?").run(d);
+        drop("cookie_digest = ?", d);
       }).immediate();
     },
     ended: (cookie: string) => one(db.query<{ cookie_digest: string; refresh_enc: string }, [string]>("SELECT cookie_digest, refresh_enc FROM ended WHERE cookie_digest = ?").get(digest(cookie))),
@@ -118,32 +128,30 @@ export function openStore(path: string, key: string, now: () => number = Date.no
     waiting: () => db.query<Kept, []>("SELECT * FROM sessions WHERE sign_out IS NOT NULL").all().filter(readable),
 
     /**
-     * A whole answer of the changes call, applied with its number in one transaction (R-APP-3). With `hook`, its changes
-     * and `more` of the same kind are kept until the hook has heard them.
+     * A whole answer of the changes call, applied with its number in one transaction (R-APP-3). Its changes and `more` of
+     * the same kind are kept, with the number, until the hook has heard them.
      */
-    apply(answer: { number: string; rebuild?: boolean; users?: Listing[]; changes: Told[]; ended?: string[]; expired?: string[] }, sentAt: number, hook: boolean, more: Told[] = []) {
+    apply(answer: { number: string; rebuild?: boolean; users?: Listing[]; changes: Told[]; ended?: string[] }, sentAt: number, more: Told[] = []) {
       db.transaction(() => {
+        // Queued first and in the login's order; what this server ends on taking them is queued behind.
+        for (const c of [...answer.changes, ...more]) queue(c);
         if (answer.rebuild) {
           // Sessions started before the question was asked are over; users are read again.
           db.query("INSERT OR REPLACE INTO ended SELECT cookie_digest, refresh_enc, ? FROM sessions WHERE checked_at < ? AND sign_out IS NULL").run(sentAt, sentAt);
-          db.query("DELETE FROM sessions WHERE checked_at < ? AND sign_out IS NULL").run(sentAt);
+          drop("sign_out IS NULL AND checked_at < ?", sentAt);
           // Whom the login does not name any more is suspended, never erased.
           db.query("UPDATE users SET blocked = 1 WHERE deleted = 0").run();
           for (const u of answer.users ?? [])
             put({ id: u.user, name: u.name, email: u.email, confirmed: +u.confirmed, changed_hands_at: u.changed_hands ?? null, closed: +u.closed, blocked: +u.blocked, deleted: 0 });
-          for (const c of answer.changes) learn(c);
-        } else for (const c of answer.changes) learn(c);
-        // Sessions this server used that are over at the login are over here at once. Only of those over by time is the hook
-        // told from here: the others are in the numbered list, on this page or a later one (R-SES-2, R-APP-3).
-        const over: Told[] = [], expired = new Set(answer.expired);
+        }
+        for (const c of answer.changes) learn(c);
+        // Sessions this server used that are over at the login are over here at once, whatever page of changes says why.
         for (const id of answer.ended ?? []) {
           const s = db.query<Kept, [string]>("SELECT * FROM sessions WHERE session_id = ? AND sign_out IS NULL").get(id);
           if (!s) continue;
           db.query("INSERT OR REPLACE INTO ended VALUES (?, ?, ?)").run(s.cookie_digest, s.refresh_enc, now());
-          db.query("DELETE FROM sessions WHERE cookie_digest = ?").run(s.cookie_digest);
-          if (expired.has(id)) over.push({ kind: "session_ended", user: s.user_id, at: sentAt, session: id });
+          drop("cookie_digest = ?", s.cookie_digest);
         }
-        if (hook) for (const c of [...answer.changes, ...over, ...more]) db.query("INSERT INTO untold (change) VALUES (?)").run(JSON.stringify(c));
         // A browser that never comes back must not leave a token here for good.
         db.query("DELETE FROM ended WHERE at <= ?").run(sentAt - 30 * 24 * 60 * 60_000);
         db.query("INSERT INTO cursor VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET number = excluded.number, complete_at = excluded.complete_at")
@@ -153,6 +161,11 @@ export function openStore(path: string, key: string, now: () => number = Date.no
 
     untold: () => db.query<{ n: number; change: string }, []>("SELECT n, change FROM untold ORDER BY n LIMIT 1000").all()
       .map((r) => ({ n: r.n, change: JSON.parse(r.change) as Told })),
+    /** A queued change as the hook gets it: a name and address are those of this moment, and a deleted user has none. */
+    withUser({ kind, user, at, session }: Told): Told {
+      const u = kind === "new" || kind === "renamed" || kind === "address" ? userRow(user) : null;
+      return { kind, user, at, ...(session ? { session } : {}), ...(u && !u.deleted ? { name: u.name, email: u.email, confirmed: !!u.confirmed } : {}) };
+    },
     heard: (n: number) => void db.query("DELETE FROM untold WHERE n = ?").run(n),
 
     listed(): { users: ListedUser[]; deleted: string[] } {

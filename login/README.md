@@ -237,15 +237,19 @@ const kit = await createWebKit({
 ```
 
 It asks for the changes of its users every 15 seconds, so an ended session or a blocked user is seen within 30. Without an answer
-it trusts what it has for 60 minutes. `onChange` hears each change: stop what an earlier owner left running when an account
-`changed_hands`. It may return a promise. What it throws on, or takes over 30 seconds for, it is told again at the next round,
-and those after it wait; so make it safe to hear a change twice. The hook works apart from the asking: however slow it is,
-sign-outs arrive as before, and it hears the changes one by one in the login's order. A session that ended by time is over
-there at the latest a round after somebody uses it. After the key of the app was replaced, everybody signs in there again.
+it trusts what it has for 60 minutes. A session that ended by time is over there at the latest a round after somebody uses
+it. After the key of the app was replaced, everybody signs in there again.
+
+`onChange` hears the changes: stop what an earlier owner left running when an account `changed_hands`. **Make it safe to
+repeat:** it may hear a change more than once. It may return a promise; what it throws on, or takes over 30 seconds for, is
+told again at the next round (the slow call may still be running), and those after it wait. The login's changes come in the
+login's order. A `session_ended` also comes from this server itself for each sign-in it ends, before or after them. Name and
+email are what the server has of the user when the hook is called, none for a deleted one. The hook works apart from the
+asking: however slow it is, sign-outs arrive as before.
 
 A server in another language makes the calls of `api.json` itself. In `/api/server/changes` it names in `used` the sessions it
-served since last asking, at most 1,000 in a call, and ends those the answer lists in `ended` (of those in `expired`, over by time, `changes` never tells); it gives the call
-60 seconds.
+served since last asking, at most 1,000 in a call, and ends those the answer lists in `ended` (`changes` need not tell of
+them, so it may hear of one twice or only there); it gives the call 60 seconds.
 
 ## One sign-in for the web apps
 
