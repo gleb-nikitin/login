@@ -288,6 +288,26 @@ describe("a notice to operators", () => {
       expect(heard(w)).toContain(BOSS);
     });
   }
+  // The company's contact address may be an operator's own.
+  const CONTACT = "help@company.com";
+  for (const [state, act_] of [["blocked", "block"], ["closed", "close"]] as const) {
+    test(`that waits is not sent to a ${state} operator whose address is the company's contact`, async () => {
+      const { w, boss, does } = await withRita(), help = browser(w.sites);
+      await firstOperator(w, help, CONTACT);
+      const id = (await boss.send(`${LOGIN}/operator?q=help`)).text.match(/\/operator\/user\?id=(usr_[\w-]+)/)![1]!;
+      await w.login.tick();
+      w.mails.length = 0;
+      w.mailOut(true);
+      await does("block");
+      await w.login.tick();
+      expect((await act(boss, "/operator/user", { id, do: act_ }, `/operator/user?id=${id}`)).status).toBe(200);
+      w.mailOut(false);
+      w.clock.wait(5 * minute);
+      await w.login.tick();
+      expect(heard(w)).not.toContain(CONTACT);
+      expect(heard(w)).toContain(BOSS);
+    });
+  }
 });
 
 describe("the mailbox and everything else lost (R-BACK-4)", () => {
