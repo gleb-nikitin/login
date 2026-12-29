@@ -104,7 +104,8 @@ Then:
 
 1. `bun login/command.ts secret`. Keep a second copy of the secret file apart from the backups.
 2. Point your domain and `loginHost` at the server, with HTTPS.
-3. Start it. A missing or wrong setting stops the start and is named.
+3. Start it. A missing or wrong setting stops the start and is named. Give `folder` a directory of the login's own: at each
+   start it takes reading it away from other users of the machine.
 4. `bun login/check-app.ts https://app.company.com` (needs chromium). It makes one account.
 
 `login.stop()` closes it. `login.live({ user, session })` asks without a request, `login.changes(after)` lists what happened to
@@ -338,7 +339,8 @@ The statistics name a source or campaign only if `sourceLabels` in your settings
 
 ## Users of an older login
 
-`bun login/command.ts import users.jsonl`: one JSON object on each line, all taken or none.
+`bun login/command.ts import users.jsonl`: one JSON object on each line, all taken or none. **Stop the server first:** the
+import holds the database until the last line is in (some 100 seconds for 300,000 lines), and calls that write fail meanwhile.
 
 | Field | Meaning |
 |---|---|
@@ -382,8 +384,28 @@ that of the last `changes` answer it took in, `deleted` is the ids of deleted us
 `{ id, name, email, confirmed, changedHands, closed, source? }` (`id` is `user` above, `changedHands` is `changed_hands` or
 `null`). Write the answer as JSON to the file you give `--lists`; a server with the web kit with `bun login/command.ts list web.db photos`.
 
+A backup is the whole database, packed, without what a restore would end anyway (sessions, sign-ins and mails under way).
+Making it takes longer as the database grows, and it has to be done well within its interval (`backupMinutes`, 5): look at
+the times under "What one server holds". The database folder also needs room for one more copy of the database while a
+backup is made, and for two while the daily look opens the newest one.
+
 After a restore, an app where somebody first signed in after the backup suspends their data until they sign in there again,
 and may miss a later deletion of that account.
+
+## What one server holds
+
+Tried on 29 December 2026 with a made-up database of 300,000 accounts (2.8 GB) on a 12-core server that other work kept
+busy (load 8 to 29) and whose disk was shared, so your numbers will differ. One serving process.
+
+- 200 requests a second for a minute (account pages, "which ways" lookups, 10 token refreshes a second, one password
+  sign-in and one mailed code a second), nothing else running: half of the sign-ins within 0.7 s, the slowest 2 s; half of
+  the other requests within 0.03 s, 99 in 100 within 0.9 s. The same run on a busier moment took several times as long.
+- **While a backup is made the server is slow:** in the same run half of the requests took 11 s and the slowest 30 s,
+  because the disk is busy copying. A backup took 3 minutes and packed to 420 MB. With a database this large, give the
+  server a fast disk of its own, or make `backupMinutes` much longer than the time a backup takes on yours.
+- The daily tidying erased 900,000 rows in steps, pausing between them; in a run beside
+  it half of the requests took 1.7 s, and none failed.
+- The first start after updating from 1.1.0 adds indexes and takes 30 to 40 s: give your health check that long.
 
 ## Known gaps
 

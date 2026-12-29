@@ -48,7 +48,7 @@ export type Who =
 
 const minute = 60_000, day = 24 * 60 * minute;
 /** How many rows of one kind a round of the daily tidying erases. */
-const tidyRows = 5000;
+const tidyRows = 2000;
 
 export type Options = {
   now?: () => number;
@@ -169,8 +169,11 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
       (n: number) => changes.prune(db, n), (n: number) => signIn.prune(db, n), (n: number) => passes.prune(db, n),
       (n: number) => browser.prune(db, n),
     ]) {
+      const from = performance.now();
       more = db.tx(() => part(tidyRows)) >= tidyRows || more;
-      await Bun.sleep(0);
+      // On a slow disk a step takes a good part of a second: four times as long is left to the requests before the next.
+      const took = performance.now() - from;
+      await Bun.sleep(took > 20 ? 4 * took : 0);
     }
     if (more) return;
     db.tx(() => {
