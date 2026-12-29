@@ -73,13 +73,10 @@ export function outbox(db: Db, keys: Keys, post: Post) {
               (SELECT count(*) FROM outbox WHERE coalesce(sent_at, dropped_at) > ? AND dropped_at IS NOT NULL) dropped
        FROM outbox WHERE sent_at IS NULL AND dropped_at IS NULL`, db.now() - day)!,
     /**
-     * What the company's daily number is spent on (R-LIM-6): the mails sent in the last 24 hours and those still to go,
-     * so that no mail is promised twice. One given up, or too old to be sent, counts no more.
+     * What the company's daily number is spent on (R-LIM-6): the mails queued in the last 24 hours. Each takes its place
+     * once, here; what becomes of it later changes nothing, so none is promised twice.
      */
-    today: () => db.get<{ n: number }>(
-      `SELECT (SELECT count(*) FROM outbox WHERE sent_at > ?)
-            + (SELECT count(*) FROM outbox WHERE sent_at IS NULL AND dropped_at IS NULL AND next_at > 0 AND expires_at > ?) n`,
-      db.now() - day, db.now())!.n,
+    today: () => db.get<{ n: number }>("SELECT count(*) n FROM outbox WHERE id >= ?", db.firstId("out", db.now() - day + 1))!.n,
     prune(limit: number): number {
       return db.trim("outbox", "coalesce(sent_at, dropped_at) <= ?", limit, db.now() - 30 * day);
     },

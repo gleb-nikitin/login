@@ -486,15 +486,32 @@ describe("a sign-up's mail and an unconfirmed account's notices are counted (R-L
     }
   });
 
-  test("a mail that never leaves holds its share of the day only until it is too old to send", async () => {
+  test("a mail that never leaves keeps its place in the day, for that day", async () => {
     const h = await open({ settings: { mailsADay: 2 }, send: async () => { throw new Error("away"); } });
     const ask = (email: string, network: string) => h.call("/api/sign-in/code", { email }, net(network));
     expect((await ask("first@elsewhere.org", "203.0.113.9")).ask).toBe("code");
     expect((await ask("second@elsewhere.org", "198.51.100.2")).ask).toBe("code");
     await h.login.tick();
-    expect((await ask("third@elsewhere.org", "192.0.2.3")).say).toBe("No more mail today.");
     h.at.now += 11 * minute;
+    await h.login.tick();
+    expect((await ask("third@elsewhere.org", "192.0.2.3")).say).toBe("No more mail today.");
+    h.at.now += 24 * 60 * minute;
     expect((await ask("third@elsewhere.org", "192.0.2.3")).ask).toBe("code");
+  });
+
+  test("a code that runs out while its sender is still answering keeps its place", async () => {
+    const started = Promise.withResolvers<void>(), answer = Promise.withResolvers<void>();
+    const h = await open({ settings: { mailsADay: 2 }, send: async () => { started.resolve(); await answer.promise; } });
+    const ask = (email: string, network: string) => h.call("/api/sign-in/code", { email }, net(network));
+    expect((await ask("first@elsewhere.org", "203.0.113.9")).ask).toBe("code");
+    const sending = h.login.tick();
+    await started.promise;
+    h.at.now += 11 * minute;
+    // Of a day of two, one place is left, not two. (With a day of one, the operators' warning would fill it anyway.)
+    expect((await ask("second@elsewhere.org", "198.51.100.2")).ask).toBe("code");
+    expect((await ask("third@elsewhere.org", "192.0.2.3")).say).toBe("No more mail today.");
+    answer.resolve();
+    await sending;
   });
 
   test("a password changed again and again mails an unconfirmed address five times in a quarter, and no more of the day", async () => {

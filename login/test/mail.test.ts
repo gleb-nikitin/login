@@ -123,6 +123,9 @@ describe("outbox (R-MAIL-4)", () => {
     queue({ nobody: true });
     await box.sendDue();
     expect(sent).toEqual([]);
+    // Its place in the day was taken when it was queued.
+    expect(box.today()).toBe(1);
+    w.clock.wait(24 * 60 * minute);
     expect(box.today()).toBe(0);
   });
   test("two copies running side by side send each once", async () => {

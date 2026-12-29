@@ -66,7 +66,7 @@ function ownWords(core: Core, step: Step, ours: Letter | null): Letter | null {
   return ours;
 }
 
-/** Four fifths of the company's daily number of mails are sent: the operators hear of it (R-LIM-12). */
+/** Four fifths of the company's daily number of mails are taken: the operators hear of it (R-LIM-12). */
 export const mailIsShort = (core: Core): boolean =>
   core.settings.mailsADay !== undefined && core.outbox.today() >= 0.8 * core.settings.mailsADay;
 

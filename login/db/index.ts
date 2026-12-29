@@ -64,6 +64,8 @@ export function openDb(path: string, now: () => number = Date.now) {
     now, tx, run, get, all, ifFree, trim,
     /** Time first, so ids sort by when they were made; then 80 random bits. */
     newId: (prefix: string) => `${prefix}_${base32(now(), 10)}${[...randomBytes(16)].map((b) => letters[b % 32]).join("")}`,
+    /** Sorts before every id made at `time` or later, after every id made before it. */
+    firstId: (prefix: string, time: number) => `${prefix}_${base32(time, 10)}`,
     meta: (key: string) => get<{ value: string }>("SELECT value FROM meta WHERE key = ?", key)?.value,
     setMeta: (key: string, value: string | number) => {
       run("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, String(value));
