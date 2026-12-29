@@ -10,6 +10,7 @@ import { openDb } from "../db";
 import { backup, folderBackups, opens, unpack } from "../db/backup";
 import { steps } from "../db/migrations";
 import { openLog } from "../log";
+import { statistics } from "../operator";
 import { account, day, host, minute, world } from "./support";
 
 const closing: (() => unknown)[] = [];
@@ -139,23 +140,84 @@ describe("another process that writes (F26)", () => {
 });
 
 describe("the database folder", () => {
-  test("and its files are for the owner alone, and what a stopped backup left behind is gone at the next start", async () => {
+  /** A host's folder with an open data directory, before any server is started on it. */
+  async function folder() {
     const dir = mkdtempSync(join(tmpdir(), "login-host-"));
     const { makeSecretFile } = await import("../db/keys");
     makeSecretFile(join(dir, "secret"));
     mkdirSync(join(dir, "away"));
     mkdirSync(join(dir, "data"), { mode: 0o755 });
     chmodSync(join(dir, "data"), 0o755);
-    for (const left of ["work-abc", "restore-abc"]) {
-      mkdirSync(join(dir, "data", left));
-      writeFileSync(join(dir, "data", left, "a.db"), "a copy");
-    }
-    const h = await served({ dir });
     closing.push(() => rmSync(dir, { recursive: true, force: true }));
+    return { dir, data: join(dir, "data") };
+  }
+  const working = (data: string) => readdirSync(data).filter((f) => f.startsWith("login-work-"));
+
+  test("and its files are for the owner alone, and what a killed server left behind is gone at the next start", async () => {
+    const { dir, data } = await folder();
+    // A real process that is killed in the middle of its work.
+    const script = `const { scratch } = await import(${JSON.stringify(join(import.meta.dir, "..", "db", "scratch.ts"))});
+      const work = scratch(${JSON.stringify(data)}); await Bun.write(work.path + "/a.db", "a copy"); console.log("ready"); setInterval(() => {}, 1000);`;
+    const child = Bun.spawn([process.execPath, "-e", script], { stdout: "pipe" });
+    await child.stdout.getReader().read();
+    child.kill(9);
+    await child.exited;
+    expect(working(data)).toHaveLength(1);
+    const h = await served({ dir });
     await h.login.tick();
-    expect(statSync(join(dir, "data")).mode & 0o777).toBe(0o700);
-    for (const file of readdirSync(join(dir, "data"))) expect(statSync(join(dir, "data", file)).mode & 0o077, file).toBe(0);
-    expect(readdirSync(join(dir, "data")).filter((f) => f.startsWith("work-") || f.startsWith("restore-"))).toEqual([]);
+    expect(statSync(data).mode & 0o777).toBe(0o700);
+    for (const file of readdirSync(data)) expect(statSync(join(data, file)).mode & 0o077, file).toBe(0);
+    expect(working(data)).toEqual([]);
+  });
+
+  test("keeps everything a start cannot prove to be an abandoned work directory of the login", async () => {
+    const { dir, data } = await folder();
+    const kept = [
+      "restore-archive/backup-1-1.db.gz", "restore-lists/photos.json", "restore-notes.json", "work-import.jsonl", "work-abc/a.db",
+      "login-work-mine/notes.txt", "login-work-other/owner.lock", "notes.json",
+    ];
+    for (const file of kept) {
+      mkdirSync(join(data, file, ".."), { recursive: true });
+      writeFileSync(join(data, file), "mine");
+    }
+    await served({ dir });
+    for (const file of kept) expect(await Bun.file(join(data, file)).text(), file).toBe("mine");
+  });
+
+  test("a second server on the same folder leaves the first one's running backup alone", async () => {
+    const { dir, data } = await folder();
+    const first = await served({ dir });
+    const place = folderBackups(join(dir, "away"));
+    let reached!: () => void, goOn!: () => void;
+    const paused = new Promise<void>((done) => (reached = done)), gate = new Promise<void>((done) => (goOn = done));
+    const db = openDb(join(data, "login.db"), () => first.at.now);
+    closing.push(() => db.close());
+    const running = backup(db, data, { ...place, put: async (name, path) => { reached(); await gate; await place.put(name, path); } }, 5 * minute);
+    await paused;
+    await served({ dir });
+    expect(working(data)).toHaveLength(1);
+    goOn();
+    expect(await running).toHaveProperty("done");
+    expect(working(data)).toEqual([]);
+  });
+});
+
+describe("the statistics\' period", () => {
+  test("7 days are seven UTC dates, the same ones for sign-ups, counts and places of faults", () => {
+    const w = fresh();
+    const today = Date.UTC(2026, 0, 8), times = [today + 12 * 60 * minute, today - 6 * day, today - 6 * day - 1, today - 7 * day + 12 * 60 * minute];
+    let at = 0;
+    const log = openLog(join(w.dir, "period.log"), { days: 30, rows: 1000 }, () => at);
+    closing.push(() => log.close());
+    times.forEach((time, i) => {
+      w.db.run("INSERT INTO accounts (id, created_at) VALUES (?, ?)", `usr_${i}`, time);
+      at = time;
+      log.record({ app: "a", name: "/api/ways sign-up", result: "500", ms: 1, fault: "Error", place: "mail.ts:12" });
+      log.flush();
+    });
+    const core = { db: { ...w.db, now: () => today + 12 * 60 * minute }, settings: { sourceLabels: [] } } as unknown as Parameters<typeof statistics>[0];
+    const seen = statistics(core, log, 7);
+    expect([seen.total, seen.formOpened, seen.faults.get("Error"), seen.places[0]!.count]).toEqual([2, 2, 2, 2]);
   });
 });
 

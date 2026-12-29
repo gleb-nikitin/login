@@ -1,6 +1,6 @@
 // createLogin: the login inside the host. It answers its own requests and tells the host who a request is from.
 import { join } from "node:path";
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import type { Server } from "bun";
 import * as accounts from "./accounts";
 import * as activity from "./activity";
@@ -17,6 +17,7 @@ import type { Core } from "./core";
 import { fitting, openDb, ownerOnly } from "./db";
 import { backup, folderBackups, opens, overdue, refusal as startRefusal, state, timed } from "./db/backup";
 import { openKeys } from "./db/keys";
+import { clearAbandoned } from "./db/scratch";
 import { compose, loginOrigin, mailIsShort } from "./letters";
 import { budgetNetworks, limitBook } from "./limits";
 import { readBody, requestBudget } from "./front";
@@ -70,7 +71,7 @@ export async function createLogin(given: Settings, hooks: Hooks, options: Option
   const why = await startRefusal(store, state(file));
   if (why) throw new Error(why);
   // What a backup or a restore left behind when the server was stopped in its middle: whole copies of the database.
-  for (const left of readdirSync(settings.folder)) if (/^(work|restore)-/.test(left)) rmSync(join(settings.folder, left), { recursive: true, force: true });
+  clearAbandoned(settings.folder);
 
   const db = openDb(file, now);
   try {

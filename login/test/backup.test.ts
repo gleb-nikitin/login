@@ -30,7 +30,7 @@ describe("backup", () => {
     expect(state(join(w.dir, "copy.db"))).toEqual({ number: 1, marked: true });
     expect(state(database())).toEqual({ number: 1, marked: false });
     expect(await opens(w.dir, store)).toBe(true);
-    expect(readdirSync(w.dir).filter((f) => f.startsWith("work-"))).toEqual([]);
+    expect(readdirSync(w.dir).filter((f) => f.startsWith("login-work-"))).toEqual([]);
   });
 
   test("a second copy of the server does not make a second one", async () => {

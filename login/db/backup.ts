@@ -1,6 +1,6 @@
 // Backups: a whole copy of the database, marked so that only `restore` opens it, numbered, kept on another machine (R-RST-1, R-RST-2).
 import { Database } from "bun:sqlite";
-import { createReadStream, createWriteStream, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, rmSync } from "node:fs";
 import { copyFile, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -15,6 +15,7 @@ import { leftOutOfBackups as challenges } from "../passkeys";
 import { leftOutOfBackups as passes } from "../passes";
 import { leftOutOfBackups as sessions } from "../sessions";
 import { leftOutOfBackups as signIns } from "../sign-in";
+import { scratch } from "./scratch";
 
 const minute = 60_000, hour = 60 * minute, day = 24 * hour;
 
@@ -62,8 +63,6 @@ export function outdated(names: string[], now: number): string[] {
     return seen.has(slot) || !seen.add(slot);
   }).map((b) => b.name);
 }
-
-const scratch = (near: string) => mkdtempSync(join(near, "work-"));
 
 /** What a restore ends anyway takes no room in a backup: each table's own file says what. Counts of tries stay. */
 function emptyVoided(copy: Database): void {
@@ -139,7 +138,7 @@ export type Result =
   | { old: true }
   | { failed: unknown };
 
-/** The database under `folder`/login.db, sent away. Packing runs in a process of its own, so no request waits. */
+/** The database under `folder`/login.db, sent away. Copying and packing run in a process of their own, so the server's thread stays free. */
 export async function backup(db: Db, folder: string, store: Backups, everyMs: number): Promise<Result> {
   const claimed = db.tx(() => {
     if (db.now() - Number(db.meta("backup_started_at") ?? 0) < everyMs * 0.9) return false;
@@ -157,7 +156,7 @@ export async function backup(db: Db, folder: string, store: Backups, everyMs: nu
       db.setMeta("backup", next);
       return next;
     });
-    const packed = join(work, "backup.db.gz"), name = nameOf(number, at);
+    const packed = join(work.path, "backup.db.gz"), name = nameOf(number, at);
     const child = Bun.spawn([process.execPath, import.meta.path, join(folder, "login.db"), packed], { stderr: "pipe" });
     const stuck = setTimeout(() => child.kill(9), 10 * minute);
     const code = await child.exited.finally(() => clearTimeout(stuck));
@@ -169,7 +168,7 @@ export async function backup(db: Db, folder: string, store: Backups, everyMs: nu
   } catch (error) {
     return { failed: error };
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    work.done();
   }
 }
 
@@ -198,9 +197,9 @@ export async function opens(folder: string, store: Backups, stop?: AbortSignal):
   try {
     const newest = ours(await store.list())[0];
     if (!newest) return false;
-    await store.fetch(newest.name, join(work, "a.gz"));
+    await store.fetch(newest.name, join(work.path, "a.gz"));
     if (stop?.aborted) return true;
-    const child = Bun.spawn([process.execPath, import.meta.path, "--check", join(work, "a.gz"), join(work, "a.db")], { stderr: "ignore" });
+    const child = Bun.spawn([process.execPath, import.meta.path, "--check", join(work.path, "a.gz"), join(work.path, "a.db")], { stderr: "ignore" });
     const end = () => child.kill(9);
     const stuck = setTimeout(end, 30 * minute);
     stop?.addEventListener("abort", end, { once: true });
@@ -212,7 +211,7 @@ export async function opens(folder: string, store: Backups, stop?: AbortSignal):
   } catch {
     return false;
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    work.done();
   }
 }
 

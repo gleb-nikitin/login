@@ -224,7 +224,8 @@ export type StatusPage = ReturnType<typeof statusPage>;
 
 /** Counts and no people. A source or campaign has its name only if the settings list it (R-LOG-2). */
 export function statistics(core: Core, log: Log, days: number) {
-  const from = core.db.now() - days * day;
+  // Whole UTC days, today and those before it: one start for the sign-ups, the counts and the places of faults.
+  const from = (Math.floor(core.db.now() / day) - (days - 1)) * day;
   const labels = new Set(core.settings.sourceLabels);
   const label = (came: string | null) => (!came ? "unknown" : labels.has(came) ? came : "other");
   const signUps = accounts.signUps(core.db, from);

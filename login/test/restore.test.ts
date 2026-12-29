@@ -59,7 +59,7 @@ describe("restore", () => {
     expect(after.rebuild).toBe(true);
     expect(after.number.split(".")[0]).toBe("2");
     expect(existsSync(join(w.dir, "login.db.before-restore"))).toBe(true);
-    expect(readdirSync(w.dir).filter((f) => f.startsWith("restore-"))).toEqual([]);
+    expect(readdirSync(w.dir).filter((f) => f.startsWith("login-work-"))).toEqual([]);
   });
 
   test("a second restore of the same backup has a higher number, whatever the clock says", async () => {

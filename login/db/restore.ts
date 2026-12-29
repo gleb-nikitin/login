@@ -1,6 +1,6 @@
 // `restore`: a backup becomes the database again, with what the apps know better, before anybody is served (R-RST-2 to R-RST-4).
 import { Database } from "bun:sqlite";
-import { mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import * as accounts from "../accounts";
 import * as changes from "../changes";
@@ -14,6 +14,7 @@ import type { Backups } from "../settings";
 import { endAll as endSignIns } from "../sign-in";
 import type { ListedUser, RestoreList } from "../web/restore-list";
 import { nameOf, ours, snapshot, unpack } from "./backup";
+import { scratch } from "./scratch";
 import { openDb, type Db } from "./index";
 
 export type Report = {
@@ -70,11 +71,11 @@ export async function restore(order: Order): Promise<Report> {
 
   // A replacement disk has no folder yet.
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const work = mkdtempSync(join(folder, "restore-"));
+  const work = scratch(folder);
   try {
-    const copy = join(work, "login.db");
-    await store.fetch(chosen.name, join(work, "backup.db.gz"));
-    await unpack(join(work, "backup.db.gz"), copy);
+    const copy = join(work.path, "login.db");
+    await store.fetch(chosen.name, join(work.path, "backup.db.gz"));
+    await unpack(join(work.path, "backup.db.gz"), copy);
     const db = openDb(copy, now);
     let report: Report, number: number;
     try {
@@ -105,12 +106,12 @@ export async function restore(order: Order): Promise<Report> {
       renameSync(database, `${database}.before-restore`);
     }
     for (const rest of ["-wal", "-shm"]) rmSync(`${database}${rest}`, { force: true });
-    await snapshot(copy, join(work, "new.db.gz"));
-    await store.put(nameOf(number, now()), join(work, "new.db.gz"));
+    await snapshot(copy, join(work.path, "new.db.gz"));
+    await store.put(nameOf(number, now()), join(work.path, "new.db.gz"));
     renameSync(copy, database);
     return report!;
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    work.done();
   }
 }
 
