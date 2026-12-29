@@ -11,6 +11,8 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+      # On a tag's own run the checkout leaves that tag without its message, which the check reads.
+      - run: git fetch --force --tags origin
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun run check
