@@ -119,5 +119,9 @@
   "web/store.ts": "f009f90d9aa9c3045dd16b1bb03e1500d88050d8abea2c7789592b28c4b058c1",
   "web/views.ts": "28a533ff567577fbee01e734be04beecae12cedd8acdefe049810572b38cb31e",
   "words.ts": "dd4fe9c091b86f922f7a7badb754d21b94426c20e420f932795d4768058b9621"
+ },
+ "security": {
+  "affected": "< 1.5.1",
+  "do": "Take 1.5.1 in: bun login/update.ts --propose"
  }
 }
