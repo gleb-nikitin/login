@@ -70,6 +70,7 @@ const calls: Record<string, Call> = {
   "/api/sign-in/email": { mails: true, run: ({ core, caller, body }) => outside.email(core, caller, body) },
   "/api/account/provider/connect": { needs: "session", run: ({ core, caller, body }) => outside.connect(core, caller, body) },
   "/api/account/provider/remove": { needs: "session", run: ({ core, caller, body }) => outside.remove(core, caller, body) },
+  "/api/account/move/stop": { needs: "session", run: ({ core, caller }) => waysIn.stopMove(core, caller) },
   "/api/account/secure": { needs: "session", run: ({ core, caller }) => waysIn.secure(core, caller) },
   "/api/account/close": { needs: "session", run: ({ core, caller }) => waysIn.close(core, caller) },
   "/api/web/pass": { needs: "session", run: ({ core, caller, body }) => web.pass(core, caller, body) },

@@ -7,6 +7,7 @@ import * as authenticator from "../authenticator";
 import { openDb } from "../db";
 import { openKeys } from "../db/keys";
 import { openLog } from "../log";
+import { outbox } from "../mail";
 import { mailActions } from "../mail-actions";
 import { setupLink } from "../operator";
 import { defaults, type Checked } from "../settings";
@@ -153,7 +154,7 @@ describe("the strong proof (R-SEC-6)", () => {
 
   test("the host guards an admin only with a confirmed address and a passkey or app; who says strong after the proof", async () => {
     const { w, rita, id } = await withRita();
-    expect(w.login.guard(id, true)).toEqual({ ok: false, why: "The account needs a passkey or an authenticator app first." });
+    expect(w.login.guard(id, true)).toEqual({ ok: false, why: "Add a passkey or app first." });
     await rita.post(`${HOST}/account/authenticator`, { as: id, do: "start" }, `${HOST}/account`);
     const setUp = await rita.post(`${HOST}/account/authenticator`, { as: id, do: "start" }, `${HOST}/account`);
     const secret = setUp.text.match(/name="secret" value="([^"]+)"/)![1]!;
@@ -215,13 +216,13 @@ describe("what an operator does", () => {
     const { w, boss } = await operatorWorld();
     const found = await boss.send(`${LOGIN}/operator?q=boss`), id = found.text.match(/id=(usr_[\w-]+)/)![1]!;
     for (const what of ["block", "close", "remove-operator"])
-      expect((await act(boss, "/operator/user", { id, do: what }, `/operator/user?id=${id}`)).text).toContain("This is the only operator.");
+      expect((await act(boss, "/operator/user", { id, do: what }, `/operator/user?id=${id}`)).text).toContain("Make another operator first.");
     expect(w.login.guard(id, false)).toEqual({ ok: false, why: "An operator’s account stays guarded." });
   });
 
   test("makes a second operator only of an account with a passkey or app, and then the first may go", async () => {
     const { w, boss, does } = await withRita();
-    expect((await does("make-operator")).text).toContain("needs a passkey or an authenticator app");
+    expect((await does("make-operator")).text).toContain("Add a passkey or app first.");
     const max = browser(w.sites);
     const second = await firstOperator(w, max, "max@company.com");
     expect(second.secret).toBeDefined();
@@ -339,7 +340,7 @@ describe("the mailbox and everything else lost (R-BACK-4)", () => {
 
   test("what is wrong with a move stands under its field, and nothing moves", async () => {
     const { does } = await withRita();
-    expect((await does("recover", { email: "rita@new.com", note: "" })).text).toContain('id="note-note" aria-live="polite">Write down');
+    expect((await does("recover", { email: "rita@new.com", note: "" })).text).toContain('id="note-note" aria-live="polite">Say what shows');
     expect((await does("recover", { email: "rita", note: "Called back." })).text).toContain('id="email-note" aria-live="polite">Enter the new email address.');
   });
 
@@ -355,6 +356,187 @@ describe("the mailbox and everything else lost (R-BACK-4)", () => {
     const page = (await boss.send(`${LOGIN}${at}`)).text;
     expect(page).toContain("rita@company.com");
     expect(page).toContain("The move to another address was stopped");
+  });
+});
+
+describe("every act has a name and a move has a brake (review F21, F23)", () => {
+  const asked = { email: "rita@new.com", note: "Called back on the number on file." };
+  const fields = async (b: Browser) => ({ as: (await b.send(`${HOST}/account`)).text.match(/name="as" value="([^"]+)"/)![1]! });
+  const letter = (w: World, to: string, subject: string) => w.mails.findLast((m) => m.to === to && m.subject === subject)?.text;
+
+  test("the history and the mails name the operator, the user reads only that an operator did", async () => {
+    const { w, at, id, does, boss, rita } = await withRita();
+    await does("block");
+    await does("unblock");
+    await w.login.tick();
+    expect(letter(w, BOSS, "An account was blocked")).toContain(`UTC by ${BOSS}.`);
+    expect((await boss.send(`${LOGIN}${at}`)).text).toContain(`, by ${BOSS}`);
+    await rita.post(`${HOST}/sign-in`, { way: "password", email: "rita@company.com", password: PASSWORD });
+    const mine = (await rita.send(`${HOST}/account`)).text;
+    expect(mine).toContain("Blocked by an operator");
+    expect(mine).not.toContain(BOSS);
+    expect((await does("recover", asked)).text).toContain("Both addresses have been mailed.");
+    await w.login.tick();
+    expect(letter(w, BOSS, "A move to another address was asked")).toContain(`${BOSS} asked to move account ${id}`);
+  });
+
+  test("operators are mailed when the right is given or taken, and a blocked operator is not", async () => {
+    const { w, boss } = await withRita();
+    const max = browser(w.sites);
+    await firstOperator(w, max, "max@company.com");
+    const found = await boss.send(`${LOGIN}/operator?q=max`), id = found.text.match(/id=(usr_[\w-]+)/)![1]!;
+    const does = (what: string) => act(boss, "/operator/user", { id, do: what }, `/operator/user?id=${id}`);
+    await does("remove-operator");
+    await w.login.tick();
+    expect(letter(w, "max@company.com", "An operator right changed")).toContain(`removed account ${id} as an operator`);
+    await does("make-operator");
+    await w.login.tick();
+    expect(letter(w, BOSS, "An operator right changed")).toContain(`${BOSS} made account ${id} an operator`);
+    const before = w.mails.filter((m) => m.to === "max@company.com").length;
+    await does("block");
+    await w.login.tick();
+    expect(w.mails.filter((m) => m.to === "max@company.com").length).toBe(before);
+  });
+
+  const RIGHTS = "An operator right changed";
+  const told = (w: World, subject: string) => w.mails.filter((m) => m.subject === subject).map((m) => m.to).sort();
+  async function secondOperator() {
+    const all = await withRita(), max = browser(all.w.sites);
+    await firstOperator(all.w, max, "max@company.com");
+    const found = await all.boss.send(`${LOGIN}/operator?q=max`), maxId = found.text.match(/id=(usr_[\w-]+)/)![1]!;
+    const onMax = (what: string, more: Record<string, string> = {}) => act(all.boss, "/operator/user", { id: maxId, do: what, ...more }, `/operator/user?id=${maxId}`);
+    return { ...all, maxId, onMax };
+  }
+
+  test("an operator made by a setup link on the server is told to those who are there", async () => {
+    const { w, maxId } = await secondOperator();
+    await w.login.tick();
+    expect(letter(w, BOSS, RIGHTS)).toContain(`A setup link on the server made account ${maxId} an operator`);
+  });
+
+  test("a move that takes an operator's right tells the other operators", async () => {
+    const { w, maxId, onMax } = await secondOperator();
+    expect((await onMax("recover", { email: "max@new.com", note: "Called back." })).text).toContain("Both addresses have been mailed.");
+    await w.login.tick();
+    w.mails.length = 0;
+    w.clock.wait(3 * day + minute);
+    await w.login.tick();
+    await w.login.tick();
+    expect(told(w, RIGHTS)).toEqual([BOSS]);
+    expect(letter(w, BOSS, RIGHTS)).toContain(`The move to a new address removed account ${maxId} as an operator`);
+  });
+
+  test("who has just lost the right hears of it, also when the mail is tried again, unless blocked", async () => {
+    const { w, onMax } = await secondOperator();
+    await w.login.tick();
+    w.mails.length = 0;
+    w.mailOut(true);
+    await onMax("remove-operator");
+    await w.login.tick();
+    w.mailOut(false);
+    w.clock.wait(5 * minute);
+    await w.login.tick();
+    expect(told(w, RIGHTS)).toEqual([BOSS, "max@company.com"]);
+    await onMax("make-operator");
+    await w.login.tick();
+    w.mails.length = 0;
+    w.mailOut(true);
+    await onMax("remove-operator");
+    await w.login.tick();
+    await onMax("block");
+    w.mailOut(false);
+    w.clock.wait(5 * minute);
+    await w.login.tick();
+    expect(told(w, RIGHTS)).toEqual([BOSS]);
+  });
+
+  test("a move stopped before its mails could go is not announced", async () => {
+    const { w, does } = await secondOperator();
+    await w.login.tick();
+    w.mails.length = 0;
+    w.mailOut(true);
+    await does("recover", asked);
+    await w.login.tick();
+    await does("stop-move");
+    w.mailOut(false);
+    w.clock.wait(5 * minute);
+    await w.login.tick();
+    expect(w.mails.filter((m) => /is being moved|moves to this address|move to another address/i.test(m.subject))).toEqual([]);
+    // A later move of the same account is announced.
+    await does("recover", asked);
+    await w.login.tick();
+    expect(told(w, "A move to another address was asked")).toEqual([BOSS, "max@company.com"]);
+    expect(told(w, "Your account is being moved")).toEqual(["rita@company.com"]);
+  });
+
+  test("a block notice queued without a name reads without one", async () => {
+    const { w, id } = await withRita();
+    const db = openDb(join(w.dir, "data", "login.db"), w.clock.now);
+    try {
+      const mail = outbox(db, openKeys(join(w.dir, "secret")), { decide: () => null, send: async () => {} });
+      db.tx(() => mail.queue({ letter: "blocked", to: BOSS, data: { id, at: w.clock.now() }, expiresAt: w.clock.now() + day }));
+    } finally {
+      db.close();
+    }
+    await w.login.tick();
+    expect(letter(w, BOSS, "An account was blocked")).toMatch(/UTC\./);
+    expect(letter(w, BOSS, "An account was blocked")).not.toContain("undefined");
+  });
+
+  test("an operator stops a move, and the note stays", async () => {
+    const { w, at, does, boss } = await withRita();
+    await does("recover", asked);
+    expect((await boss.send(`${LOGIN}${at}`)).text).toContain("Stop the move</button>");
+    expect((await does("stop-move")).text).toContain("The move is stopped.");
+    expect((await does("stop-move")).text).toContain("No move is waiting.");
+    w.clock.wait(4 * day);
+    await w.login.tick();
+    const old = browser(w.sites);
+    expect((await old.post(`${HOST}/sign-in`, { way: "password", email: "rita@company.com", password: PASSWORD })).status).toBe(303);
+  });
+
+  test("the signed-in user sees the move and stops it, after a fresh proof", async () => {
+    const { w, does, rita } = await withRita();
+    await does("recover", asked);
+    w.clock.wait(11 * minute);
+    const page = (await rita.send(`${HOST}/account`)).text;
+    expect(page).toContain("This account moves to another address on ");
+    expect((await rita.post(`${HOST}/account/move/stop`, await fields(rita), `${HOST}/account`)).to).toBe("/prove");
+    await rita.post(`${HOST}/prove`, { password: PASSWORD, ...(await fields(rita)) }, `${HOST}/prove`);
+    expect((await rita.post(`${HOST}/account/move/stop`, await fields(rita), `${HOST}/account`)).to).toBe("/account");
+    const after = (await rita.send(`${HOST}/account`)).text;
+    expect(after).toContain("The move is stopped.");
+    expect(after).not.toContain("This account moves to another address");
+    w.clock.wait(4 * day);
+    await w.login.tick();
+    const old = browser(w.sites);
+    expect((await old.post(`${HOST}/sign-in`, { way: "password", email: "rita@company.com", password: PASSWORD })).status).toBe(303);
+  });
+
+  test("a mistyped new address is asked about first", async () => {
+    const { w, does } = await withRita();
+    const typo = await does("recover", { email: "rita@gmial.com", note: "Called back." });
+    expect(typo.text).toContain("Move it anyway");
+    await w.login.tick();
+    expect(w.mails.some((m) => m.to === "rita@gmial.com")).toBe(false);
+    const accept = typo.text.match(/name="accept" value="([^"]+)"/)![1]!;
+    expect((await does("recover", { email: "rita@gmial.com", note: "Called back.", warned: "rita@gmial.com", accept })).text).toContain("Both addresses have been mailed.");
+  });
+
+  test("the only operator is not moved, also when they became the only one while the move waited", async () => {
+    const { w, boss } = await operatorWorld();
+    const id = (await boss.send(`${LOGIN}/operator?q=boss`)).text.match(/id=(usr_[\w-]+)/)![1]!;
+    expect((await act(boss, "/operator/user", { id, do: "recover", ...asked }, `/operator/user?id=${id}`)).text).toContain("Make another operator first.");
+    const max = browser(w.sites);
+    await firstOperator(w, max, "max@company.com");
+    expect((await act(boss, "/operator/user", { id, do: "recover", ...asked }, `/operator/user?id=${id}`)).text).toContain("Both addresses have been mailed.");
+    const other = (await boss.send(`${LOGIN}/operator?q=max`)).text.match(/id=(usr_[\w-]+)/)![1]!;
+    await act(boss, "/operator/user", { id: other, do: "remove-operator" }, `/operator/user?id=${other}`);
+    w.clock.wait(3 * day + minute);
+    await w.login.tick();
+    const still = browser(w.sites);
+    await byMail(w, still);
+    expect((await still.send(`${LOGIN}/account`)).text).toContain("The move to another address was stopped");
   });
 });
 

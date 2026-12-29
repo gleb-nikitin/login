@@ -126,7 +126,7 @@ export function rememberSource(req: Request): string | null {
   const url = new URL(req.url);
   if (parseCookies(req)[COOKIE.source]) return null;
   const source = tagsOf(req, url.searchParams, url.origin);
-  return Object.keys(source).length ? setCookie(COOKIE.source, pack(source), 90 * 24 * 60 * minute) : null;
+  return Object.keys(source).length ? setCookie(COOKIE.source, pack(source), 30 * 24 * 60 * minute) : null;
 }
 const setCookie = (name: string, value: string, maxAge: number) =>
   `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
@@ -152,7 +152,7 @@ class Flood extends Error {
 const PAGES = new Set([
   "/sign-in", "/sign-up", "/create-account", "/forgot", "/check-mail", "/code", "/resend", "/waiting", "/continue", "/create", "/whose",
   "/earlier", "/provider-return", "/add-email", "/account/provider", "/new-password", "/mail-link", "/account", "/account/name", "/account/confirm", "/account/confirm/code", "/account/password",
-  "/account/devices/end", "/account/email", "/account/email/code", "/account/secure", "/account/close", "/keep", "/account/authenticator", "/account/passkey", "/passkey", "/second-step", "/authenticator", "/prove", "/sign-out", "/operator", "/operator/user", "/operator/new", "/operator/statistics", "/operator/status", "/login-pass", "/login-join", "/login-trip", "/login-config",
+  "/account/devices/end", "/account/email", "/account/email/code", "/account/secure", "/account/close", "/account/move/stop", "/keep", "/account/authenticator", "/account/passkey", "/passkey", "/second-step", "/authenticator", "/prove", "/sign-out", "/operator", "/operator/user", "/operator/new", "/operator/statistics", "/operator/status", "/login-pass", "/login-join", "/login-trip", "/login-config",
 ]);
 
 /** The script and the style the pages use, all from this server. */
@@ -217,7 +217,8 @@ export function webPages(port: Port) {
     const put = (name: string, value: string, maxAge: number) => out.push(setCookie(name, value, maxAge));
     const drop = (name: string) => put(name, "", 0);
     const formToken = jar[COOKIE.form] || randomBytes(18).toString("base64url");
-    if (!jar[COOKIE.form]) put(COOKIE.form, formToken, 24 * 60 * minute);
+    // Every page shown keeps it a day longer, so that a browser in use never has its form refused for its age.
+    if (get || !jar[COOKIE.form]) put(COOKIE.form, formToken, 24 * 60 * minute);
 
     const respond = (body: string | null, status: number, headers: Record<string, string>) => {
       const all = new Headers(headers);
@@ -235,7 +236,14 @@ export function webPages(port: Port) {
     const data = new URLSearchParams(sent);
     const val = (name: string) => data.get(name) ?? "";
     if (!get && (req.headers.get("origin") !== own || !jar[COOKIE.form] || !same(val("form"), jar[COOKIE.form]!))) {
-      return plain("This request was refused. Reload the page and try again.", 403);
+      const say = "This request was refused. Reload the page and try again.";
+      // A script's post waits for JSON.
+      if (["/login-pass", "/login-trip", "/mail-link", "/passkey"].includes(path)) return respond(JSON.stringify({ say }), 403, { "content-type": "application/json", "cache-control": "no-store" });
+      const [href, where] = path === "/sign-up" || path === "/create-account" ? ["/sign-up", "sign up"]
+        : path === "/forgot" || path === "/authenticator" ? ["/forgot", "forgot password"]
+          : path.startsWith("/account") || path === "/sign-out" || path === "/prove" ? ["/account", "account"]
+            : path.startsWith("/operator") ? ["/operator", "users"] : ["/sign-in", "sign in"];
+      return html(view.refused(look, { href, where }), 403);
     }
 
     const person: Person = { network, agent: req.headers.get("user-agent") ?? "", device: jar[COOKIE.device] };
@@ -458,9 +466,10 @@ export function webPages(port: Port) {
           if (to) return go(to);
         }
         if (jar[COOKIE.asked]) drop(COOKIE.asked);
-        // Where to go after, kept for the mailed link and the code.
-        if (next) keepStep({ next });
-        else if (step.signIn || step.next) drop(COOKIE.step);
+        // Where to go after, kept for the mailed link and the code. A sign-in under way stays, with its page: its mail may
+        // still be opened here, however often the form was opened since. A new request replaces it.
+        if (next) keepStep({ ...step, next });
+        else if (step.next && !step.signIn) keepStep({ ...step, next: undefined });
         if (kept) drop(COOKIE.gone);
         return html(show(look, { ...(await entryBase(url.searchParams, up ? "sign-up" : "sign-in")), email: url.searchParams.get("email") ?? "", way: url.searchParams.get("way") ?? "", notice: kept ?? note, ask: true }));
       }
@@ -469,13 +478,14 @@ export function webPages(port: Port) {
       const source = sourceFrom(data), base = await entryBase(data);
       const again = async (more: Partial<view.Entry>, status = 422) => html(show(look, { ...base, way, email, password, ...more }), status);
       if (val("provider")) {
-        const next = safeNext(url.searchParams.get("next")) ?? step.next;
+        const next = safeNext(url.searchParams.get("next")) ?? (step.signIn ? undefined : step.next);
         return (await leave(val("provider"), { next }, "/api/provider/start", { source })) ?? again({ emailError: "That isn’t available right now." });
       }
       if (val("use")) return again({}, 200);
       if (val("choose")) return again({ password: "" }, 200);
       if (!email) return again({ emailError: "Enter your email address." });
-      const after = safeNext(url.searchParams.get("next")) ?? step.next;
+      // A page asked for with a mail that is out belongs to that address: another one does not inherit it.
+      const after = safeNext(url.searchParams.get("next")) ?? (!step.signIn || step.email === email ? step.next : undefined);
       const at: Step = { email, next: after, purpose: up ? "sign-up" : "sign-in" };
       let answer: Answer;
       if (up) {
@@ -742,7 +752,9 @@ export function webPages(port: Port) {
       say("You switched accounts. Reload this page.");
       return go("/account");
     }
-    if (unsure) return html(view.unavailable(look), 503);
+    // The way back from here is to the app's own page; with none, to the sign-in form.
+    const wayBack = port.home === "/account" ? { href: "/sign-in", where: "sign in" } : { href: port.home, where: look.company };
+    if (unsure) return html(view.unavailable(look, wayBack), 503);
     const forOperators = path === "/operator" || path.startsWith("/operator/");
     if (forOperators && !port.operator?.page) return plain("Not found", 404);
     if (!held) {
@@ -755,7 +767,7 @@ export function webPages(port: Port) {
     const account = async (more: Partial<view.AccountPage> = {}, status = 200) => {
       const answer = await call("/api/account", {});
       // Only an ended sign-in leads back to the form. A login that can't be reached is said, with a way to try again.
-      if (!("done" in answer)) return "no" in answer && ENDED.has(answer.no) ? signInAgain() : html(view.unavailable(look), 503);
+      if (!("done" in answer)) return "no" in answer && ENDED.has(answer.no) ? signInAgain() : html(view.unavailable(look, wayBack), 503);
       const ways = await call("/api/ways", {}), passkeys = offersPasskey(ways), providers = offersProviders(ways);
       return html(view.account(look, { token: formToken, a: answer.done.account as view.AccountView, home: port.home, passkeys, providers, notice: note, operator: port.operator?.is(held!) ? port.operator.at : undefined, ...more }), status);
     };
@@ -836,6 +848,13 @@ export function webPages(port: Port) {
       }
       say(after ? "Everything else is signed out. Set a new password, then check your ways in." : refusalOf(answer)?.say ?? "Try again.");
       return go(after ? arrive("/account") : "/account");
+    }
+    if (path === "/account/move/stop") {
+      if (get) return go("/account");
+      const answer = await call("/api/account/move/stop", {});
+      if ("ask" in answer && answer.ask === "fresh_proof") return go("/prove");
+      say("done" in answer ? "The move is stopped." : refusalOf(answer)?.say ?? "Try again.");
+      return go("/account");
     }
     if (path === "/account/close") {
       if (get) return html(view.closeAccount(look, { token: formToken, as: held.user }));

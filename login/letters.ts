@@ -71,7 +71,9 @@ export const mailIsShort = (core: Core): boolean =>
   core.settings.mailsADay !== undefined && core.outbox.today() >= 0.8 * core.settings.mailsADay;
 
 /** The mails `tellOperators` queues. */
-const operatorNotices = new Set(["blocked", "backup-overdue", "backup-broken", "networks-stopped", "mail-slow", "provider-refused"]);
+const operatorNotices = new Set(["blocked", "backup-overdue", "backup-broken", "networks-stopped", "mail-slow", "provider-refused", "right-changed", "move-asked"]);
+/** What tells of a move to a new address. */
+const moveNotices = new Set(["recover-old", "recover-new", "move-asked"]);
 /** An operator who can still sign in. */
 export const mayHearAsOperator = (a: accounts.Account): boolean =>
   a.operatorAt !== null && a.email !== null && a.confirmedAt !== null && !a.blockedAt && !a.closedAt;
@@ -79,12 +81,16 @@ export const mayHearAsOperator = (a: accounts.Account): boolean =>
 export const compose = (core: Core, step: Step): Letter | null => ownWords(core, step, written(core, step));
 
 function written(core: Core, step: Step): Letter | null {
-  const { company, contact } = core.settings, data = step.data as { token?: string; code?: string; purpose?: string; app?: string; why?: string; label?: string; what?: string; known?: boolean; undo?: string; stopped?: number; refused?: number; deleteAt?: number; provider?: string; id?: string; at?: number; dueAt?: number };
+  const { company, contact } = core.settings, data = step.data as { token?: string; code?: string; purpose?: string; app?: string; why?: string; label?: string; what?: string; known?: boolean; by?: string; given?: boolean; undo?: string; stopped?: number; refused?: number; deleteAt?: number; provider?: string; id?: string; at?: number; dueAt?: number };
   const account = accounts.byEmail(core.db, step.to);
   // A mail waits and is retried, and a right can end meanwhile: asked again at every try. The company's contact gets one
   // only while no operator can, also where the contact is an operator's own address.
-  if (operatorNotices.has(step.letter) && !(account && mayHearAsOperator(account))
+  // Who has just lost the right hears of it, unless blocked or closed.
+  const lostIt = step.letter === "right-changed" && !data.given && !!account && data.id === account.id && !account.blockedAt && !account.closedAt;
+  if (operatorNotices.has(step.letter) && !lostIt && !(account && mayHearAsOperator(account))
     && !(step.to === contact && !accounts.operators(core.db).some(mayHearAsOperator))) return null;
+  // A move that was stopped is not announced. Its day is what every such mail holds.
+  if (moveNotices.has(step.letter) && !core.db.get("SELECT 1 FROM recoveries WHERE due_at = ? AND stopped_at IS NULL", data.dueAt!)) return null;
   const letter = (subject: string, ...lines: string[]): Letter => ({ to: step.to, subject, text: `${lines.filter(Boolean).join("\n\n")}\n\n${company}\n` });
   if (step.letter === "new-device")
     return letter(`A new sign-in to your ${company} account`, `Signed in on ${data.label}.`,
@@ -118,8 +124,14 @@ function written(core: Core, step: Step): Letter | null {
     return letter(`${data.provider} sign-in needs you`, `${data.provider} refused this server’s secrets, so nobody gets in that way.`, `Check the ${data.provider} settings.`);
   // To the operators: a block may be younger than the last backup, and a restore is told of it from here (R-RST-1).
   if (step.letter === "blocked")
-    return letter("An account was blocked", `Account ${data.id}`, `Blocked at ${new Date(data.at!).toISOString().slice(0, 16).replace("T", " ")} UTC.`,
+    return letter("An account was blocked", `Account ${data.id}`, `Blocked at ${new Date(data.at!).toISOString().slice(0, 16).replace("T", " ")} UTC${data.by ? ` by ${data.by}` : ""}.`,
       "Keep this mail: a restore of an older backup has to be told the id.");
+  if (step.letter === "right-changed")
+    return letter("An operator right changed", `${data.by} ${data.given ? "made" : "removed"} account ${data.id} ${data.given ? "an operator" : "as an operator"}.`,
+      "Not expected? Look at the account on the operator pages.");
+  if (step.letter === "move-asked")
+    return letter("A move to another address was asked", `${data.by} asked to move account ${data.id} to another email address on ${day(data.dueAt!)}.`,
+      "Not expected? Open the account on the operator pages and choose “Stop the move”.");
   if (step.letter === "account-ready")
     return letter("Your account is ready", `Your account is ready. Sign in with a code by email, in any ${company} app.`);
   if (step.letter === "recover-old")

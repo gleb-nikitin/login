@@ -167,7 +167,7 @@ describe("the changes a second server takes, when a later answer is lost", () =>
       { address: LOGIN, app: "photos", key: w.key, origin: PHOTOS, company: "Company", file: w.file, proxy: "x-forwarded-for", home: "/",
         onChange: (c) => void (c.kind === "session_ended" && heard.push(c.session!)) },
       { fetch: flaky, now: w.clock.now, timer: false });
-    const who = (b: ReturnType<typeof browser>) => mine.who(w.request(PHOTOS, b)) as { user?: string; session?: string };
+    const who = (b: ReturnType<typeof browser>) => mine.who(w.request(PHOTOS, b)) as { user?: string; session?: string; signedOut?: boolean };
     const rita = browser(w.sites), sam = browser(w.sites);
     await w.signUp(rita, PHOTOS);
     await sam.post(`${HOST}/sign-up`, { way: "password", email: "sam@company.com", password: PASSWORD });

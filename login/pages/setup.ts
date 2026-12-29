@@ -10,7 +10,7 @@ import * as passkeys from "../passkeys";
 import { labelOf } from "../api";
 import { sentences } from "../say";
 import { uriOf } from "../ways-in";
-import { ASSETS, esc, field, page, qrOf, title, type Look } from "../web/html";
+import { ASSETS, back, esc, field, page, qrOf, title, type Look } from "../web/html";
 import { keyHelp } from "../web/views";
 
 const headers = {
@@ -23,7 +23,7 @@ export function setupPage(core: Core, log: Log) {
   const host = core.settings.apps.find((a) => a.kind === "host") ?? core.settings.apps[0]!;
   const home = "address" in host ? host.address.replace(/\/$/, "") : "";
 
-  const over = () => Response.json({ panel: `${title("This link no longer works")}<p>Ask for a new one.</p>` }, { headers });
+  const over = () => Response.json({ panel: `${back(`${home}/sign-in`, "sign in")}${title("This link no longer works")}<p>Ask for a new one.</p>` }, { headers });
   const done = (operatorNow: boolean) => Response.json({
     panel: `${title("Done")}<p>${operatorNow ? "You are an operator." : "Your account is ready."} Other ways of this kind are removed and every sign-in has ended.</p>
 <a class="button main" href="${esc(home)}/sign-in${operatorNow ? "?next=%2Foperator" : ""}">Sign in</a>`,
@@ -57,7 +57,7 @@ export function setupPage(core: Core, log: Log) {
     const appPanel = (secret: string, error?: string) => {
       const uri = uriOf(core.settings.company, account.email!, secret);
       return Response.json({
-        panel: `${title("Set up your authenticator app")}<p>Scan this with your app, or type the key. Then type the code it shows.</p>
+        panel: `<button type="button" class="button back" data-setup="back"><span aria-hidden="true">‹</span> Back to choices</button>${title("Set up your authenticator app")}<p>Scan this with your app, or type the key. Then type the code it shows.</p>
 <div class="qr-box">${qrOf(uri).replace("<svg", '<svg class="qr" role="img" aria-label="QR code for your authenticator app"')}</div>
 <p class="key"><code>${esc(secret.match(/.{1,4}/g)!.join(" "))}</code></p>
 ${keyHelp(secret)}<p class="quiet">Turn on the app’s backup.</p>

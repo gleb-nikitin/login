@@ -240,6 +240,8 @@ describe("in an app on the user's computer", () => {
     await mailReader.send(address);
     const shown = JSON.parse((await mailReader.send(address, { form: { token } })).text) as { panel: string };
     expect(shown.panel).toContain(`href="${FILES}/mail-link#${token}"`);
+    // Back leads to where the users sign in, not to the operators' page of the login's host.
+    expect(shown.panel).toContain(`href="${HOST}/sign-in"`);
     // The new address is not confirmed yet, so the mailbox's owner is asked whose the account is (R-NEW-3).
     expect((await openLink(app, `${FILES}/mail-link#${token}`)).next).toBe("/whose");
     expect((await app.post(`${FILES}/whose`, { mine: "no" })).to).toBe("/new-password");
@@ -504,5 +506,61 @@ describe("a change sent with the cookie from another address of the domain (revi
       }
       expect(ask("GET")).toMatchObject({ emailUnconfirmed: "rita@company.com" });
     }
+  });
+});
+
+describe("pages that never end nowhere (review F15, F32)", () => {
+  test("a mailed link still signs in after the form was opened again", async () => {
+    const w = await world(), b = browser(w.sites);
+    await w.confirmed(b);
+    const later = browser(w.sites);
+    await later.post(`${HOST}/sign-in?next=/notes`, { way: "link", email: "rita@company.com" });
+    const { link } = await w.mail();
+    await later.send(`${HOST}/sign-in`);
+    expect((await openLink(later, link)).next).toBe("/notes");
+    expect((await later.send(`${HOST}/account`)).status).toBe(200);
+  });
+  test("another address asked for from the plain form does not inherit the page", async () => {
+    const w = await world(), b = browser(w.sites);
+    await w.confirmed(b);
+    const later = browser(w.sites);
+    await later.post(`${HOST}/sign-in?next=/notes`, { way: "link", email: "max@company.com" });
+    await later.post(`${HOST}/sign-in`, { way: "link", email: "rita@company.com" });
+    expect((await openLink(later, (await w.mail()).link)).next).toBe("/");
+  });
+
+  test("a form's cookie is kept a day longer at every page, and a refused form is a page with a way back", async () => {
+    const w = await world(), b = browser(w.sites);
+    await w.signUp(b, HOST);
+    const page = await b.send(`${HOST}/account`);
+    expect(page.headers.getSetCookie().some((c) => c.startsWith("__Host-login-form=") && c.includes("Max-Age=86400"))).toBe(true);
+    b.jar(HOST).delete("__Host-login-form");
+    const refused = await b.send(`${HOST}/sign-out`, { form: { form: "old" } });
+    expect(refused.status).toBe(403);
+    expect(refused.text).toContain("This page was open too long");
+    expect(refused.text).toContain('href="/account"><span aria-hidden="true">‹</span> Back to account');
+    expect((await b.send(`${HOST}/account`)).status).toBe(200);
+    const script = await b.send(`${HOST}/mail-link`, { form: { form: "old", token: "x" } });
+    expect(JSON.parse(script.text).say).toContain("This request was refused.");
+  });
+
+  test("a link opened in another browser has a way back", async () => {
+    const w = await world(), b = browser(w.sites);
+    await w.confirmed(b);
+    const asked = browser(w.sites);
+    await asked.post(`${HOST}/sign-in`, { way: "link", email: "rita@company.com" });
+    const said = await openLink(browser(w.sites), (await w.mail()).link);
+    expect(said.panel).toContain("Back to sign in");
+  });
+
+  test("the cursor stands in the field that has the error", async () => {
+    const w = await world(), b = browser(w.sites);
+    const page = (await b.post(`${HOST}/sign-in`, { way: "password", email: "", password: "x" })).text;
+    expect(page).toMatch(/id="email"[^>]* autofocus/);
+    expect(page).not.toMatch(/id="password"[^>]* autofocus/);
+  });
+
+  test("tags are remembered for 30 days (R-SRC-1)", () => {
+    expect(rememberSource(new Request(`${HOST}/?utm_source=news`))).toContain(`Max-Age=${30 * 24 * 60 * 60}`);
   });
 });

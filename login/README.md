@@ -339,8 +339,10 @@ alone. It makes the account if there is none. The same command without `--operat
 The operator pages are at `/operator` on the login's host name and nowhere else (the account screen links there): find a
 user, block, sign out everywhere, close and open, a new account, a move to a new address for somebody who lost everything,
 the status, and statistics. They open only with a
-passkey or an authenticator code used within the last hour. Every block is mailed to all operators: keep those mails, a
-restore asks for the ids.
+passkey or an authenticator code used within the last hour. An account's history there names the operator behind each act.
+All operators are mailed about every block, every operator right given or taken and every move asked: keep the mails about
+blocks, a restore asks for the ids. A move waits 72 hours, in which an operator can stop it on the account's page, and the
+user on their own account page.
 
 Admins of your own apps: `login.guard(user, true)` once they have a passkey or an authenticator app. `login.who` then says
 `strong: true` after they used one within the hour; check it together with your own list of admins. A restore takes every

@@ -98,7 +98,10 @@ addEventListener("click", (e) => {
 // The picked way is shown selected; the radio itself is then not needed on screen.
 document.documentElement.classList.add("js");
 for (const radio of document.querySelectorAll(".ways input"))
-  radio.addEventListener("change", () => { for (const r of radio.form.querySelectorAll(".ways input")) r.parentElement.classList.toggle("selected", r.checked); });
+  radio.addEventListener("change", () => {
+    radio.form.dataset.way = radio.value;
+    for (const r of radio.form.querySelectorAll(".ways input")) r.parentElement.classList.toggle("selected", r.checked);
+  });
 
 // The waiting screen moves on by itself once the mailed link is used in this browser.
 const waiting = document.querySelector("[data-waiting]");
@@ -125,7 +128,10 @@ if (link) {
     .then((r) => r.json())
     .then((answer) => {
       if (answer.next) return location.replace(answer.next);
-      if (answer.panel) return (link.innerHTML = answer.panel);
+      if (answer.panel) {
+        link.className = "stack";
+        return (link.innerHTML = answer.panel);
+      }
       // Turned away for now: the token is only in this page's memory, so the next try is offered here.
       link.innerHTML = `<p class="notice" role="alert"></p><button type="button" class="button main">Try again</button>`;
       link.querySelector("p").textContent = answer.say;

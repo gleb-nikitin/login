@@ -78,6 +78,11 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 form:has([value=password]:checked) [data-for~=password], form:has([value=link]:checked) [data-for~=link] { display: block; }
 form:has([value=link]:checked) p[data-for~=link] { text-align: center; }
 span[data-for] { text-align: center; }
+/* A browser without :has() (Firefox before 121, Safari before 15.4): the form says its way, and the script keeps that up to date. */
+@supports not selector(:has(*)) {
+  [data-way=password] [data-for~=password], [data-way=link] [data-for~=link] { display: block; }
+  [data-way=link] p[data-for~=link] { text-align: center; }
+}
 
 .reveal { position: relative; }
 .reveal .input { padding-right: calc(var(--tall) + .5rem); }
@@ -99,3 +104,4 @@ th, td { border-bottom: 1px solid var(--line); padding: .4rem .5rem; text-align:
 th:first-child, td:first-child { padding-left: 0; }
 .wrap > .switch { flex-wrap: wrap; }
 .stack > .button, .stack form > .button { width: 100%; }
+.stack > .button.back { width: auto; }

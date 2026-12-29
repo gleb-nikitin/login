@@ -55,7 +55,7 @@ export function operatorPages(core: Core, log: Log, app: string) {
 <form method="get" action="/operator">${field({ name: "q", label: "Email, name or id", value: q, focus: true })}<button class="button main">Search</button></form>${results}`);
   }
 
-  function user(a: Ask, id: string, note: { notice?: string; error?: string } = {}, code = 200): Shown {
+  function user(a: Ask, id: string, note: { notice?: string; error?: string; warnings?: string[] } = {}, code = 200): Shown {
     const u = operator.userPage(core, id);
     if (!u) return show(a.look, "No such account", "/operator", `${back("/operator", "users")}${title("There is no such account")}${status(note.notice)}`, note.notice ? 200 : 404);
     const { account: x } = u;
@@ -78,12 +78,17 @@ export function operatorPages(core: Core, log: Log, app: string) {
       x.operatorAt ? button("remove-operator", "Remove the operator right") : button("make-operator", "Make operator"),
     ].join("");
     const moving = !a.get && a.data.get("do") === "recover" ? note.error : undefined;
-    const aboutNote = moving?.startsWith("Write down");
-    const move = u.recovery
-      ? `<p>Moves to <strong>${esc(u.recovery.email)}</strong> on ${date(u.recovery.due)}. A code mailed to the current address stops it.</p><p class="quiet">${esc(u.recovery.note)}</p>`
+    const aboutNote = moving?.startsWith("Say what shows");
+    const warned = note.warnings ?? [], typed = a.data.get("email") ?? "";
+    const past = u.pastMoves.map((m) => `<li>${m.stopped ? "Stopped" : "Moved"}: to ${esc(m.email)}<br><span class="quiet">asked ${date(m.asked)}. ${esc(m.note)}</span></li>`);
+    const move = (u.recovery
+      ? `<p>Moves to <strong>${esc(u.recovery.email)}</strong> on ${date(u.recovery.due)}. A code mailed to the current address stops it, and so does the user on their account page.</p><p class="quiet">${esc(u.recovery.note)}</p>
+${form(a, "/operator/user", `${hidden("id", x.id)}${hidden("do", "stop-move")}<button class="button">Stop the move</button>`)}`
       : `<p class="quiet">For somebody who lost the mailbox and every other way in. Both addresses are mailed, and it happens in 72 hours.</p>
-${form(a, "/operator/user", `${hidden("id", x.id)}${hidden("do", "recover")}${emailField(a.data.get("email") ?? "", { label: "New email", autocomplete: "off", invalid: !!moving && !aboutNote, note: aboutNote ? "" : esc(moving ?? "") })}
-${field({ name: "note", label: "What shows they are the owner", value: a.data.get("note") ?? "", invalid: aboutNote, note: aboutNote ? esc(moving!) : "" })}<button class="button">Move to the new address</button>`)}`;
+${form(a, "/operator/user", `${hidden("id", x.id)}${hidden("do", "recover")}${warned.length ? hidden("warned", typed) : ""}${emailField(typed, { label: "New email", autocomplete: "off", focus: !!moving && !aboutNote, invalid: !!moving && !aboutNote, note: aboutNote ? "" : esc(moving ?? "") })}
+${field({ name: "note", label: "What shows they are the owner", value: a.data.get("note") ?? "", focus: aboutNote, invalid: aboutNote, note: aboutNote ? esc(moving!) : "" })}${warned.length
+        ? `<button class="button kept" name="accept" value="${esc(warned.join(" "))}" data-kept="${esc(typed)}"><span class="anyway">Move it anyway</span><span class="usual">Move to the new address</span></button>`
+        : '<button class="button">Move to the new address</button>'}`)}`) + (past.length ? list(past, "") : "");
     return show(a.look, nameOf(x), "/operator", `${back("/operator", "users")}${title(nameOf(x))}${status(note.notice)}${moving ? "" : alert(note.error)}
 <p>${x.name ? `${esc(x.name)}<br>` : ""}<span class="quiet">${esc(x.id)}</span>${x.email ? `<br><span class="quiet">${x.confirmedAt !== null ? "Email confirmed" : "Email not confirmed"}</span>` : ""}</p>
 ${states.length ? `<p><strong>${states.map(esc).join(" · ")}</strong></p>` : ""}
@@ -92,7 +97,7 @@ ${section("Signed in", list(u.devices.map((d) => `<li>${esc(d.label)}<br><span c
 ${section("Where they came from", list(source, "Unknown."))}
 ${section("Actions", `<div class="stack">${actions}</div>`)}
 ${section("Lost the mailbox", move)}
-${section("History", list(u.history.map((h) => `<li>${esc(said[h.kind] ?? h.kind)}<br><span class="quiet">${date(h.at)}, by ${who[h.by]}</span></li>`), "Nothing."))}`, code);
+${section("History", list(u.history.map((h) => `<li>${esc(said[h.kind] ?? h.kind)}<br><span class="quiet">${date(h.at)}, by ${h.operator ? esc(h.operator) : who[h.by]}</span></li>`), "Nothing."))}`, code);
   }
 
   function userAction(a: Ask): Shown {
@@ -101,10 +106,14 @@ ${section("History", list(u.history.map((h) => `<li>${esc(said[h.kind] ?? h.kind
       : what === "sign-out" ? operator.signOutAll(core, a.session, id) : what === "close" ? operator.close(core, a.session, id)
         : what === "reopen" ? operator.reopen(core, a.session, id) : what === "delete" ? operator.remove(core, a.session, id)
           : what === "make-operator" ? operator.setOperator(core, a.session, id, true) : what === "remove-operator" ? operator.setOperator(core, a.session, id, false)
-            : what === "recover" ? operator.recover(core, a.session, id, a.data.get("email") ?? "", a.data.get("note") ?? "") : { error: "Something went wrong. Try again." };
+            : what === "recover" ? operator.recover(core, a.session, id, a.data.get("email") ?? "", a.data.get("note") ?? "",
+              // "Move it anyway" was about the address it was said of.
+              a.data.get("warned") === a.data.get("email") ? (a.data.get("accept") ?? "").split(" ").filter(Boolean) : [])
+              : what === "stop-move" ? operator.stopMove(core, a.session, id) : { error: "Something went wrong. Try again." };
     // Signing out everywhere may have ended this very session.
     if (!core.sessions.live(a.session.account, a.session.id)) return { go: "/sign-in?next=%2Foperator" };
-    return user(a, id, "said" in out ? { notice: out.said } : { error: out.error }, "said" in out ? 200 : 422);
+    const warned = "warnings" in out ? (out.warnings as { id: string }[]).map((w) => w.id) : undefined;
+    return user(a, id, "said" in out ? { notice: out.said } : { error: out.error, warnings: warned }, "said" in out ? 200 : 422);
   }
 
   function confirmDelete(a: Ask, id: string): Shown {

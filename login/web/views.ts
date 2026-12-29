@@ -1,7 +1,7 @@
 // The screens of the web kit, as HTML. They show what an answer asks for and know no rules.
 import { sentences } from "../say";
 import type { Warning } from "../hints";
-import { alert, ASSETS, back, emailField, entered, esc, field, hidden, page, status, title, type Look } from "./html";
+import { alert, ASSETS, back, day, emailField, entered, esc, field, hidden, page, status, title, type Look } from "./html";
 
 /** What a form carries along: the hidden fields every post needs. */
 export type Form = { token: string };
@@ -77,17 +77,17 @@ ${form(o, up ? "/sign-up" : "/sign-in", `${source}${onEmail ? hidden("warned", o
 <fieldset aria-label="Ways"><div class="ways">${ways}${o.passkey ? passkeyButton(o, "new", `${icons.passkey}<span><small>${verb}</small> Passkey</span>`, " way apart") + passkeySaid : ""}${(o.providers ?? []).map((p, i) => providerButton(p, verb, i ? " way" : " way apart")).join("")}</div></fieldset>
 <div class="chosen">
 <div data-for="password link">${emailField(o.email ?? "", {
-    focus: !o.email || !!onEmail, invalid: !!o.emailError,
+    focus: !o.email || !!onEmail || !!o.emailError, invalid: !!o.emailError,
     note: onEmail ? emailNote(onEmail) : esc(o.emailError ?? ""),
   })}</div>
 <div data-for="password">${field({
     name: "password", label: "Password", type: "password", value: o.password, maxlength: 512,
-    autocomplete: up ? "new-password" : "current-password", newPassword: up, focus: !!o.email && !onEmail,
+    autocomplete: up ? "new-password" : "current-password", newPassword: up, focus: !!o.email && !onEmail && !o.emailError,
     invalid: !!o.passwordError, note: esc(onPassword?.say ?? o.passwordError ?? ""),
   })}</div>
 <p class="quiet" data-for="link">We email you a link and a code.<br>No password needed.</p>
 ${buttons}
-</div>`, ' class="picker"')}`;
+</div>`, ` class="picker" data-way="${way}"`)}`;
   const help = up || look.solo ? "" : `<div class="help"><a class="button" href="/forgot">Forgot password?</a></div>`;
   return page(look, up ? "Sign up" : "Sign in", body, { wide: true, before: look.solo ? "" : tabs(up, o.query), after: help });
 }
@@ -162,8 +162,8 @@ ${form(o, "/second-step", `<button class="button" name="mail" value="1">Email me
 /** The way back with the app alone (R-BACK-3): the address and one code. */
 export const byApp = (look: Look, o: Form & { email?: string; error?: string; emailError?: string }) =>
   page(look, "Use your authenticator app", `${back("/forgot", "forgot password")}${title("Use your authenticator app")}
-${form(o, "/authenticator", `${emailField(o.email ?? "", { focus: !o.email, invalid: !!o.emailError, note: esc(o.emailError ?? "") })}
-${field({ name: "code", label: "Code from the app", autocomplete: "one-time-code", code: true, focus: !!o.email, invalid: !!o.error, note: esc(o.error ?? "") })}
+${form(o, "/authenticator", `${emailField(o.email ?? "", { focus: !o.email || !!o.emailError, invalid: !!o.emailError, note: esc(o.emailError ?? "") })}
+${field({ name: "code", label: "Code from the app", autocomplete: "one-time-code", code: true, focus: !!o.email && !o.emailError, invalid: !!o.error, note: esc(o.error ?? "") })}
 <button class="button main">Sign in</button>`)}`);
 
 const apps = [
@@ -230,8 +230,9 @@ export const linkOpened = (look: Look, o: Form) =>
 <noscript><p class="notice" role="alert">This page needs scripts. Type the code from the mail where you started.</p></noscript></div>`);
 
 /** What a link shows where it can't finish: the code to type in, or the sentence. Only the panel's inside. */
-export const linkCode = (code: string, open?: { name: string; address: string }) =>
-  `${title("Type this code where you started")}<p class="bigcode">${esc(code.slice(0, code.length >> 1))} ${esc(code.slice(code.length >> 1))}</p>
+/** `home`: where the users sign in, when this page is not on their address. */
+export const linkCode = (code: string, open?: { name: string; address: string }, home = "") =>
+  `${back(`${home}/sign-in`, "sign in")}${title("Type this code where you started")}<p class="bigcode">${esc(code.slice(0, code.length >> 1))} ${esc(code.slice(code.length >> 1))}</p>
 ${open ? `<a class="button main" href="${esc(open.address)}">Open ${esc(open.name)}</a>` : ""}
 <p>This link was not asked for in this browser, so it does not sign in here. If you did not ask for it, close this page.</p>`;
 
@@ -266,6 +267,7 @@ export const providerAnswer = (look: Look, o: { home: string; params: string }) 
 // --- the account -------------------------------------------------------------
 
 export type AccountView = {
+  moves_at?: number;
   user: string; name?: string; email?: string; email_unconfirmed?: string; password: boolean; only_way?: string;
   authenticator: { on: boolean; second_step: boolean };
   passkeys: { id: string; label: string; added: number }[];
@@ -300,12 +302,12 @@ export function account(look: Look, o: AccountPage) {
   const connect = (o.providers ?? []).filter((p) => !a.providers.some((t) => t.provider === p))
     .map((p) => form(o, "/account/provider", `${as}${hidden("connect", p)}<button class="button">Connect ${titles[p]}</button>`)).join("");
   // What goes with a warning stands beside its choice, not at the end of the card.
-  return page({ ...look, also: o.warning ? undefined : look.also }, "Your account", `<div hidden data-account="${esc(a.user)}"></div>${o.home === "/account" ? "" : back(o.home, look.company)}${title("Your account")}${status(o.notice)}${status(a.only_way)}
-<section class="stack" aria-label="Name">${form(o, "/account/name", `${as}${field({ name: "name", label: "Name", value: a.name ?? "", autocomplete: "name", maxlength: 64, note: esc(o.nameError ?? ""), invalid: !!o.nameError })}<button class="button">Save name</button>`)}</section>
+  return page({ ...look, also: o.warning ? undefined : look.also }, "Your account", `<div hidden data-account="${esc(a.user)}"></div>${o.home === "/account" ? "" : back(o.home, look.company)}${title("Your account")}${status(o.notice)}${a.moves_at ? `<div class="stack">${alert(`This account moves to another address on ${day(a.moves_at)}. Not you?`)}${form(o, "/account/move/stop", `${as}<button class="button main">Stop the move</button>`)}</div>` : ""}${status(a.only_way)}
+<section class="stack" aria-label="Name">${form(o, "/account/name", `${as}${field({ name: "name", label: "Name", value: a.name ?? "", autocomplete: "name", focus: !!o.nameError, maxlength: 64, note: esc(o.nameError ?? ""), invalid: !!o.nameError })}<button class="button">Save name</button>`)}</section>
 <section class="stack" aria-label="Email"><h2 class="heading">Email</h2>${address}${change}</section>
 <section class="stack" aria-label="Password"><h2 class="heading">Password</h2>
 ${form(o, "/account/password", `${as}<input type="email" autocomplete="username" value="${esc(email)}" hidden readonly>
-${field({ name: "password", label: a.password ? "New password" : "Password", type: "password", autocomplete: "new-password", newPassword: true, maxlength: 512, value: o.password, invalid: !!o.passwordError, note: esc(o.warning?.say ?? o.passwordError ?? "") })}
+${field({ name: "password", label: a.password ? "New password" : "Password", type: "password", autocomplete: "new-password", focus: !!o.passwordError || !!o.warning, newPassword: true, maxlength: 512, value: o.password, invalid: !!o.passwordError, note: esc(o.warning?.say ?? o.passwordError ?? "") })}
 ${o.warning
     ? `<button class="button main" name="choose" value="1">Choose another</button><button class="button" name="accept" value="${esc(o.warning.id)}">Continue anyway</button>${look.also ? `<p class="quiet also" role="status">${esc(look.also)}</p>` : ""}`
     : `<button class="button">${a.password ? "Change password" : "Set password"}</button>`}`)}</section>
@@ -349,6 +351,9 @@ export const stillIn = (look: Look, why: string) =>
   page(look, "Still signed in", `${back("/account", "account")}${title("That device is still signed in.")}<p>${esc(why)}</p>`);
 
 /** One network asked too often (R-LIM-11). */
+/** A form this browser may no longer send: nothing was done with it. */
+export const refused = (look: Look, from: { href: string; where: string }) =>
+  page(look, "Open the page again", `${back(from.href, from.where)}${title("This page was open too long")}<p>Nothing was changed. Open it again and repeat what you did.</p>`);
 export const busy = (look: Look) =>
   page(look, "Please wait", `${title(sentences.too_many)}<a class="button main" href="" data-again>Try again</a>`);
 
@@ -356,8 +361,9 @@ export const busy = (look: Look) =>
 export const broke = (look: Look) =>
   page(look, "Something went wrong", `${title(sentences.invalid)}<a class="button main" href="">Try again</a>`);
 
-export const unavailable = (look: Look) =>
-  page(look, "Please wait", `${title("We can't check your sign-in right now. Nothing is lost.")}<a class="button main" href="">Try again</a>`);
+/** `from`: where its way back leads; none on the sign-in and sign-up forms' own address. */
+export const unavailable = (look: Look, from?: { href: string; where: string }) =>
+  page(look, "Please wait", `${from ? back(from.href, from.where) : ""}${title("We can't check your sign-in right now. Nothing is lost.")}<a class="button main" href="">Try again</a>`);
 
 export const changeEmail = (look: Look, o: Form & { as: string; old: string; email?: string; error?: string; warnings?: Warning[] }) => {
   const warned = o.warnings?.[0];

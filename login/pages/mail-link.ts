@@ -44,7 +44,7 @@ export function mailLink(core: Core, calls: ReturnType<typeof api>, log: Log, an
     // A claimed https address would lead back to this page, so only an app's own scheme gets the button.
     const back = app.kind !== "host" && app.kind !== "web" ? app.returns?.find((r) => !r.startsWith("https://")) : undefined;
     const panel = "ask" in answer && answer.ask === "show_code"
-      ? view.linkCode(answer.code!, back ? { name: app.name, address: `${back}#${token}` } : undefined)
+      ? view.linkCode(answer.code!, back ? { name: app.name, address: `${back}#${token}` } : undefined, home)
       : view.linkSaid("no" in answer ? answer.say : "Open this mail on the device where you are signing in.", home);
     return Response.json({ panel }, { headers });
   };

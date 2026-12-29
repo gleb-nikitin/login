@@ -2,6 +2,7 @@
 import * as accounts from "./accounts";
 import { title, type Name } from "./providers";
 import * as activity from "./activity";
+import { recoveryOf } from "./operator";
 import * as authenticator from "./authenticator";
 import type { Caller, Core } from "./core";
 import { hints } from "./hints";
@@ -47,12 +48,13 @@ export function view(core: Core, caller: Caller): Answer {
   const oneWay = !only ? null
     : confirmed && !apart.length ? "If you lose this mailbox, you lose this account."
     : !confirmed && ties.length === 1 ? `If you lose your ${title[ties[0]!.provider as Name]} account, you lose this account.` : null;
+  const move = recoveryOf(core.db, a.id);
   return {
     done: {
       account: {
         user: a.id, ...(a.name ? { name: a.name } : {}), ...(a.email ? (confirmed ? { email: a.email } : { email_unconfirmed: a.email }) : {}),
         password, passkeys: keys.map((k) => ({ id: k.id, label: k.label, added: k.addedAt })), authenticator: { on: !!app, second_step: !!app?.secondStep }, providers: ties.map((t) => ({ provider: t.provider, added: t.addedAt, ...(t.email ? { email: t.email } : {}) })),
-        ...(oneWay ? { only_way: oneWay } : {}),
+        ...(oneWay ? { only_way: oneWay } : {}), ...(move ? { moves_at: move.dueAt } : {}),
         devices: lines(core.sessions.list(a.id), s.id).map((d) => ({ session: d.id, label: d.label, app: d.app, used: d.usedAt, current: d.id === s.id })),
         activity: activity.list(core.db, a.id).map((line) => ({ at: line.at, text: said[line.kind] ?? line.kind })),
         hints: hints(),

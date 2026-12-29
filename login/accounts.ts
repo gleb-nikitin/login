@@ -20,7 +20,7 @@ import type { ListedUser } from "./web/restore-list";
 export const normalEmail = (email: string) => email.trim().normalize("NFC").toLowerCase();
 
 export type Source = Partial<Record<"utm_source" | "utm_medium" | "utm_campaign" | "utm_term" | "utm_content" | "referrer", string>>;
-export type New = { email: string | null; app: string; way: string; name?: string; confirmed?: boolean; source?: Source; by?: activity.Line["by"] };
+export type New = { email: string | null; app: string; way: string; name?: string; confirmed?: boolean; source?: Source; by?: activity.Line["by"]; /** The operator who made it. */ actor?: string };
 export type Account = {
   id: string; email: string | null; name: string | null; confirmedAt: number | null; firstInAt: number | null; changedHandsAt: number | null;
   blockedAt: number | null; closedAt: number | null; deleteAt: number | null; deletedAt: number | null; guardedAt: number | null; operatorAt: number | null;
@@ -129,7 +129,7 @@ export function create(db: Db, a: New): string | null {
     a.confirmed ? db.now() : null, db.now(), a.app, a.way,
     cut(s.utm_source), cut(s.utm_medium), cut(s.utm_campaign), cut(s.utm_term), cut(s.utm_content), cut(s.referrer));
   changes.add(db, { kind: "new", account: id });
-  activity.write(db, { account: id, kind: "account-made", by: a.by ?? "user" });
+  activity.write(db, { account: id, kind: "account-made", by: a.by ?? "user", detail: a.actor });
   return id;
 }
 
@@ -198,10 +198,10 @@ export function erase(db: Db, id: string): void {
 }
 
 /** An operator takes a block back. false: it was not blocked. */
-export function unblock(db: Db, id: string): boolean {
+export function unblock(db: Db, id: string, operator?: string): boolean {
   if (!db.run("UPDATE accounts SET blocked_at = NULL WHERE id = ? AND blocked_at IS NOT NULL", id)) return false;
   changes.add(db, { kind: "unblocked", account: id });
-  activity.write(db, { account: id, kind: "unblocked", by: "operator" });
+  activity.write(db, { account: id, kind: "unblocked", by: "operator", detail: operator });
   return true;
 }
 
@@ -214,14 +214,14 @@ export const onlyOperator = (db: Db, id: string): boolean => {
   return all.some((o) => o.id === id) && !all.some((o) => o.id !== id && !o.blockedAt && !o.closedAt);
 };
 /** Inside the caller's transaction, which has checked who may get what. An operator is guarded too. */
-export function setRights(db: Db, id: string, rights: { operator?: boolean; guarded?: boolean }, by: activity.Line["by"]): void {
+export function setRights(db: Db, id: string, rights: { operator?: boolean; guarded?: boolean }, by: activity.Line["by"], actor?: string): void {
   const was = get(db, id)!;
   const operator = rights.operator ?? was.operatorAt !== null, guarded = operator || (rights.guarded ?? was.guardedAt !== null);
   if (operator === (was.operatorAt !== null) && guarded === (was.guardedAt !== null)) return;
   db.run("UPDATE accounts SET operator_since = ?, guarded_since = ? WHERE id = ?",
     operator ? was.operatorAt ?? db.now() : null, guarded ? was.guardedAt ?? db.now() : null, id);
   const kind = operator !== (was.operatorAt !== null) ? (operator ? "operator-given" : "operator-removed") : guarded ? "guarded" : "unguarded";
-  activity.write(db, { account: id, kind, by });
+  activity.write(db, { account: id, kind, by, detail: actor });
 }
 
 /** Matched by id, or by a part of the address or the name. */
@@ -255,20 +255,20 @@ export function takeAddress(db: Db, id: string, email: string | null, confirmed:
   changes.add(db, { kind: "address", account: id });
 }
 
-export function reopen(db: Db, id: string, by: activity.Line["by"] = "system"): void {
+export function reopen(db: Db, id: string, by: activity.Line["by"] = "system", actor?: string): void {
   db.run("UPDATE accounts SET closed_at = NULL, delete_at = NULL WHERE id = ?", id);
   changes.add(db, { kind: "reopened", account: id });
-  activity.write(db, { account: id, kind: "reopened", by });
+  activity.write(db, { account: id, kind: "reopened", by, detail: actor });
 }
 
 /** R-ACC-6: closed now, deleted in seven days unless taken back. Returns that day. Inside the caller's transaction. */
-export function close(db: Db, id: string, by: activity.Line["by"] = "user"): number {
+export function close(db: Db, id: string, by: activity.Line["by"] = "user", actor?: string): number {
   const deleteAt = db.now() + week;
   db.run("UPDATE accounts SET closed_at = ?, delete_at = ? WHERE id = ?", db.now(), deleteAt, id);
   voidFor(db, id);
   endAccountSessions(db, id, "closed");
   changes.add(db, { kind: "closed", account: id });
-  activity.write(db, { account: id, kind: "closed", by });
+  activity.write(db, { account: id, kind: "closed", by, detail: actor });
   return deleteAt;
 }
 const dueNow = "delete_at <= ? AND closed_at IS NOT NULL AND deleted_at IS NULL";
@@ -307,11 +307,11 @@ export function makeAgain(db: Db, user: ListedUser): void {
 }
 
 /** false: no such account, or blocked already. */
-export function block(db: Db, id: string): boolean {
+export function block(db: Db, id: string, operator?: string): boolean {
   if (!db.run("UPDATE accounts SET blocked_at = ? WHERE id = ? AND blocked_at IS NULL AND deleted_at IS NULL", db.now(), id)) return false;
   endAccountSessions(db, id, "blocked");
   changes.add(db, { kind: "blocked", account: id });
-  activity.write(db, { account: id, kind: "blocked", by: "operator" });
+  activity.write(db, { account: id, kind: "blocked", by: "operator", detail: operator });
   return true;
 }
 

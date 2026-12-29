@@ -28,6 +28,8 @@ function show(panel) {
   }
   const app = place.querySelector("button[data-setup=app]");
   if (app) app.onclick = () => step({ do: "app" });
+  const back = place.querySelector("button[data-setup=back]");
+  if (back) back.onclick = () => step({ do: "open" });
   const form = place.querySelector("form[data-setup=confirm]");
   if (form) {
     form.onsubmit = (event) => {

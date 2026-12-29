@@ -5837,6 +5837,63 @@
    ]
   },
   {
+   "id": "move-stop",
+   "phase": 4,
+   "rules": [
+    "R-BACK-4",
+    "R-ACC-1"
+   ],
+   "name": "With no move waiting, \"Stop the move\" changes nothing and shows the account.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     }
+    },
+    {
+     "call": "/api/account/move/stop",
+     "body": {},
+     "answer": {
+      "done": {
+       "account": {
+        "moves_at": null,
+        "password": true
+       }
+      }
+     },
+     "form": {
+      "shows": "account"
+     },
+     "auth": "access"
+    }
+   ]
+  },
+  {
    "id": "secure",
    "phase": 4,
    "rules": [

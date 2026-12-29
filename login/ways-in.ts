@@ -240,6 +240,16 @@ export function undo(core: Core, body: { token: string }): Answer {
   });
 }
 
+// --- the move an operator began (R-BACK-4) --------------------------------------
+
+/** Whoever can prove the account afresh stops its move to another address. None waiting: the screen says so by itself. */
+export function stopMove(core: Core, caller: Caller): Answer {
+  return change(core, caller, (account) => {
+    stopRecovery(core.db, account.id);
+    return view(core, caller);
+  });
+}
+
 // --- "Secure my account" and closing (R-ACC-4, R-ACC-6) ------------------------
 
 export function secure(core: Core, caller: Caller): Answer {
