@@ -1,5 +1,5 @@
 {
- "version": "1.5.1",
+ "version": "1.5.2",
  "libraries": {
   "@simplewebauthn/server": "14.2.1",
   "uqr": "0.1.3"
@@ -7,7 +7,7 @@
  "files": {
   "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
   "NOTICE": "4d30862b2e8ec9d415a25e4aa358f58c39600acd30a26d9c3b9c8a8b4b640097",
-  "README.md": "d59e6b698f1a11d4e795e2b5a0b28b46adff8a422aa5125d5532a2c3dd67b8a0",
+  "README.md": "562ff5532212552d98fae1891d21f0f8dcc2b5614ead8d16a3fa04ffd64c2dfb",
   "RULES.md": "ae115835d958322d979a1cfd45cdf691bb2b49ff733fdd066f9fdb3232a7c7f4",
   "accounts.ts": "0942dffc572dd2e724a82fad9ed2700c0955e5241fdf9a8962bdd423d6f90065",
   "activity.ts": "940f86e78073564251661468152904f82edff468c74759273318bf709d81ed48",
@@ -119,9 +119,5 @@
   "web/store.ts": "f009f90d9aa9c3045dd16b1bb03e1500d88050d8abea2c7789592b28c4b058c1",
   "web/views.ts": "28a533ff567577fbee01e734be04beecae12cedd8acdefe049810572b38cb31e",
   "words.ts": "dd4fe9c091b86f922f7a7badb754d21b94426c20e420f932795d4768058b9621"
- },
- "security": {
-  "affected": "< 1.5.1",
-  "do": "Take 1.5.1 in: bun login/update.ts --propose"
  }
 }

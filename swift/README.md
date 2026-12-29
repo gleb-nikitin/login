@@ -16,18 +16,15 @@ So: build it, run it, and try every way in on a device before you ship. Please s
 
 ## Not ready for production
 
-A review on Linux found these faults in the kit. They are not fixed. Fix them in your copy, or live with them knowingly:
+The screens and the key store were never run. Known gaps besides that:
 
-1. If the device's key store loses a write while "Sign out on all devices" fails, the sign-in form shows no warning,
-   and other devices stay signed in.
-2. If the server cannot be reached while a password change asks for a fresh proof, nothing is shown, and the new
-   password stays in the app's memory.
-3. After a mailed link is opened while the account screen is up, that screen is stale. Close and reopen it before
-   changing anything (pulling to refresh is not enough): "Secure my account" can say a password will keep working
-   and then remove it.
-4. At start the app shows the remembered name and ID until the server answers, even if the sign-in was ended
-   elsewhere, and offline they stay. Never show anything private on the strength of them. The sample offers no
-   sign-out when it starts offline.
+- "Close account" and "Secure my account" act on one tap, with no question in between.
+- A sign-in that waits for its code lives in memory: if the system ends the app while the user reads the mail, they
+  start again.
+- Keychain items outlive the app, so a sign-in can still be there after it is deleted and installed again.
+- Offline, the app has only the remembered name and ID, and the sign-in may have been ended elsewhere.
+  `person.checked` is false until the login has answered: show nothing of the person before that, and offer a sign-out,
+  as the sample does.
 
 ## Build it in
 
@@ -44,7 +41,7 @@ let session = LoginSession(client, store: store)
 
 LoginView(session: session, options: LoginOptions(returnURL: URL(string: "yourapp://login")))   // while nobody is signed in
 AccountView(session: session, webApps: [WebApp(title: "Photos", app: "photos")])                // the account screen
-await session.onChange { person in … }                                                          // Person? as it changes
+await session.onChange { person in … }                                                          // Person?; see `checked` above
 let token = await session.accessToken()                                                          // for your own API
 ```
 

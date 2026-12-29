@@ -19,6 +19,8 @@ public struct AccountInfo: Sendable, Equatable {
     public var events: [String] = []
     /// A sentence when the account has one way in only.
     public var onlyWay: String?
+    /// What "Secure my account" does has changed since it was read, so the press did nothing.
+    public var changed = false
 
     public init(_ a: JSON) {
         name = a["name"].text ?? ""
@@ -37,7 +39,8 @@ public struct AccountInfo: Sendable, Equatable {
     /// Without a confirmed address the password may be the only way in, so "Secure my account" leaves it (R-ACC-4).
     public var keepsPassword: Bool { hasPassword && email == nil }
     public var secureSays: String {
-        let start = "Signs out every other browser, device and app at once"
+        let start = (changed ? "Your account has changed, so nothing was done. Read this, then press again. " : "")
+            + "Signs out every other browser, device and app at once"
         if keepsPassword { return start + ". Your password keeps working, because your email address is not confirmed: set a new one right after. You stay signed in here." }
         return start + " and switches your password off. You stay signed in here."
     }
@@ -68,7 +71,19 @@ public struct AccountInfo: Sendable, Equatable {
 
     public init(_ session: LoginSession) { self.session = session }
 
-    public func load() async { await run("/api/account") }
+    private var follows = false
+    public func load() async {
+        if !follows {
+            follows = true
+            await session.onLinked { [weak self] in await self?.reload() }
+        }
+        await run("/api/account")
+    }
+    /// A mailed link confirmed or changed the address while the screen was up.
+    private func reload() async {
+        awaiting = nil
+        await load()
+    }
     public func rename(_ name: String) async { await run("/api/account/name", ["name": .string(name)], then: load) }
     public func confirmEmail() async {
         await run("/api/account/confirm", then: {
@@ -98,6 +113,15 @@ public struct AccountInfo: Sendable, Equatable {
     public func removeProvider(_ name: String) async { await run("/api/account/provider/remove", ["provider": .string(name)], asking: { await self.removeProvider(name) }, then: load) }
     public func endDevice(_ id: String) async { await run("/api/account/devices/end", ["session": .string(id)], asking: { await self.endDevice(id) }, then: load) }
     public func secure() async {
+        // What the screen promised must still be true: the address may have been confirmed since, here or elsewhere.
+        let promised = account?.keepsPassword
+        await load()
+        guard case .done = last else { return }
+        if account?.keepsPassword != promised {
+            account?.changed = true
+            onChange?()
+            return
+        }
         await run("/api/account/secure", asking: { await self.secure() }, then: {
             guard case .done = self.last else { return }
             self.said = self.account?.keepsPassword == true
@@ -188,7 +212,14 @@ public struct AccountInfo: Sendable, Equatable {
     }
 
     private func begin() async {
-        guard case .done(let done) = await session.call("/api/account/prove"), let signIn = done["signIn"].text else { return }
+        let answer = await session.call("/api/account/prove")
+        guard case .done(let done) = answer, let signIn = done["signIn"].text else {
+            // Said, and the change is dropped with what was typed for it (R-APP-6).
+            if case .no(let no) = answer { refusal = no }
+            else if case .no(let no) = LoginClient.unreachable { refusal = no }
+            waiting = nil
+            return
+        }
         proofAsks = nil
         proof = (signIn, done["ways"].list.compactMap { $0["id"].text })
     }

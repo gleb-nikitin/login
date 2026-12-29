@@ -1,23 +1,19 @@
 {
- "version": "1.5.1",
- "security": {
-  "affected": "< 1.5.1",
-  "do": "Take 1.5.1 in: bun login/update.ts --propose"
- },
+ "version": "1.5.2",
  "releases": "https://github.com/gleb-nikitin/login/releases",
  "advisories": "https://github.com/gleb-nikitin/login/security/advisories",
  "files": {
   "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
   "NOTICE": "9391260891d5af34b6a8d029b6763044adef511c448ce940c15d15842460ab55",
   "Package.swift": "6f98a9a07bc84b12040994d02eb87a0e522c9e97fbeae3b35a5942e0d51fbd03",
-  "README.md": "b758654db8c3288e87aa8d1def6cc4b7b12f4e98b2e4439b838b13bdfe897639",
-  "Sources/LoginKit/AccountModel.swift": "750e421bd4587494d4c40bf7be26fa3e7f90423e08e6c449ce56be21a7fdfd5d",
+  "README.md": "d4e8f36a0e30ac7789d1f20ae1ec427793bce58a40631da612619cc051ca8786",
+  "Sources/LoginKit/AccountModel.swift": "b15dbd77f28d171234a9b130d4c96e30a7197a9b201af33c56f4b6d68cb1742d",
   "Sources/LoginKit/Answer.swift": "941ead50ddbf70c9827dcf1bf99157b7bf5f03be25c84a23b81ab3d800bac7ea",
   "Sources/LoginKit/Client.swift": "6ac18139603f36d2b58467fb4508b2026cbf84eb37b847a29fd57cbb3ad37b4d",
   "Sources/LoginKit/Flow.swift": "31de06fef81f32046b1493430b8e870694c4b49f9cbe7a60d8fb7576d74f52b5",
   "Sources/LoginKit/Hints.swift": "cc006ae4bbdec57d7ce4b71d7d9999ec65738f9f3490b23e7cfc082567b9e334",
   "Sources/LoginKit/JSON.swift": "88c01e8f45321d215ae6d762efff49a7ca81f4c72715794124ee4cee9f95a553",
-  "Sources/LoginKit/LoginSession.swift": "53826ff807943cd8bdf53e2f2319d4663c628b895016b327fff9fa963bbf297e",
+  "Sources/LoginKit/LoginSession.swift": "b39cee859729d0c7b67951c8151a8aa4b4cb66a360036a5b1c312c863ff57364",
   "Sources/LoginKit/Store.swift": "cc94965e60f90b1fcaa791c553f604f19b256d20f84fc1c2d45c978578ddd776",
   "Sources/LoginUI/AccountView.swift": "1a7110212d4318c062bca764a70fc9891e2901e80803b70fec02e1b3d033b62f",
   "Sources/LoginUI/Fields.swift": "4808d6130162bcc0e569092597bf79a03c6ee78ef87127dce9972b534b4a5616",
@@ -32,7 +28,7 @@
   "Sources/LoginUI/Sheets.swift": "943d318b553e0a0427521eb9dba30cff1d1a4369ffc98c4002930de03528bb52",
   "Sources/LoginUI/Theme.swift": "4ca5cba453919a1956c1106c528f1896adcf3ad201989dd07c5385dcbb64e55c",
   "Tests/LoginKitTests/CasesTests.swift": "d299469fa954974c27771698cc62d9fe96821e138dcb3b273c7fedcfef247a3b",
-  "Tests/LoginKitTests/FormTests.swift": "a4a20d47249fb177459d1646e1ae051088b3c51be9a626f21abd3e6a7d32127b",
+  "Tests/LoginKitTests/FormTests.swift": "ce8968c8ff5132c552e1151f3087b05e9d3d8a1b2350118a270bfccba65c2587",
   "Tests/LoginKitTests/LiveTests.swift": "027be2f30548b8fd3880180427fde8269c4114b09ccc8a4f3de3b2a11b68faa4",
   "Tests/LoginKitTests/cases.json": "fe178e137775660f5cd25415c77feddc6157b3cbd9347b8cdf399195481accc4"
  },

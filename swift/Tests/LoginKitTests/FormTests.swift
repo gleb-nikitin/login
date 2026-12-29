@@ -13,7 +13,10 @@ private final class Played: @unchecked Sendable {
     private var answers: [String: JSON] = [:]
     private var made: [(path: String, access: String?, body: JSON)] = []
     private var lost = false
+    private var down: Set<String> = []
 
+    /// This path alone gets no answer.
+    func lose(_ path: String) { lock.withLock { _ = down.insert(path) } }
     func on(_ path: String, _ answer: JSON) { lock.withLock { answers[path] = answer } }
     var away: Bool { get { lock.withLock { lost } } set { lock.withLock { lost = newValue } } }
     func calls(_ path: String) -> [(path: String, access: String?, body: JSON)] { lock.withLock { made.filter { $0.path == path } } }
@@ -23,7 +26,7 @@ private final class Played: @unchecked Sendable {
         let body = (try? JSONDecoder().decode(JSON.self, from: request.httpBody ?? Data())) ?? .null
         let access = request.value(forHTTPHeaderField: "authorization")
         let found: JSON? = lock.withLock {
-            if lost { return nil }
+            if lost || down.contains(path) { return nil }
             made.append((path, access, body))
             return answers[path] ?? .object(["done": .object([:])])
         }
@@ -266,5 +269,75 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         login.on("/api/sign-up", ["no": "limit", "say": "Too many."])
         await flow.submit(email: "rita@company.example", password: "123")
         #expect(!flow.holdsPassword)
+    }
+
+    @Test func aLostKeyStoreWriteDoesNotLoseTheWarningOfSignOutEverywhere() async {
+        let login = Played()
+        let session = session(login, Lossy("left"))
+        await session.adopt(signedIn()["done"]["session"])
+        login.away = true
+        _ = await session.signOut(everywhere: true)
+        login.away = false
+        let flow = SignInFlow(session)
+        await flow.open(.signIn)
+        #expect(flow.notice == LoginSession.notEverywhere)
+        await session.adopt(signedIn()["done"]["session"])
+        #expect(await session.signedOutNotice == nil)
+    }
+
+    @Test func aFreshProofTheLoginCannotBeAskedForIsSaid() async {
+        let login = Played()
+        let session = session(login, MemoryStore())
+        await session.adopt(signedIn()["done"]["session"])
+        login.on("/api/account/password", ["ask": "fresh_proof"])
+        login.lose("/api/account/prove")
+        let model = AccountModel(session)
+        await model.setPassword("a new passphrase")
+        #expect(model.refusal?.code == "unreachable" && model.proof == nil)
+    }
+
+    @Test func aMailedLinkOpenedOverTheAccountScreenLoadsItAgain() async {
+        let login = Played()
+        let session = session(login, MemoryStore())
+        await session.adopt(signedIn(confirmed: false)["done"]["session"])
+        let model = AccountModel(session)
+        login.on("/api/account", account(email: nil, unconfirmed: "rita@company.example"))
+        await model.load()
+        login.on("/api/account", account())
+        login.on("/api/refresh", signedIn())
+        _ = await session.said(link: URL(string: "https://app.company.com/mail-link#token")!)
+        #expect(model.account?.email == "rita@company.example")
+        #expect(model.account?.secureSays.contains("switches your password off") == true)
+    }
+
+    @Test func secureMyAccountDoesNothingWhenWhatItPromisedHasChanged() async {
+        let login = Played()
+        let session = session(login, MemoryStore())
+        await session.adopt(signedIn(confirmed: false)["done"]["session"])
+        let model = AccountModel(session)
+        login.on("/api/account", account(email: nil, unconfirmed: "rita@company.example"))
+        await model.load()
+        // Confirmed on another device since.
+        login.on("/api/account", account())
+        await model.secure()
+        #expect(login.calls("/api/account/secure").isEmpty)
+        #expect(model.account?.secureSays.contains("nothing was done") == true)
+        await model.secure()
+        #expect(login.calls("/api/account/secure").count == 1)
+    }
+
+    @Test func aRememberedSignInIsMarkedUncheckedAndOfflineStaysSignedIn() async throws {
+        let login = Played(), store = MemoryStore(), told = Told()
+        store.write("refresh", "ses_1.a")
+        store.write("person", #"{"user":"usr_1","session":"ses_1","name":"Rita"}"#)
+        login.away = true
+        let session = session(login, store)
+        await session.onChange { told.add($0) }
+        #expect(await session.refresh() == false)
+        #expect(told.last?.name == "Rita" && told.last?.checked == false)
+        login.away = false
+        login.on("/api/refresh", signedIn())
+        await session.refresh()
+        #expect(told.last?.checked == true)
     }
 }

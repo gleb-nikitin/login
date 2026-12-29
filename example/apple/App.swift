@@ -39,12 +39,19 @@ private let options = LoginOptions(returnURL: URL(string: "company-example://log
 private struct Home: View {
     var person: Person
     @State private var linkSaid: String?
+    @Environment(\.scenePhase) private var scenePhase
     var body: some View {
         NavigationStack {
             VStack(spacing: 12) {
-                Text("Hello\(person.name.map { ", \($0)" } ?? "").")
-                Text("Your user id is \(person.user).").textSelection(.enabled)
-                if person.emailUnconfirmed != nil { Text("Your email is not confirmed yet. Confirm it in your account.") }
+                // Nothing of the person before the login has answered: the sign-in may have ended elsewhere.
+                if person.checked {
+                    Text("Hello\(person.name.map { ", \($0)" } ?? "").")
+                    Text("Your user id is \(person.user).").textSelection(.enabled)
+                    if person.emailUnconfirmed != nil { Text("Your email is not confirmed yet. Confirm it in your account.") }
+                } else {
+                    Text("Your sign-in hasn’t been checked yet. This needs a connection.")
+                    Button("Sign out") { Task { _ = await login.session.signOut() } }
+                }
                 if let linkSaid { Text(linkSaid) }
                 NavigationLink("Your account") {
                     AccountView(session: login.session, options: options, webApps: [WebApp(title: "Photos", app: "photos")])
@@ -54,5 +61,7 @@ private struct Home: View {
         }
         // A mailed link opened while somebody is signed in; the sign-in form handles its own.
         .onOpenURL { url in Task { linkSaid = await login.session.said(link: url) } }
+        // Back in front: a sign-in not yet checked is checked now.
+        .onChange(of: scenePhase) { if scenePhase == .active && !person.checked { Task { await login.session.refresh() } } }
     }
 }

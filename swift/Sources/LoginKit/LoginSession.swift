@@ -8,6 +8,11 @@ public struct Person: Sendable, Equatable, Codable {
     /// The address, only once its owner has confirmed it.
     public var email: String?
     public var emailUnconfirmed: String?
+    /// Whether the login has answered for this sign-in since the app started. Until then this is what the device
+    /// remembers, and the sign-in may have been ended elsewhere: show nothing of the person.
+    public var checked = false
+
+    private enum CodingKeys: String, CodingKey { case user, session, name, email, emailUnconfirmed }
 }
 
 public actor LoginSession {
@@ -18,6 +23,10 @@ public actor LoginSession {
     private var refreshing: Task<Bool, Never>?
     /// Told when a sign-in appears or ends, such as when another device signed this one out.
     private var listeners: [@Sendable (Person?) -> Void] = []
+    private var linked: [@Sendable () async -> Void] = []
+    private var checked = false
+    /// The sentence of the last sign-out, also here: a key store that loses the write must not lose the warning.
+    private var left: String?
 
     public init(_ client: LoginClient, store: SecureStore) {
         self.client = client
@@ -42,11 +51,16 @@ public actor LoginSession {
 
     public var person: Person? {
         guard let text = store.read("person") else { return nil }
-        return try? JSONDecoder().decode(Person.self, from: Data(text.utf8))
+        var who = try? JSONDecoder().decode(Person.self, from: Data(text.utf8))
+        who?.checked = checked
+        return who
     }
 
     /// What the sign-in form says about the last sign-out, until somebody signs in.
-    public var signedOutNotice: String? { store.read("left") }
+    public var signedOutNotice: String? { left ?? store.read("left") }
+
+    /// Told after a mailed link changed the account, so that a screen which shows it can load it again.
+    func onLinked(_ again: @escaping @Sendable () async -> Void) { linked.append(again) }
 
     private func announce() {
         let now = person
@@ -80,6 +94,8 @@ public actor LoginSession {
             return false
         }
         store.write("left", nil)
+        left = nil
+        checked = true
         access = session["access"].text
         accessUntil = Date(timeIntervalSince1970: Double(session["accessUntil"].integer ?? 0) / 1000)
         announce()
@@ -98,6 +114,7 @@ public actor LoginSession {
 
     public func forget() {
         held = false
+        checked = false
         access = nil
         accessUntil = .distantPast
         store.write("refresh", nil)
@@ -161,7 +178,10 @@ public actor LoginSession {
         if person == nil { return await client.call("/api/link", body) }
         let answer = await call("/api/link", body)
         // Confirmed or changed: ask who this is now.
-        if case .done(let done) = answer, !done["session"].exists, !done["proved"].exists { await refresh() }
+        if case .done(let done) = answer, !done["session"].exists, !done["proved"].exists {
+            await refresh()
+            for again in linked { await again() }
+        }
         return answer
     }
 
@@ -194,6 +214,7 @@ public actor LoginSession {
         }
         // Kept before the app is told, so that the form which follows can show it.
         store.write("left", say)
+        left = say
         forget()
         return say
     }
@@ -213,5 +234,6 @@ public actor LoginSession {
         guard store.read("pending") == pending else { return }
         store.write("pending", nil)
         if store.read("left") == Self.thisAppFollows { store.write("left", nil) }
+        if left == Self.thisAppFollows { left = nil }
     }
 }

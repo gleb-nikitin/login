@@ -568,7 +568,7 @@ Not tried against the real thing:
 - Google, Apple and Facebook: only against stand-ins. Test each with your own keys before real users do.
 - Passkeys in native apps, mailed links that open an app, and a mail app offering to fill in the code: never on a phone.
 - Safari and real phones: the pages were tried in Chromium and in WebKit on Linux.
-- The iPhone and Mac screens: never run (`swift/README.md` lists the kit's known faults).
+- The iPhone and Mac screens: never run (`swift/README.md` lists the kit's known gaps).
 
 Not there:
 
