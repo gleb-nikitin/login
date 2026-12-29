@@ -190,7 +190,7 @@ private func email() -> String { "rita-\(UUID().uuidString.prefix(8).lowercased(
         let account = AccountModel(session)
         await account.load()
         #expect(account.account?.keepsPassword == true)
-        await account.secure()
+        await account.secure(keeps: true)
         #expect(account.said?.contains("old password still works") == true)
         let (_, again) = device()
         await again.open(.signIn)

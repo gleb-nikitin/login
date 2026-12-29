@@ -112,9 +112,9 @@ public struct AccountInfo: Sendable, Equatable {
     public func removeAuthenticator() async { await run("/api/account/authenticator/remove", asking: { await self.removeAuthenticator() }, then: load) }
     public func removeProvider(_ name: String) async { await run("/api/account/provider/remove", ["provider": .string(name)], asking: { await self.removeProvider(name) }, then: load) }
     public func endDevice(_ id: String) async { await run("/api/account/devices/end", ["session": .string(id)], asking: { await self.endDevice(id) }, then: load) }
-    public func secure() async { await secure(keeps: account?.keepsPassword == true) }
-    /// `keeps` is what the screen said at the press. It goes with every retry, and the login does nothing if it no longer holds.
-    private func secure(keeps: Bool) async {
+    /// `keeps` is `keepsPassword` as the screen showed it when pressed, never read again from the model: the account may
+    /// be loaded anew before this runs. It goes with every retry, and the login does nothing if it no longer holds.
+    public func secure(keeps: Bool) async {
         await run("/api/account/secure", ["password": keeps ? "stays" : "goes"], asking: { await self.secure(keeps: keeps) }, then: {
             guard case .done = self.last else { return }
             self.said = keeps

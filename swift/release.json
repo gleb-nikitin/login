@@ -7,7 +7,7 @@
   "NOTICE": "9391260891d5af34b6a8d029b6763044adef511c448ce940c15d15842460ab55",
   "Package.swift": "6f98a9a07bc84b12040994d02eb87a0e522c9e97fbeae3b35a5942e0d51fbd03",
   "README.md": "d4e8f36a0e30ac7789d1f20ae1ec427793bce58a40631da612619cc051ca8786",
-  "Sources/LoginKit/AccountModel.swift": "e48ea5af61e8ca5c9520a66a1e3ca251f4388d52abb8939ce288cc5a6b6d5753",
+  "Sources/LoginKit/AccountModel.swift": "45691bb34b6b9d2fbce11c576c68760cc4b3768ee79355b7e2f566f1bdaffe9a",
   "Sources/LoginKit/Answer.swift": "941ead50ddbf70c9827dcf1bf99157b7bf5f03be25c84a23b81ab3d800bac7ea",
   "Sources/LoginKit/Client.swift": "6ac18139603f36d2b58467fb4508b2026cbf84eb37b847a29fd57cbb3ad37b4d",
   "Sources/LoginKit/Flow.swift": "31de06fef81f32046b1493430b8e870694c4b49f9cbe7a60d8fb7576d74f52b5",
@@ -15,7 +15,7 @@
   "Sources/LoginKit/JSON.swift": "88c01e8f45321d215ae6d762efff49a7ca81f4c72715794124ee4cee9f95a553",
   "Sources/LoginKit/LoginSession.swift": "b39cee859729d0c7b67951c8151a8aa4b4cb66a360036a5b1c312c863ff57364",
   "Sources/LoginKit/Store.swift": "cc94965e60f90b1fcaa791c553f604f19b256d20f84fc1c2d45c978578ddd776",
-  "Sources/LoginUI/AccountView.swift": "1a7110212d4318c062bca764a70fc9891e2901e80803b70fec02e1b3d033b62f",
+  "Sources/LoginUI/AccountView.swift": "5d259e31789a8cc05953ffafd9730af729cb935c106a4593a58a2ff4612f4c96",
   "Sources/LoginUI/Fields.swift": "4808d6130162bcc0e569092597bf79a03c6ee78ef87127dce9972b534b4a5616",
   "Sources/LoginUI/LoginView.swift": "07a4837eadb0c27c8865e7709f8252f39378edbe0092cb8ffd09325b18557123",
   "Sources/LoginUI/Logos.xcassets/Contents.json": "10e3b5dc202f1cd9fad1f688c8fc9fe9e9669bf3f8295e67d216b10fd99b6f49",
@@ -28,8 +28,8 @@
   "Sources/LoginUI/Sheets.swift": "943d318b553e0a0427521eb9dba30cff1d1a4369ffc98c4002930de03528bb52",
   "Sources/LoginUI/Theme.swift": "4ca5cba453919a1956c1106c528f1896adcf3ad201989dd07c5385dcbb64e55c",
   "Tests/LoginKitTests/CasesTests.swift": "d299469fa954974c27771698cc62d9fe96821e138dcb3b273c7fedcfef247a3b",
-  "Tests/LoginKitTests/FormTests.swift": "0590cbf06d5f7f4d226207324ee8a614195be1b2244a6cfc486cf46b8fc40e83",
-  "Tests/LoginKitTests/LiveTests.swift": "027be2f30548b8fd3880180427fde8269c4114b09ccc8a4f3de3b2a11b68faa4",
+  "Tests/LoginKitTests/FormTests.swift": "f7c1c82f850adc5cd9c644c185629e6871589ce4dbeaafe936271359b595b587",
+  "Tests/LoginKitTests/LiveTests.swift": "4da20f3b307dbfb22e6ff326dd7e8100eebc0ee35df638fb8ffbabcac43d34cc",
   "Tests/LoginKitTests/cases.json": "fe178e137775660f5cd25415c77feddc6157b3cbd9347b8cdf399195481accc4"
  },
  "neverRun": [

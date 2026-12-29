@@ -241,7 +241,7 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         await model.load()
         #expect(model.account?.events == ["Signed in", "Password set"])
         #expect(model.account?.secureSays.contains("Your password keeps working") == true)
-        await model.secure()
+        await press(model)
         #expect(model.said?.contains("old password still works") == true)
         login.on("/api/account", account())
         await model.load()
@@ -372,18 +372,20 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         #expect(model.account?.keepsPassword == true)
         return (login, session, server, model)
     }
+    /// A press on the screen as it is now.
+    private func press(_ model: AccountModel) async { await model.secure(keeps: model.account?.keepsPassword == true) }
     /// One press must leave the password and say why; the next one goes by what is now on the screen.
     private func keptThenRemoved(_ server: Unconfirmed, _ model: AccountModel) async {
         #expect(server.password && model.said == nil)
         #expect(model.account?.changed == true && model.account?.keepsPassword == false)
-        await model.secure()
+        await press(model)
         #expect(!server.password && model.said?.contains("Set a new password") == true)
     }
 
     @Test func aLinkOpenedDuringThePasswordPromptDoesNotCostThePromisedPassword() async {
         let (_, session, server, model) = await toldItStays()
         server.proofFirst = true
-        await model.secure()
+        await press(model)
         #expect(model.proof != nil)
         server.confirmed = true
         _ = await session.said(link: URL(string: "https://app.company.com/mail-link#token")!)
@@ -391,17 +393,29 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         await keptThenRemoved(server, model)
     }
 
+    @Test func aPressThatRunsAfterAReloadStillSaysWhatTheScreenShowed() async {
+        let (login, _, server, model) = await toldItStays()
+        // What the button was drawn with; the account is loaded anew before the press's task runs.
+        let shown = model.account?.keepsPassword == true
+        server.confirmed = true
+        await model.load()
+        #expect(model.account?.keepsPassword == false)
+        await model.secure(keeps: shown)
+        #expect(login.calls("/api/account/secure").map { $0.body["password"].text } == ["stays"])
+        await keptThenRemoved(server, model)
+    }
+
     @Test func aConfirmationThatLandsBehindAnAccountReadDoesNotCostThePromisedPassword() async {
         let (_, _, server, model) = await toldItStays()
         server.behindTheRead = { server.confirmed = true }
-        await model.secure()
+        await press(model)
         #expect(server.password)
     }
 
     @Test func aConfirmationThatLandsBeforeTheRequestDoesNotCostThePromisedPassword() async {
         let (login, _, server, model) = await toldItStays()
         server.meanwhile = { server.confirmed = true }
-        await model.secure()
+        await press(model)
         #expect(login.calls("/api/account/secure").map { $0.body["password"].text } == ["stays"])
         await keptThenRemoved(server, model)
     }

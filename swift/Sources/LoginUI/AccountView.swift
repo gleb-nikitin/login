@@ -198,7 +198,7 @@ public struct AccountView: View {
             Button("Sign out on all devices") { act { signedOut = await model.session.signOut(everywhere: true) } }
         }
         Section("Safety") {
-            Button("Secure my account") { act { await model.secure() } }
+            Button("Secure my account") { act { await model.secure(keeps: a.keepsPassword) } }
             Text(a.secureSays).font(.footnote)
             Button("Close account", role: .destructive) { act { await model.close() } }
             Text("You’re signed out everywhere at once. It is deleted after 7 days. Sign in before then to keep it.").font(.footnote)
