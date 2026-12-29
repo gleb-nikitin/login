@@ -519,7 +519,9 @@ shows what would change; add `--yes` to do it, with the server stopped. It leave
 beside the new one, as `login.db.before-restore`: delete it when you no longer need it. The restored database is the
 backup's, so **what was deleted after the backup can be in it again**, and deleting the spare file removes none of that. An
 account deleted since is erased again only if your lists name it as deleted and the backup already had it closed; one the
-backup has open is named under "Left out" (close it from the operator pages), and without a list nothing names it. If sending the restored
+backup has open is named under "Left out" and stays open, and without a list nothing names it. So before `--yes`, **add
+the id of every such deletion in the preview to `--blocked`**, beside the ids already there; after the restore check that
+each was really deleted, then close it from the operator pages and keep it blocked. If sending the restored
 database to the backup place fails, the server is left without a database and does not start: run the same command again. The **lists** are what your apps know of their users
 that the backup does not, so keep for each user: id, name, address, confirmed, when the account changed hands, closed, and of a
 deleted one the id. Your host makes its list with `restoreList(app, number, users, deleted)` from `./login/web`, where `number` is
