@@ -35,6 +35,9 @@ public struct AccountView: View {
     @State private var proofPassword = ""
     @State private var proofCode = ""
     @State private var signedOut: String?
+    /// The account as the question before "Secure my account" shows it, while that question is up.
+    @State private var securing: AccountInfo?
+    @State private var closing = false
     @Environment(\.openURL) private var openURL
     private let sheets = Authorization()
     private let browser = BrowserRound()
@@ -74,6 +77,18 @@ public struct AccountView: View {
             }
         }
         .formStyle(.grouped)
+        .alert("Secure my account?", isPresented: Binding(get: { securing != nil }, set: { if !$0 { securing = nil } }), presenting: securing) { shown in
+            Button("Secure my account") { act { await model.secure(keeps: shown.keepsPassword) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { shown in
+            Text(shown.secureSays)
+        }
+        .alert("Close your account?", isPresented: $closing) {
+            Button("Close account", role: .destructive) { act { await model.close() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(AccountModel.closeSays)
+        }
         .refreshable { await model.load() }
         .tint(options.tint)
         .task {
@@ -198,10 +213,9 @@ public struct AccountView: View {
             Button("Sign out on all devices") { act { signedOut = await model.session.signOut(everywhere: true) } }
         }
         Section("Safety") {
-            Button("Secure my account") { act { await model.secure(keeps: a.keepsPassword) } }
-            Text(a.secureSays).font(.footnote)
-            Button("Close account", role: .destructive) { act { await model.close() } }
-            Text("You’re signed out everywhere at once. It is deleted after 7 days. Sign in before then to keep it.").font(.footnote)
+            if let changed = a.changedSays { Note(text: changed) }
+            Button("Secure my account") { securing = a }
+            Button("Close account", role: .destructive) { closing = true }
         }
     }
 

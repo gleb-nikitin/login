@@ -38,9 +38,11 @@ public struct AccountInfo: Sendable, Equatable {
 
     /// Without a confirmed address the password may be the only way in, so "Secure my account" leaves it (R-ACC-4).
     public var keepsPassword: Bool { hasPassword && email == nil }
+    /// To show on the screen itself after such a press.
+    public var changedSays: String? { changed ? "Your account has changed, so nothing was done. Press again to see what happens now." : nil }
+    /// What the question before "Secure my account" says.
     public var secureSays: String {
-        let start = (changed ? "Your account has changed, so nothing was done. Read this, then press again. " : "")
-            + "Signs out every other browser, device and app at once"
+        let start = "Signs out every other browser, device and app at once"
         if keepsPassword { return start + ". Your password keeps working, because your email address is not confirmed: set a new one right after. You stay signed in here." }
         return start + " and switches your password off. You stay signed in here."
     }
@@ -127,6 +129,7 @@ public struct AccountInfo: Sendable, Equatable {
         account?.changed = true
         onChange?()
     }
+    public static let closeSays = "You’re signed out everywhere at once. It is deleted after 7 days. Sign in before then to keep it."
     public func close() async { await run("/api/account/close", asking: { await self.close() }) }
 
     /// The options a new passkey is made with, or nil while a fresh proof is asked for.

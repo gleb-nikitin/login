@@ -15,6 +15,19 @@ public struct Person: Sendable, Equatable, Codable {
     private enum CodingKeys: String, CodingKey { case user, session, name, email, emailUnconfirmed }
 }
 
+/// A sign-in that waits for the code in a mail: enough to show that step again after the system ended the app. Never a
+/// password, never the code.
+struct Waiting: Codable, Equatable {
+    var signIn: String
+    var email: String
+    var why: String?
+    var purpose: String?
+    var side: String
+    var way: String
+    /// When the login forgets the sign-in: 30 minutes after it began.
+    var until: Date
+}
+
 public actor LoginSession {
     public let client: LoginClient
     private let store: SecureStore
@@ -59,6 +72,17 @@ public actor LoginSession {
     /// What the sign-in form says about the last sign-out, until somebody signs in.
     public var signedOutNotice: String? { left ?? store.read("left") }
 
+    /// Kept in the key store, as the sign-in's secret is in it. Gone once it is over or somebody is in.
+    nonisolated var waiting: Waiting? {
+        guard let text = store.read("waiting") else { return nil }
+        if let kept = try? JSONDecoder().decode(Waiting.self, from: Data(text.utf8)), kept.until > Date(), store.read("person") == nil { return kept }
+        store.write("waiting", nil)
+        return nil
+    }
+    nonisolated func wait(_ step: Waiting?) {
+        store.write("waiting", step.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) })
+    }
+
     /// Told after a mailed link changed the account, so that a screen which shows it can load it again.
     func onLinked(_ again: @escaping @Sendable () async -> Void) { linked.append(again) }
 
@@ -94,6 +118,7 @@ public actor LoginSession {
             return false
         }
         store.write("left", nil)
+        wait(nil)
         left = nil
         checked = true
         access = session["access"].text

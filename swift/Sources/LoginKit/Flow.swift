@@ -54,6 +54,8 @@ public enum Step: Sendable, Equatable {
     private var purpose: String?
     private var typed = ""
     private var beforeShown: Step = .form
+    /// A mailed link is being taken in: the form's opening leaves what it shows alone.
+    private var linking = false
     /// Sent with a sign-up: where it came from, as the app knows it.
     public var source: [String: String] = [:]
 
@@ -70,8 +72,12 @@ public enum Step: Sendable, Equatable {
     public func open(_ side: Side) async {
         self.side = side
         await session.release()
-        reset()
-        let answer = await run("/api/ways", ["side": .string(side.rawValue)])
+        if !linking {
+            clear()
+            // The app was ended while the mail was read: on from the code.
+            resume()
+        }
+        let answer = await run("/api/ways", ["side": .string(self.side.rawValue)])
         // A sign-out the login has not confirmed stays in sight.
         notice = await session.signedOutNotice
         changed()
@@ -79,6 +85,8 @@ public enum Step: Sendable, Equatable {
         hints = Hints(done["hints"])
         company = done["brand"].text ?? ""
         ways = done["ways"].list.compactMap { w in w["id"].text.map { Way(id: $0, group: w["group"].integer ?? 1) } }
+        // A step already past the first screen stays.
+        guard signIn == nil, step == .form || step == .closed else { return }
         step = Shows.after("/api/ways", answer).screen == "closed" && side == .signUp ? .closed : .form
     }
 
@@ -89,7 +97,13 @@ public enum Step: Sendable, Equatable {
         return ways.filter { !hidden.contains($0.id) && (apple || ($0.id != "google" && $0.id != "facebook")) && !(side == .signUp && $0.id == "passkey") }
     }
 
+    /// Gives up the sign-in under way, such as on "Back".
     public func reset() {
+        session.wait(nil)
+        clear()
+    }
+
+    private func clear() {
         signIn = nil
         accept = []
         purpose = nil
@@ -187,6 +201,10 @@ public enum Step: Sendable, Equatable {
     /// A mailed link that opened the app: what stands after its `#`.
     public func open(link: URL) async {
         refusal = nil
+        linking = true
+        defer { linking = false }
+        // The link may be what started the app.
+        if signIn == nil && step == .form { resume() }
         busy = true
         let answer = await session.open(link: link, signIn: signIn)
         busy = false
@@ -293,11 +311,37 @@ public enum Step: Sendable, Equatable {
                 step = .showCode(body["code"].text ?? "")
             default: break
             }
+            if ask == "code", case .code(let email, let why) = step { keepWaiting(email, why) }
         case .no(let no):
             // The sign-in is over: back to the start, with the sentence.
             if no.code == "link_over", no.field == nil, step != .form { reset(); refusal = no }
         }
+        // Past the code, there is nothing left to come back to.
+        switch step {
+        case .form, .closed, .code, .showCode: break
+        default: session.wait(nil)
+        }
         changed()
+    }
+
+    /// The confirmation of a new account is not kept: that account is in already.
+    private func keepWaiting(_ email: String, _ why: String?) {
+        guard let signIn, why != "confirm" else { return session.wait(nil) }
+        // Sent again, the mail does not make the sign-in live longer.
+        let kept = session.waiting
+        let until = kept?.signIn == signIn ? kept?.until : nil
+        session.wait(Waiting(signIn: signIn, email: email, why: why, purpose: purpose, side: side.rawValue, way: way.rawValue,
+                             until: until ?? Date().addingTimeInterval(30 * 60)))
+    }
+
+    private func resume() {
+        guard let kept = session.waiting else { return }
+        signIn = kept.signIn
+        typed = kept.email
+        purpose = kept.purpose
+        side = Side(rawValue: kept.side) ?? side
+        way = WayIn(rawValue: kept.way) ?? way
+        step = .code(email: kept.email, why: kept.why)
     }
 
     private func signedIn(_ answer: JSON) async {

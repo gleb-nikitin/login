@@ -419,4 +419,139 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         #expect(login.calls("/api/account/secure").map { $0.body["password"].text } == ["stays"])
         await keptThenRemoved(server, model)
     }
+
+    // MARK: a sign-in that waits for its code, across a restart
+
+    private let mailed: JSON = ["ask": "code", "signIn": "sig_1.secret", "email": "rita@company.example"]
+
+    /// Asks for a code, then starts the app anew on the same key store.
+    private func restarted(after: (SignInFlow) async -> Void = { _ in }, reset: Bool = false) async -> (Played, MemoryStore, SignInFlow) {
+        let login = Played(), store = MemoryStore()
+        login.on("/api/sign-in/code", .object(["ask": "code", "signIn": "sig_1.secret", "email": "rita@company.example"]))
+        let first = SignInFlow(session(login, store))
+        await first.open(.signIn)
+        first.way = .mail
+        if reset { await first.forgot(email: "rita@company.example") }
+        else { await first.submit(email: "rita@company.example", password: "") }
+        await after(first)
+        let next = SignInFlow(session(login, store))
+        await next.open(.signIn)
+        return (login, store, next)
+    }
+
+    @Test func aSignInWaitingForItsCodeIsThereAfterARestart() async {
+        let (login, store, flow) = await restarted()
+        #expect(flow.step == .code(email: "rita@company.example", why: nil))
+        #expect(store.read("waiting")?.contains("password") == false)
+        login.on("/api/code", signedIn())
+        await flow.enter(code: "12345678")
+        #expect(login.calls("/api/code").first?.body["signIn"].text == "sig_1.secret")
+        #expect(flow.step == .signedIn && store.read("waiting") == nil)
+    }
+
+    @Test func aNewPasswordsCodeIsThereAfterARestartAndGoesOnToThePassword() async {
+        let (login, _, flow) = await restarted(reset: true)
+        #expect(flow.step == .code(email: "rita@company.example", why: "reset"))
+        login.on("/api/code", ["ask": "new_password"])
+        await flow.enter(code: "12345678")
+        #expect(flow.step == .newPassword(reset: true))
+    }
+
+    @Test func offlineTheWaitingCodeStepStillShows() async {
+        let login = Played(), store = MemoryStore()
+        login.on("/api/sign-in/code", mailed)
+        let first = SignInFlow(session(login, store))
+        await first.open(.signIn)
+        first.way = .mail
+        await first.submit(email: "rita@company.example", password: "")
+        login.away = true
+        let next = SignInFlow(session(login, store))
+        await next.open(.signIn)
+        #expect(next.step == .code(email: "rita@company.example", why: nil))
+    }
+
+    @Test func aMailedLinkThatStartsTheAppGoesWithTheWaitingSignIn() async {
+        let login = Played(), store = MemoryStore()
+        login.on("/api/sign-in/code", mailed)
+        let first = SignInFlow(session(login, store))
+        await first.open(.signIn)
+        first.way = .mail
+        await first.submit(email: "rita@company.example", password: "")
+        login.on("/api/link", signedIn())
+        let next = SignInFlow(session(login, store))
+        await next.open(link: URL(string: "https://app.company.com/mail-link#token")!)
+        #expect(login.calls("/api/link").first?.body["signIn"].text == "sig_1.secret")
+        #expect(next.step == .signedIn && store.read("waiting") == nil)
+    }
+
+    @Test func backGivesTheWaitingSignInUp() async {
+        let (_, store, flow) = await restarted(after: { $0.reset() })
+        #expect(flow.step == .form && store.read("waiting") == nil)
+    }
+
+    @Test func aWaitingSignInIsDroppedOnceItIsOver() async throws {
+        let (login, store, _) = await restarted()
+        var kept = try #require(session(login, store).waiting)
+        kept.until = Date().addingTimeInterval(-1)
+        session(login, store).wait(kept)
+        let flow = SignInFlow(session(login, store))
+        await flow.open(.signIn)
+        #expect(flow.step == .form && store.read("waiting") == nil)
+    }
+
+    @Test func sendingTheCodeAgainDoesNotMakeItWaitLonger() async throws {
+        let (login, store, flow) = await restarted()
+        let until = try #require(session(login, store).waiting?.until)
+        await flow.resend()
+        #expect(session(login, store).waiting?.until == until)
+    }
+
+    // MARK: deleted and installed again
+
+    private func folder() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }
+    private func signedInStore() async -> (Played, MemoryStore) {
+        let login = Played(), store = MemoryStore()
+        await session(login, store).adopt(signedIn()["done"]["session"])
+        return (login, store)
+    }
+
+    @Test func aNewInstallStartsSignedOutAndEndsTheOldSession() async {
+        let (login, store) = await signedInStore()
+        let file = folder().appendingPathComponent("installed")
+        startOverIfReinstalled(store, note: "installed app", file: file)
+        // The app is deleted: its files go, the key store stays.
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        startOverIfReinstalled(store, note: "installed app", file: file)
+        let next = session(login, store)
+        #expect(await next.person == nil)
+        await next.sendPending()
+        #expect(login.calls("/api/sign-out").first?.body["refresh"].text == "ses_1.a")
+        #expect(login.calls("/api/sign-out").first?.body["everywhere"].flag == false)
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+    }
+
+    @Test func anUpdateStaysSignedInAlsoFromAVersionThatLeftNothing() async {
+        let (login, store) = await signedInStore()
+        let file = folder().appendingPathComponent("installed")
+        // First start after the update: no file, no note. Later starts: both.
+        for _ in 1...3 { startOverIfReinstalled(store, note: "installed app", file: file) }
+        #expect(await session(login, store).person?.user == "usr_1")
+        #expect(store.read("pending") == nil)
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+    }
+
+    @Test func aFileThatCannotBeWrittenSignsNobodyOutLater() async {
+        let (login, store) = await signedInStore()
+        let file = URL(fileURLWithPath: "/dev/null/installed")
+        for _ in 1...2 { startOverIfReinstalled(store, note: "installed app", file: file) }
+        #expect(await session(login, store).person != nil && store.read("installed app") == nil)
+    }
+
+    @Test func secureMyAccountSaysOnTheScreenThatNothingWasDone() async {
+        let (_, _, server, model) = await toldItStays()
+        server.confirmed = true
+        await model.secure(keeps: true)
+        #expect(model.account?.changedSays?.contains("nothing was done") == true)
+        #expect(model.account?.secureSays.contains("nothing was done") == false)
+    }
 }

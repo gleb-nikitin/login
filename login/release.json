@@ -1,5 +1,5 @@
 {
- "version": "1.5.2",
+ "version": "1.5.3",
  "libraries": {
   "@simplewebauthn/server": "14.2.1",
   "uqr": "0.1.3"

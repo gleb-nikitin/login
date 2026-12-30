@@ -18,13 +18,20 @@ So: build it, run it, and try every way in on a device before you ship. Please s
 
 The screens and the key store were never run. Known gaps besides that:
 
-- "Close account" and "Secure my account" act on one tap, with no question in between.
-- A sign-in that waits for its code lives in memory: if the system ends the app while the user reads the mail, they
-  start again.
-- Keychain items outlive the app, so a sign-in can still be there after it is deleted and installed again.
+- Deleting and installing the app again starts it signed out on iPhone only. The Mac keeps an app's files when the app
+  is deleted, so a reinstall looks like any start: the sign-in stays.
+- On iPhone too it stays where the app that was deleted never ran version 1.5.3 or later of this folder: nothing tells
+  that reinstall from an update.
 - Offline, the app has only the remembered name and ID, and the sign-in may have been ended elsewhere.
   `person.checked` is false until the login has answered: show nothing of the person before that, and offer a sign-out,
   as the sample does.
+
+## What it keeps on the device
+
+In the key store: the sign-in's token, the person's name, ID and address, and, while a mailed code is waited for, what
+that step needs, for 30 minutes at most. Never a password or a code. On iPhone, `KeychainStore` also leaves an empty file
+ending in `.installed` in the app's Application Support folder. Don't delete it: without it, the next start is taken for a
+new install and signs out.
 
 ## Build it in
 
