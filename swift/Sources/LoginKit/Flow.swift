@@ -56,6 +56,10 @@ public enum Step: Sendable, Equatable {
     private var beforeShown: Step = .form
     /// A mailed link is being taken in: the form's opening leaves what it shows alone.
     private var linking = false
+    /// The form has been opened. Before that, a link may already have put it on a step.
+    private var opened = false
+    /// Counts "Back", the side switch and links: a reply to a call made before the last of them is dropped.
+    private var turn = 0
     /// Sent with a sign-up: where it came from, as the app knows it.
     public var source: [String: String] = [:]
 
@@ -72,16 +76,17 @@ public enum Step: Sendable, Equatable {
     public func open(_ side: Side) async {
         self.side = side
         await session.release()
-        if !linking {
+        if !linking && (opened || step == .form) {
             clear()
             // The app was ended while the mail was read: on from the code.
             resume()
         }
-        let answer = await run("/api/ways", ["side": .string(self.side.rawValue)])
+        opened = true
+        let answer = await run("/api/ways", ["side": .string(self.side.rawValue)], always: true)
         // A sign-out the login has not confirmed stays in sight.
         notice = await session.signedOutNotice
         changed()
-        guard case .done(let done) = answer else { return }
+        guard let answer, case .done(let done) = answer else { return }
         hints = Hints(done["hints"])
         company = done["brand"].text ?? ""
         ways = done["ways"].list.compactMap { w in w["id"].text.map { Way(id: $0, group: w["group"].integer ?? 1) } }
@@ -104,6 +109,7 @@ public enum Step: Sendable, Equatable {
     }
 
     private func clear() {
+        turn += 1
         signIn = nil
         accept = []
         purpose = nil
@@ -160,8 +166,8 @@ public enum Step: Sendable, Equatable {
     /// A call of the confirmation step. Only the login's "done" leaves it.
     private func confirming(_ path: String, _ body: JSON = .object([:])) async {
         let answer = await run(path, body, inside: true)
-        if case .done = answer { await confirmed() }
-        else if case .no(let no) = answer, no.code == "signed_out" { reset(); refusal = no }
+        if case .done? = answer { await confirmed() }
+        else if case .no(let no)? = answer, no.code == "signed_out" { reset(); refusal = no }
         changed()
     }
 
@@ -209,6 +215,7 @@ public enum Step: Sendable, Equatable {
         let answer = await session.open(link: link, signIn: signIn)
         busy = false
         guard let answer else { return }
+        turn += 1
         if case .no(let no) = answer { refusal = no }
         if case .done(let done) = answer, !done["session"].exists, !done["proved"].exists {
             // It confirmed the address of the account that is in.
@@ -233,7 +240,7 @@ public enum Step: Sendable, Equatable {
     public func passkeyOptions() async -> JSON? {
         // Past the first screen it proves the sign-in under way, such as "it was me".
         let answer = await run("/api/passkey/options", .object([("signIn", step == .form ? nil : signed)]))
-        guard case .done(let done) = answer else { return nil }
+        guard case .done(let done)? = answer else { return nil }
         signIn = done["signIn"].text
         return done["options"]
     }
@@ -245,7 +252,7 @@ public enum Step: Sendable, Equatable {
         body.append(("source", sourced))
         body.append(("signIn", step == .form ? nil : signed))
         let answer = await run("/api/provider/start", .object(body))
-        guard case .done(let done) = answer else { return nil }
+        guard case .done(let done)? = answer else { return nil }
         signIn = done["signIn"].text
         return (done["nonce"].text, done["url"].text.flatMap(URL.init(string:)))
     }
@@ -262,7 +269,10 @@ public enum Step: Sendable, Equatable {
     private var sourced: JSON? { source.isEmpty ? nil : .object(source.mapValues(JSON.string)) }
     private func list(_ items: [String]) -> JSON? { items.isEmpty ? nil : .array(items.map(JSON.string)) }
 
-    private func run(_ path: String, _ body: JSON, inside: Bool = false) async -> Answer {
+    /// nil: the user has moved on since the call was made, so its reply changes nothing. `always`: a reply that is no
+    /// step of the sign-in, such as the list of ways.
+    private func run(_ path: String, _ body: JSON, inside: Bool = false, always: Bool = false) async -> Answer? {
+        let asked = turn
         refusal = nil
         warnings = []
         notice = nil
@@ -273,14 +283,15 @@ public enum Step: Sendable, Equatable {
         let signedInAlready = await session.person != nil
         if inside || (signedInAlready && signIn != nil) { answer = await session.call(path, body) }
         else { answer = await session.client.call(path, body) }
-        if case .no(let no) = answer { refusal = no }
         // The login is in reach again: a sign-out still waiting goes now.
         if answer != LoginClient.unreachable { await session.sendPending() }
+        guard always || asked == turn else { return nil }
+        if case .no(let no) = answer { refusal = no }
         return answer
     }
 
     private func send(_ path: String, _ body: [(String, JSON?)]) async {
-        let answer = await run(path, .object(body))
+        guard let answer = await run(path, .object(body)) else { return }
         await finish(answer, path)
     }
 

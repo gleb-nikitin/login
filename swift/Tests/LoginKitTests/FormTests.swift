@@ -29,12 +29,14 @@ private final class Played: @unchecked Sendable {
         let path = request.url!.path
         let body = (try? JSONDecoder().decode(JSON.self, from: request.httpBody ?? Data())) ?? .null
         let access = request.value(forHTTPHeaderField: "authorization")
-        let found: JSON? = lock.withLock {
+        // The rule runs outside the lock: it may let another call arrive.
+        let taken: (rule: ((JSON) -> JSON)?, fixed: JSON)? = lock.withLock {
             if lost || down.contains(path) { return nil }
             made.append((path, access, body))
-            return rules[path]?(body) ?? answers[path] ?? .object(["done": .object([:])])
+            return (rules[path], answers[path] ?? .object(["done": .object([:])]))
         }
-        guard let found else { throw URLError(.cannotConnectToHost) }
+        guard let taken else { throw URLError(.cannotConnectToHost) }
+        let found = taken.rule?(body) ?? taken.fixed
         return (try JSONEncoder().encode(found), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
     }
 }
@@ -46,6 +48,18 @@ private final class Lossy: SecureStore, @unchecked Sendable {
     init(_ loses: String) { self.loses = loses }
     func read(_ name: String) -> String? { kept.read(name) }
     func write(_ name: String, _ value: String?) { if name != loses || value == nil { kept.write(name, value) } }
+}
+
+/// A key store that answers nothing and keeps nothing while `shut`, and still deletes, as a locked one may.
+private final class Shut: SecureStore, @unchecked Sendable {
+    private let kept = MemoryStore()
+    var shut = false
+    func read(_ name: String) -> String? { shut ? nil : kept.read(name) }
+    func find(_ name: String) throws -> String? {
+        if shut { throw URLError(.noPermissionsToReadFile) }
+        return kept.read(name)
+    }
+    func write(_ name: String, _ value: String?) { if !shut || value == nil { kept.write(name, value) } }
 }
 
 /// What the app's listener was told, in order.
@@ -545,6 +559,91 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         let file = URL(fileURLWithPath: "/dev/null/installed")
         for _ in 1...2 { startOverIfReinstalled(store, note: "installed app", file: file) }
         #expect(await session(login, store).person != nil && store.read("installed app") == nil)
+    }
+
+    @Test func aKeyStoreThatDoesNotAnswerKeepsTheMark() async {
+        let login = Played(), store = Shut()
+        await session(login, store).adopt(signedIn()["done"]["session"])
+        let file = folder().appendingPathComponent("installed")
+        startOverIfReinstalled(store, note: "installed app", file: file)
+        store.shut = true
+        startOverIfReinstalled(store, note: "installed app", file: file)
+        // Reinstalled, and still locked: nothing is decided.
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        startOverIfReinstalled(store, note: "installed app", file: file)
+        store.shut = false
+        #expect(store.read("installed app") != nil && store.read("refresh") != nil)
+        startOverIfReinstalled(store, note: "installed app", file: file)
+        #expect(await session(login, store).person == nil && store.read("pending") != nil)
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+    }
+
+    @Test func aMarkThatMayNotBeLookedAtSignsNobodyOut() async throws {
+        let (login, store) = await signedInStore()
+        let file = folder().appendingPathComponent("installed")
+        startOverIfReinstalled(store, note: "installed app", file: file)
+        let directory = file.deletingLastPathComponent().path
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: directory)
+        startOverIfReinstalled(store, note: "installed app", file: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory)
+        #expect(await session(login, store).person?.user == "usr_1")
+        #expect(store.read("pending") == nil)
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+    }
+
+    @Test func aReinstallThatCannotWriteItsFileSignsNobodyOutAndKeepsTheMark() async {
+        let (login, store) = await signedInStore()
+        store.write("installed app", "1")
+        startOverIfReinstalled(store, note: "installed app", file: URL(fileURLWithPath: "/dev/null/installed"))
+        #expect(await session(login, store).person != nil)
+        #expect(store.read("installed app") != nil && store.read("pending") == nil)
+    }
+
+    @Test func aReplyThatArrivesAfterBackChangesNothing() async {
+        let login = Played(), store = MemoryStore()
+        login.on("/api/sign-in/code", mailed)
+        let flow = SignInFlow(session(login, store))
+        await flow.open(.signIn)
+        flow.way = .mail
+        await flow.submit(email: "rita@company.example", password: "")
+        // "Back" is pressed while "Send again" is on its way.
+        login.when("/api/sign-in/code") { _ in
+            DispatchQueue.main.sync { MainActor.assumeIsolated { flow.reset() } }
+            return self.mailed
+        }
+        await flow.resend()
+        #expect(flow.step == .form && store.read("waiting") == nil)
+    }
+
+    @Test func aResetLinkThatFinishesBeforeTheFormOpensKeepsItsNewPassword() async {
+        let login = Played(), store = MemoryStore()
+        login.on("/api/link", ["ask": "new_password", "signIn": "sig_1.secret"])
+        login.on("/api/ways", ["done": ["ways": .array([["id": "password"]])]])
+        let flow = SignInFlow(session(login, store))
+        await flow.open(link: URL(string: "https://app.company.com/mail-link#token")!)
+        await flow.open(.signIn)
+        #expect(flow.step == .newPassword(reset: false))
+        #expect(flow.shownWays.map(\.id) == ["password"])
+        // Once the form is open, "Back to sign in" still leaves that step.
+        await flow.open(.signIn)
+        #expect(flow.step == .form)
+    }
+
+    @Test func aLinkThatLandsWhileTheWaysLoadDoesNotLoseThem() async {
+        let login = Played(), flow = SignInFlow(session(login, MemoryStore()))
+        login.on("/api/link", ["ask": "new_password", "signIn": "sig_1.secret"])
+        login.when("/api/ways") { _ in
+            let landed = DispatchSemaphore(value: 0)
+            Task { @MainActor in
+                await flow.open(link: URL(string: "https://app.company.com/mail-link#token")!)
+                landed.signal()
+            }
+            #expect(landed.wait(timeout: .now() + 5) == .success)
+            return ["done": ["ways": .array([["id": "password"]])]]
+        }
+        await flow.open(.signIn)
+        #expect(flow.shownWays.map(\.id) == ["password"])
+        #expect(flow.step == .newPassword(reset: false))
     }
 
     @Test func secureMyAccountSaysOnTheScreenThatNothingWasDone() async {
