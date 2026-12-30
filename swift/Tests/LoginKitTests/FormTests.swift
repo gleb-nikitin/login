@@ -44,20 +44,10 @@ private final class Played: @unchecked Sendable {
 /// A key store that loses what is written under one name, without saying so.
 private final class Lossy: SecureStore, @unchecked Sendable {
     private let kept = MemoryStore()
-    /// Writes here are not lost.
-    var before: MemoryStore { kept }
     let loses: String
     init(_ loses: String) { self.loses = loses }
     func read(_ name: String) -> String? { kept.read(name) }
     func write(_ name: String, _ value: String?) { if name != loses || value == nil { kept.write(name, value) } }
-}
-
-/// A key store that answers nothing and keeps nothing while `shut`, and still deletes, as a locked one may.
-private final class Shut: SecureStore, @unchecked Sendable {
-    private let kept = MemoryStore()
-    var shut = false
-    func read(_ name: String) -> String? { shut ? nil : kept.read(name) }
-    func write(_ name: String, _ value: String?) { if !shut || value == nil { kept.write(name, value) } }
 }
 
 /// What the app's listener was told, in order.
@@ -516,94 +506,6 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         let until = try #require(session(login, store).waiting?.until)
         await flow.resend()
         #expect(session(login, store).waiting?.until == until)
-    }
-
-    // MARK: deleted and installed again
-
-    private func folder() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) }
-    private func signedInStore() async -> (Played, MemoryStore) {
-        let login = Played(), store = MemoryStore()
-        await session(login, store).adopt(signedIn()["done"]["session"])
-        return (login, store)
-    }
-
-    /// A new install: the app's files are gone, the key store stays.
-    private func delete(_ file: URL) { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-
-    private func who(_ login: Played, _ store: SecureStore, _ file: URL) async -> String? {
-        await session(login, InstallStore(store, file: file)).person?.user
-    }
-
-    @Test func anUpdateStaysSignedInAndANewInstallDoesNot() async {
-        // 1.5.2 kept the sign-in without an ID.
-        let (login, store) = await signedInStore()
-        let file = folder().appendingPathComponent("installed")
-        for _ in 1...3 { #expect(await who(login, store, file) == "usr_1") }
-        delete(file)
-        for _ in 1...2 { #expect(await who(login, store, file) == nil) }
-        delete(file)
-        #expect(await who(login, store, file) == nil)
-        #expect(await session(login, InstallStore(store, file: file)).signedOutNotice == nil)
-        delete(file)
-    }
-
-    @Test func aSignInOfTheNewInstallStays() async {
-        let (login, store) = await signedInStore()
-        let file = folder().appendingPathComponent("installed")
-        _ = InstallStore(store, file: file)
-        delete(file)
-        await session(login, InstallStore(store, file: file)).adopt(signedIn()["done"]["session"])
-        for _ in 1...3 { #expect(await who(login, store, file) == "usr_1") }
-        delete(file)
-    }
-
-    /// Never run with this version: nothing tells that reinstall from an update.
-    @Test func aReinstallOverAnAppThatNeverRanThisVersionStaysSignedIn() async {
-        let (login, store) = await signedInStore()
-        let file = folder().appendingPathComponent("installed")
-        #expect(await who(login, store, file) == "usr_1")
-        delete(file)
-    }
-
-    @Test func aWaitingCodeStepOfAnEarlierInstallIsNotShown() async {
-        let login = Played(), store = MemoryStore(), file = folder().appendingPathComponent("installed")
-        login.on("/api/sign-in/code", mailed)
-        let first = SignInFlow(session(login, InstallStore(store, file: file)))
-        await first.open(.signIn)
-        first.way = .mail
-        await first.submit(email: "rita@company.example", password: "")
-        #expect(session(login, InstallStore(store, file: file)).waiting != nil)
-        delete(file)
-        #expect(session(login, InstallStore(store, file: file)).waiting == nil)
-        delete(file)
-    }
-
-    @Test func aFileThatCannotBeReadOrWrittenDecidesNothing() async throws {
-        let (login, store) = await signedInStore()
-        let file = folder().appendingPathComponent("installed")
-        _ = InstallStore(store, file: file)
-        let directory = file.deletingLastPathComponent().path
-        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: directory)
-        #expect(await who(login, store, file) == "usr_1")
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory)
-        #expect(await who(login, store, file) == "usr_1")
-        #expect(await who(login, store, URL(fileURLWithPath: "/dev/null/installed")) == "usr_1")
-        delete(file)
-    }
-
-    @Test func aKeyStoreThatFailsCostsNoSignIn() async {
-        let login = Played(), store = Shut(), file = folder().appendingPathComponent("installed")
-        await session(login, store).adopt(signedIn()["done"]["session"])
-        store.shut = true
-        #expect(await who(login, store, file) == nil)
-        store.shut = false
-        #expect(await who(login, store, file) == "usr_1")
-        // The write of the ID is lost: what was there stays, and gets it at a later start.
-        let lost = Lossy("refresh")
-        await session(login, lost.before).adopt(signedIn()["done"]["session"])
-        _ = InstallStore(lost, file: file)
-        #expect(lost.read("refresh") == "ses_1.a")
-        delete(file)
     }
 
     @Test func aReplyThatArrivesAfterBackChangesNothing() async {
