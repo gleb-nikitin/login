@@ -6,19 +6,9 @@ import Security
 
 public protocol SecureStore: Sendable {
     func read(_ name: String) -> String?
-    /// The same, but nil only when nothing is kept under the name: throws when the store can't tell.
-    func find(_ name: String) throws -> String?
     /// nil removes it.
     func write(_ name: String, _ value: String?)
 }
-
-extension SecureStore {
-    /// For a store that never fails to read.
-    public func find(_ name: String) throws -> String? { read(name) }
-}
-
-/// The store or the disk did not answer, or did not keep what was written.
-struct Unsure: Error {}
 
 /// For tests, and for a platform with no key store: everything is gone when the app closes.
 public final class MemoryStore: SecureStore, @unchecked Sendable {
@@ -29,85 +19,98 @@ public final class MemoryStore: SecureStore, @unchecked Sendable {
     public func write(_ name: String, _ value: String?) { lock.withLock { values[name] = value } }
 }
 
-/// iPhone keeps an app's key store items when the app is deleted, and throws its files away. So the app leaves a file,
-/// and the store a note that it did: the note without the file is a new install, which starts signed out. An update
-/// keeps the file. Neither is there before the first run of this code, so who updates to it stays signed in.
-/// Where the store or the disk fails, nothing is decided and nobody is signed out: the next start looks again.
-func startOverIfReinstalled(_ store: SecureStore, note: String, file: URL) {
-    do {
-        let noted = try store.find(note) != nil
-        if try there(file) {
-            if !noted { store.write(note, "1") }
-            return
+/// iPhone keeps an app's key store items when the app is deleted, and throws its files away. So each install has an ID
+/// in a file, and the sign-in is kept with the ID it was made under: with another ID it is an earlier install's and is
+/// not read. Nothing is deleted for this, so no failure can cost a later sign-in. Where the file can't be read or
+/// written, nothing is decided: what is kept is read as it stands.
+struct InstallStore: SecureStore {
+    private static let signIn: Set = ["refresh", "person", "left", "waiting"]
+    private static let mark = "install "
+    private let base: any SecureStore
+    private let id: String?
+
+    /// `file` nil: this platform, or this part of the app, can't tell an install.
+    init(_ base: any SecureStore, file: URL?) {
+        self.base = base
+        id = file.flatMap(installID)
+        guard id != nil else { return }
+        // Without an ID is what 1.5.2 kept: an update, so it is this install's from now on.
+        for name in Self.signIn {
+            if let kept = base.read(name), !kept.hasPrefix(Self.mark) { write(name, kept) }
         }
-        // The file first: where it can't be written, nothing is touched.
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard FileManager.default.createFile(atPath: file.path, contents: Data()) else { return }
-        guard noted else { return store.write(note, "1") }
-        do { try leave(store) }
-        catch {
-            // Without the file again, the next start tries once more.
-            try? FileManager.default.removeItem(at: file)
-        }
-    } catch {}
+    }
+
+    func read(_ name: String) -> String? {
+        guard let kept = base.read(name), Self.signIn.contains(name), kept.hasPrefix(Self.mark),
+              let end = kept.firstIndex(of: "\n") else { return base.read(name) }
+        guard id == nil || kept[..<end].dropFirst(Self.mark.count) == id! else { return nil }
+        return String(kept[kept.index(after: end)...])
+    }
+
+    func write(_ name: String, _ value: String?) {
+        guard let id, Self.signIn.contains(name) else { return base.write(name, value) }
+        base.write(name, value.map { Self.mark + id + "\n" + $0 })
+    }
 }
 
-/// False only when the file is not there: `fileExists` says the same of one it may not look at.
-private func there(_ file: URL) throws -> Bool {
-    do { _ = try FileManager.default.attributesOfItem(atPath: file.path) }
-    catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile { return false }
-    return true
-}
-
-/// The old sign-in goes from the device, and is ended at the login too: `LoginSession` sends this when it is in reach.
-private func leave(_ store: SecureStore) throws {
-    if let token = try store.find("refresh") {
-        let pending = "\(Int(Date().timeIntervalSince1970 * 1000)) \(token)"
-        store.write("pending", pending)
-        guard try store.find("pending") == pending else { throw Unsure() }
+/// This install's ID, made at its first start. nil: it can't be told now.
+private func installID(_ file: URL) -> String? {
+    func kept() throws -> String? {
+        let text = try String(contentsOf: file, encoding: .utf8)
+        return text.isEmpty ? nil : text
     }
-    for name in ["refresh", "person", "left", "waiting"] {
-        store.write(name, nil)
-        guard try store.find(name) == nil else { throw Unsure() }
-    }
+    do { return try kept() }
+    catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {}
+    catch { return nil }
+    // Written aside and moved in, which fails where another start got there first: both then read the same.
+    let aside = file.appendingPathExtension(UUID().uuidString)
+    try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try? Data(UUID().uuidString.utf8).write(to: aside)
+    try? FileManager.default.moveItem(at: aside, to: file)
+    try? FileManager.default.removeItem(at: aside)
+    return (try? kept()) ?? nil
 }
 
 #if canImport(Security)
 /// The system's key store, this device only: nothing here travels in a backup to another device.
 public struct KeychainStore: SecureStore {
-    private let service: String
+    private let kept: InstallStore
     public init(service: String = Bundle.main.bundleIdentifier ?? "login") {
-        self.service = service + ".login"
+        let name = service + ".login"
+        var file: URL?
         #if os(iOS)
         // Only the app itself: an extension has files of its own and may share the app's items.
-        if Bundle.main.bundleURL.pathExtension != "appex",
-           let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            startOverIfReinstalled(self, note: "installed " + (Bundle.main.bundleIdentifier ?? ""), file: folder.appendingPathComponent(self.service + ".installed"))
+        if Bundle.main.bundleURL.pathExtension != "appex" {
+            file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent(name + ".installed")
         }
         #endif
+        kept = InstallStore(Keychain(service: name), file: file)
     }
+    public func read(_ name: String) -> String? { kept.read(name) }
+    public func write(_ name: String, _ value: String?) { kept.write(name, value) }
+}
+
+private struct Keychain: SecureStore {
+    let service: String
 
     private func item(_ name: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: name,
          kSecUseDataProtectionKeychain as String: true]
     }
-    public func read(_ name: String) -> String? { (try? find(name)) ?? nil }
-    public func find(_ name: String) throws -> String? {
+    func read(_ name: String) -> String? {
         var query = item(name)
         query[kSecReturnData as String] = true
         var found: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &found)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = found as? Data else { throw Unsure() }
+        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess, let data = found as? Data else { return nil }
         return String(data: data, encoding: .utf8)
     }
-    public func write(_ name: String, _ value: String?) {
-        SecItemDelete(item(name) as CFDictionary)
-        guard let value else { return }
-        var add = item(name)
-        add[kSecValueData as String] = Data(value.utf8)
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(add as CFDictionary, nil)
+    /// Changed in place where there is one: a write that fails leaves what was there.
+    func write(_ name: String, _ value: String?) {
+        guard let value else { SecItemDelete(item(name) as CFDictionary); return }
+        var new: [String: Any] = [kSecValueData as String: Data(value.utf8), kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        guard SecItemUpdate(item(name) as CFDictionary, new as CFDictionary) == errSecItemNotFound else { return }
+        new.merge(item(name)) { kept, _ in kept }
+        SecItemAdd(new as CFDictionary, nil)
     }
 }
 #endif

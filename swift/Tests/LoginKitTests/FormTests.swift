@@ -44,6 +44,8 @@ private final class Played: @unchecked Sendable {
 /// A key store that loses what is written under one name, without saying so.
 private final class Lossy: SecureStore, @unchecked Sendable {
     private let kept = MemoryStore()
+    /// Writes here are not lost.
+    var before: MemoryStore { kept }
     let loses: String
     init(_ loses: String) { self.loses = loses }
     func read(_ name: String) -> String? { kept.read(name) }
@@ -55,10 +57,6 @@ private final class Shut: SecureStore, @unchecked Sendable {
     private let kept = MemoryStore()
     var shut = false
     func read(_ name: String) -> String? { shut ? nil : kept.read(name) }
-    func find(_ name: String) throws -> String? {
-        if shut { throw URLError(.noPermissionsToReadFile) }
-        return kept.read(name)
-    }
     func write(_ name: String, _ value: String?) { if !shut || value == nil { kept.write(name, value) } }
 }
 
@@ -529,74 +527,83 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         return (login, store)
     }
 
-    @Test func aNewInstallStartsSignedOutAndEndsTheOldSession() async {
-        let (login, store) = await signedInStore()
-        let file = folder().appendingPathComponent("installed")
-        startOverIfReinstalled(store, note: "installed app", file: file)
-        // The app is deleted: its files go, the key store stays.
-        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
-        startOverIfReinstalled(store, note: "installed app", file: file)
-        let next = session(login, store)
-        #expect(await next.person == nil)
-        await next.sendPending()
-        #expect(login.calls("/api/sign-out").first?.body["refresh"].text == "ses_1.a")
-        #expect(login.calls("/api/sign-out").first?.body["everywhere"].flag == false)
-        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+    /// A new install: the app's files are gone, the key store stays.
+    private func delete(_ file: URL) { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+
+    private func who(_ login: Played, _ store: SecureStore, _ file: URL) async -> String? {
+        await session(login, InstallStore(store, file: file)).person?.user
     }
 
-    @Test func anUpdateStaysSignedInAlsoFromAVersionThatLeftNothing() async {
+    @Test func anUpdateStaysSignedInAndANewInstallDoesNot() async {
+        // 1.5.2 kept the sign-in without an ID.
         let (login, store) = await signedInStore()
         let file = folder().appendingPathComponent("installed")
-        // First start after the update: no file, no note. Later starts: both.
-        for _ in 1...3 { startOverIfReinstalled(store, note: "installed app", file: file) }
-        #expect(await session(login, store).person?.user == "usr_1")
-        #expect(store.read("pending") == nil)
-        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        for _ in 1...3 { #expect(await who(login, store, file) == "usr_1") }
+        delete(file)
+        for _ in 1...2 { #expect(await who(login, store, file) == nil) }
+        delete(file)
+        #expect(await who(login, store, file) == nil)
+        #expect(await session(login, InstallStore(store, file: file)).signedOutNotice == nil)
+        delete(file)
     }
 
-    @Test func aFileThatCannotBeWrittenSignsNobodyOutLater() async {
-        let (login, store) = await signedInStore()
-        let file = URL(fileURLWithPath: "/dev/null/installed")
-        for _ in 1...2 { startOverIfReinstalled(store, note: "installed app", file: file) }
-        #expect(await session(login, store).person != nil && store.read("installed app") == nil)
-    }
-
-    @Test func aKeyStoreThatDoesNotAnswerKeepsTheMark() async {
-        let login = Played(), store = Shut()
-        await session(login, store).adopt(signedIn()["done"]["session"])
-        let file = folder().appendingPathComponent("installed")
-        startOverIfReinstalled(store, note: "installed app", file: file)
-        store.shut = true
-        startOverIfReinstalled(store, note: "installed app", file: file)
-        // Reinstalled, and still locked: nothing is decided.
-        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
-        startOverIfReinstalled(store, note: "installed app", file: file)
-        store.shut = false
-        #expect(store.read("installed app") != nil && store.read("refresh") != nil)
-        startOverIfReinstalled(store, note: "installed app", file: file)
-        #expect(await session(login, store).person == nil && store.read("pending") != nil)
-        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
-    }
-
-    @Test func aMarkThatMayNotBeLookedAtSignsNobodyOut() async throws {
+    @Test func aSignInOfTheNewInstallStays() async {
         let (login, store) = await signedInStore()
         let file = folder().appendingPathComponent("installed")
-        startOverIfReinstalled(store, note: "installed app", file: file)
+        _ = InstallStore(store, file: file)
+        delete(file)
+        await session(login, InstallStore(store, file: file)).adopt(signedIn()["done"]["session"])
+        for _ in 1...3 { #expect(await who(login, store, file) == "usr_1") }
+        delete(file)
+    }
+
+    /// Never run with this version: nothing tells that reinstall from an update.
+    @Test func aReinstallOverAnAppThatNeverRanThisVersionStaysSignedIn() async {
+        let (login, store) = await signedInStore()
+        let file = folder().appendingPathComponent("installed")
+        #expect(await who(login, store, file) == "usr_1")
+        delete(file)
+    }
+
+    @Test func aWaitingCodeStepOfAnEarlierInstallIsNotShown() async {
+        let login = Played(), store = MemoryStore(), file = folder().appendingPathComponent("installed")
+        login.on("/api/sign-in/code", mailed)
+        let first = SignInFlow(session(login, InstallStore(store, file: file)))
+        await first.open(.signIn)
+        first.way = .mail
+        await first.submit(email: "rita@company.example", password: "")
+        #expect(session(login, InstallStore(store, file: file)).waiting != nil)
+        delete(file)
+        #expect(session(login, InstallStore(store, file: file)).waiting == nil)
+        delete(file)
+    }
+
+    @Test func aFileThatCannotBeReadOrWrittenDecidesNothing() async throws {
+        let (login, store) = await signedInStore()
+        let file = folder().appendingPathComponent("installed")
+        _ = InstallStore(store, file: file)
         let directory = file.deletingLastPathComponent().path
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: directory)
-        startOverIfReinstalled(store, note: "installed app", file: file)
+        #expect(await who(login, store, file) == "usr_1")
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory)
-        #expect(await session(login, store).person?.user == "usr_1")
-        #expect(store.read("pending") == nil)
-        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        #expect(await who(login, store, file) == "usr_1")
+        #expect(await who(login, store, URL(fileURLWithPath: "/dev/null/installed")) == "usr_1")
+        delete(file)
     }
 
-    @Test func aReinstallThatCannotWriteItsFileSignsNobodyOutAndKeepsTheMark() async {
-        let (login, store) = await signedInStore()
-        store.write("installed app", "1")
-        startOverIfReinstalled(store, note: "installed app", file: URL(fileURLWithPath: "/dev/null/installed"))
-        #expect(await session(login, store).person != nil)
-        #expect(store.read("installed app") != nil && store.read("pending") == nil)
+    @Test func aKeyStoreThatFailsCostsNoSignIn() async {
+        let login = Played(), store = Shut(), file = folder().appendingPathComponent("installed")
+        await session(login, store).adopt(signedIn()["done"]["session"])
+        store.shut = true
+        #expect(await who(login, store, file) == nil)
+        store.shut = false
+        #expect(await who(login, store, file) == "usr_1")
+        // The write of the ID is lost: what was there stays, and gets it at a later start.
+        let lost = Lossy("refresh")
+        await session(login, lost.before).adopt(signedIn()["done"]["session"])
+        _ = InstallStore(lost, file: file)
+        #expect(lost.read("refresh") == "ses_1.a")
+        delete(file)
     }
 
     @Test func aReplyThatArrivesAfterBackChangesNothing() async {
@@ -613,6 +620,32 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         }
         await flow.resend()
         #expect(flow.step == .form && store.read("waiting") == nil)
+    }
+
+    /// The link of the same mail is opened while the reply to the typed code is on its way.
+    @Test func aRefusedLinkDoesNotCostTheReplyToTheCode() async {
+        for reset in [false, true] {
+            let login = Played(), store = MemoryStore()
+            login.on("/api/sign-in/code", mailed)
+            login.on("/api/link", ["no": "link_over", "say": "That link is over."])
+            let flow = SignInFlow(session(login, store))
+            await flow.open(.signIn)
+            flow.way = .mail
+            if reset { await flow.forgot(email: "rita@company.example") }
+            else { await flow.submit(email: "rita@company.example", password: "") }
+            login.when("/api/code") { _ in
+                let landed = DispatchSemaphore(value: 0)
+                Task { @MainActor in
+                    await flow.open(link: URL(string: "https://app.company.com/mail-link#token")!)
+                    landed.signal()
+                }
+                #expect(landed.wait(timeout: .now() + 5) == .success)
+                return reset ? ["ask": "new_password"] : signedIn()
+            }
+            await flow.enter(code: "12345678")
+            #expect(flow.step == (reset ? .newPassword(reset: true) : .signedIn))
+            #expect(flow.refusal == nil)
+        }
     }
 
     @Test func aResetLinkThatFinishesBeforeTheFormOpensKeepsItsNewPassword() async {

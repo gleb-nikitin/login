@@ -58,7 +58,7 @@ public enum Step: Sendable, Equatable {
     private var linking = false
     /// The form has been opened. Before that, a link may already have put it on a step.
     private var opened = false
-    /// Counts "Back", the side switch and links: a reply to a call made before the last of them is dropped.
+    /// Counts "Back", the side switch and links that worked: a reply to a call made before the last of them is dropped.
     private var turn = 0
     /// Sent with a sign-up: where it came from, as the app knows it.
     public var source: [String: String] = [:]
@@ -215,8 +215,12 @@ public enum Step: Sendable, Equatable {
         let answer = await session.open(link: link, signIn: signIn)
         busy = false
         guard let answer else { return }
-        turn += 1
-        if case .no(let no) = answer { refusal = no }
+        // A link that was refused changes nothing that is under way; one of another device only shows its code.
+        switch answer {
+        case .no(let no): refusal = no
+        case .ask("show_code", _): break
+        default: turn += 1
+        }
         if case .done(let done) = answer, !done["session"].exists, !done["proved"].exists {
             // It confirmed the address of the account that is in.
             await session.release()
@@ -286,7 +290,8 @@ public enum Step: Sendable, Equatable {
         // The login is in reach again: a sign-out still waiting goes now.
         if answer != LoginClient.unreachable { await session.sendPending() }
         guard always || asked == turn else { return nil }
-        if case .no(let no) = answer { refusal = no }
+        // Also over what a refused link said meanwhile.
+        if case .no(let no) = answer { refusal = no } else if !always { refusal = nil }
         return answer
     }
 
@@ -324,8 +329,8 @@ public enum Step: Sendable, Equatable {
             }
             if ask == "code", case .code(let email, let why) = step { keepWaiting(email, why) }
         case .no(let no):
-            // The sign-in is over: back to the start, with the sentence.
-            if no.code == "link_over", no.field == nil, step != .form { reset(); refusal = no }
+            // The sign-in is over: back to the start, with the sentence. A spent link does not say that of the sign-in.
+            if path != "/api/link", no.code == "link_over", no.field == nil, step != .form { reset(); refusal = no }
         }
         // Past the code, there is nothing left to come back to.
         switch step {

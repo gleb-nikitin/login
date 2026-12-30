@@ -22,8 +22,9 @@ The screens and the key store were never run. Known gaps besides that:
   is deleted, so a reinstall looks like any start: the sign-in stays.
 - On iPhone too it stays where the app that was deleted never ran version 1.5.3 or later of this folder: nothing tells
   that reinstall from an update.
-- Where the key store or the app's files can't be read or written at a start, nothing is decided and nobody is signed
-  out; the next start looks again. A key store of your own that can fail to read implements `find`, not only `read`.
+- What the deleted app had is not used by the new one, and stays in the key store until the next sign-in writes over it.
+  The login is not told: that session stays in the account's list until it is ended there or runs out. Where the app's
+  files can't be read or written at a start, nothing is decided, and what is kept is used as it stands.
 - Offline, the app has only the remembered name and ID, and the sign-in may have been ended elsewhere.
   `person.checked` is false until the login has answered: show nothing of the person before that, and offer a sign-out,
   as the sample does.
@@ -32,9 +33,9 @@ The screens and the key store were never run. Known gaps besides that:
 
 In the key store: the sign-in's token, the person's name, ID and address, and, while a mailed code is waited for, what
 that step needs: the sign-in can be resumed for 30 minutes, and what is kept for it is removed on "Back", once somebody is
-in, or else the next time the form reads it after those 30 minutes. Never a password or a code. On iPhone, `KeychainStore` also leaves an empty file
-ending in `.installed` in the app's Application Support folder. Don't delete it: without it, the next start is taken for a
-new install and signs out.
+in, or else the next time the form reads it after those 30 minutes. Never a password or a code. On iPhone, `KeychainStore` also keeps a random ID in a
+file ending in `.installed` in the app's Application Support folder, and in the key store beside the sign-in. Don't delete
+the file: without it, the app is taken for a new install and starts signed out.
 
 ## Build it in
 
