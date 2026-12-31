@@ -57,6 +57,9 @@ Your API gets `Authorization: Bearer <token>` and asks the login who it is (`log
 `/api/who` from another server). Keep `session` one for the whole app: a refresh token works once, and `LoginSession`
 makes one refresh at a time.
 
+**The account screen** has four parts, one open at a time: Profile, Ways to sign in, Devices, Security; tabs on the left
+on a wide screen, a list on a phone.
+
 **The look** is that of the web pages: soft raised and pressed shapes on a pale sage surface, a coral main button. It is
 light only, so the screens ask for the light scheme while they show. `LoginOptions`, in your own code, holds the tint
 (yours also colours the main button), the cards' corner radius, one line per way and the return address. Do not edit

@@ -119,7 +119,7 @@ if (waiting) {
     const answer = await fetch(`/waiting?for=${waiting.dataset.waiting}`).then((r) => r.text()).catch(() => "");
     if (answer !== "done") return;
     clearInterval(timer);
-    location.assign(waiting.dataset.waiting === "address" ? "/account" : "/continue");
+    location.assign(waiting.dataset.waiting === "address" ? "/account/profile" : "/continue");
   }, 3000);
 }
 

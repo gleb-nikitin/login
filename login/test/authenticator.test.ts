@@ -171,8 +171,8 @@ describe("the authenticator app, in the web pages", () => {
     expect(wrong.status).toBe(422);
     expect(wrong.text).toContain("That code isn’t right.");
     expect(wrong.text).toContain(`data-copy="${secret}"`);
-    expect((await app({ do: "confirm", secret, uri, code: code() })).to).toBe("/account");
-    expect((await app({ do: "second-step", on: "1" })).to).toBe("/account");
+    expect((await app({ do: "confirm", secret, uri, code: code() })).to).toBe("/account/ways");
+    expect((await app({ do: "second-step", on: "1" })).to).toBe("/account/ways");
     expect((await b.send(`${HOST}/account`)).text).toContain("Your mailbox still opens this account.");
 
     await b.post(`${HOST}/sign-out`, { as: user() }, `${HOST}/account`);
@@ -187,7 +187,7 @@ describe("the authenticator app, in the web pages", () => {
     w.clock.wait(minute);
     expect((await b.send(`${HOST}/forgot`)).text).toContain('href="/authenticator"');
     const back = await b.post(`${HOST}/authenticator`, { email: "rita@company.com", code: code() });
-    expect(back.to).toBe("/account");
+    expect(back.to).toBe("/account/ways");
     expect((await b.send(`${HOST}/account`)).text).toContain("You came in with your authenticator app.");
   });
 });

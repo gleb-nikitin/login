@@ -130,7 +130,7 @@ export type CheckMail = Form & {
 
 export function checkMail(look: Look, o: CheckMail) {
   const { purpose } = o, to = `<strong>${esc(o.email)}</strong>`;
-  const from = purpose === "confirm" || purpose === "prove" || purpose === "new-address" ? back("/account", "account")
+  const from = purpose === "new-address" ? back("/account/profile", "account") : purpose === "confirm" || purpose === "prove" ? back("/account", "account")
     : purpose === "sign-up" ? back("/sign-up", "sign up") : purpose === "reset" ? back("/forgot", "forgot password") : back("/sign-in", "sign in");
   const told = {
     common: `Many people use this password, so on a new device we also ask for a code. We sent it to ${to}, with a link. They work for 10 minutes.`,
@@ -182,7 +182,7 @@ ${appLinks}`;
 
 /** Setting the app up: a picture to scan, the same key as text, and one code that shows it works. */
 export const setupApp = (look: Look, o: Form & { as: string; secret: string; uri: string; qr: string; error?: string }) =>
-  page(look, "Set up an authenticator app", `${back("/account", "account")}${title("Set up an authenticator app")}
+  page(look, "Set up an authenticator app", `${back("/account/ways", "account")}${title("Set up an authenticator app")}
 <p>Scan this with your app.</p>
 <img class="qr" alt="QR code for your authenticator app" width="220" height="220" src="data:image/svg+xml,${encodeURIComponent(o.qr)}">
 <p>Can’t scan? Type or copy this key:</p>
@@ -280,7 +280,13 @@ export type AccountView = {
 
 const when = (at: number) => `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
+/** The account's sections, each at /account/<id>. */
+export const sections = { profile: "Profile", ways: "Ways to sign in", devices: "Devices", security: "Security" };
+export type Section = keyof typeof sections;
+
 export type AccountPage = Form & {
+  /** The one that is open. None: the list of sections; a wide screen shows the first beside it. */
+  section?: Section;
   a: AccountView; home: string; passkeys?: boolean; providers?: string[]; notice?: string; nameError?: string; passwordError?: string; warning?: Warning; password?: string;
   /** An operator's account: the address of the operator pages. */
   operator?: string;
@@ -291,9 +297,12 @@ export function account(look: Look, o: AccountPage) {
   const address = a.email
     ? `<p><strong>${esc(a.email)}</strong></p>`
     : a.email_unconfirmed
-      ? `<p><strong>${esc(a.email_unconfirmed)}</strong> <span class="quiet">not confirmed yet</span></p>
-<p>Confirm your email. Until you do, whoever owns that mailbox can take this account.</p>${form(o, "/account/confirm", `${as}<button class="button">Send the confirmation mail</button>`)}`
+      ? `<p><strong>${esc(a.email_unconfirmed)}</strong> <span class="quiet">not confirmed yet</span></p>`
       : `<p class="quiet">No email address.</p>`;
+  // What asks for an action stands above the sections, whichever is open.
+  const pending = !a.email && a.email_unconfirmed
+    ? `<div class="stack"><p class="notice">Confirm your email. Until you do, whoever owns that mailbox can take this account.</p>${form(o, "/account/confirm", `${as}<button class="button">Send the confirmation mail</button>`)}</div>`
+    : "";
   const change = `<a class="button" href="/account/email">${email ? "Change email" : "Add an email"}</a>`;
   const devices = a.devices.map((d) => `<li class="item"><span><strong>${esc(d.label)}</strong><br><span class="quiet">${d.current ? "This browser" : `Last used ${when(d.used)}`}</span></span>${d.current ? ""
     : form(o, "/account/devices/end", `${as}${hidden("session", d.session)}<button class="button" aria-label="Sign out ${esc(d.label)}">Sign out</button>`)}</li>`).join("");
@@ -303,45 +312,56 @@ export function account(look: Look, o: AccountPage) {
     form(o, "/account/provider", `${as}${hidden("remove", p.provider)}<button class="button" aria-label="Remove ${titles[p.provider]}">Remove</button>`)}</li>`).join("");
   const connect = (o.providers ?? []).filter((p) => !a.providers.some((t) => t.provider === p))
     .map((p) => form(o, "/account/provider", `${as}${hidden("connect", p)}<button class="button">Connect ${titles[p]}</button>`)).join("");
-  // What goes with a warning stands beside its choice, not at the end of the card.
-  return page({ ...look, also: o.warning ? undefined : look.also }, "Your account", `<div hidden data-account="${esc(a.user)}"></div>${o.home === "/account" ? "" : back(o.home, look.company)}${title("Your account")}${status(o.notice)}${a.moves_at ? `<div class="stack">${alert(`This account moves to another address on ${day(a.moves_at)}. Not you?`)}${form(o, "/account/move/stop", `${as}<button class="button main">Stop the move</button>`)}</div>` : ""}${status(a.only_way)}
-<section class="stack" aria-label="Name">${form(o, "/account/name", `${as}${field({ name: "name", label: "Name", value: a.name ?? "", autocomplete: "name", focus: !!o.nameError, maxlength: 64, note: esc(o.nameError ?? ""), invalid: !!o.nameError })}<button class="button">Save name</button>`)}</section>
-<section class="stack" aria-label="Email"><h2 class="heading">Email</h2>${address}${change}</section>
-<section class="stack" aria-label="Password"><h2 class="heading">Password</h2>
+  const bodies: Record<Section, () => string> = {
+    profile: () => `<section class="stack" aria-label="Name">${form(o, "/account/name", `${as}${field({ name: "name", label: "Name", value: a.name ?? "", autocomplete: "name", focus: !!o.nameError, maxlength: 64, note: esc(o.nameError ?? ""), invalid: !!o.nameError })}<button class="button">Save name</button>`)}</section>
+<section class="stack" aria-label="Email"><h3 class="heading">Email</h3>${address}${change}</section>`,
+    ways: () => `<section class="stack" aria-label="Password"><h3 class="heading">Password</h3>
 ${form(o, "/account/password", `${as}<input type="email" autocomplete="username" value="${esc(email)}" hidden readonly>
 ${field({ name: "password", label: a.password ? "New password" : "Password", type: "password", autocomplete: "new-password", focus: !!o.passwordError || !!o.warning, newPassword: true, maxlength: 512, value: o.password, invalid: !!o.passwordError, note: esc(o.warning?.say ?? o.passwordError ?? "") })}
 ${o.warning
     ? `<button class="button main" name="choose" value="1">Choose another</button><button class="button" name="accept" value="${esc(o.warning.id)}">Continue anyway</button>${look.also ? `<p class="quiet also" role="status">${esc(look.also)}</p>` : ""}`
     : `<button class="button">${a.password ? "Change password" : "Set password"}</button>`}`)}</section>
-${o.passkeys || keys ? `<section class="stack" aria-label="Passkeys"><h2 class="heading">Passkeys</h2>
+${o.passkeys || keys ? `<section class="stack" aria-label="Passkeys"><h3 class="heading">Passkeys</h3>
 ${keys ? `<ul class="plain">${keys}</ul>` : '<p class="quiet">Sign in with your fingerprint, face or screen lock.</p>'}
 ${o.passkeys ? passkeyButton(o, "add", "Add a passkey", "", a.user) + passkeySaid : ""}</section>` : ""}
-<section class="stack" aria-label="Authenticator app"><h2 class="heading">Authenticator app</h2>${a.authenticator.on
+<section class="stack" aria-label="Authenticator app"><h3 class="heading">Authenticator app</h3>${a.authenticator.on
     ? `<p>${a.authenticator.second_step ? "On. A sign-in with your password also asks for its code." : "On. It gets you back in if you lose the other ways."}</p>
 ${form(o, "/account/authenticator", `${as}${hidden("do", "second-step")}${a.authenticator.second_step ? "" : hidden("on", "1")}<button class="button">${a.authenticator.second_step ? "Turn the second step off" : "Turn the second step on"}</button>`)}
 ${form(o, "/account/authenticator", `${as}${hidden("do", "start")}<button class="button">Set the app up again</button>`)}
 ${form(o, "/account/authenticator", `${as}${hidden("do", "remove")}<button class="button">Remove the app</button>`)}`
     : `<p class="quiet">A way back if you lose your mailbox or password.</p>
 ${form(o, "/account/authenticator", `${as}${hidden("do", "start")}<button class="button">Set up authenticator app</button>`)}`}</section>
-${tied || connect ? `<section class="stack" aria-label="Connected accounts"><h2 class="heading">Connected accounts</h2>
-${tied ? `<ul class="plain">${tied}</ul>` : ""}${connect}</section>` : ""}
-<section class="stack" aria-label="Devices"><h2 class="heading">Where you’re signed in</h2><ul class="plain">${devices}</ul></section>
-<section class="stack" aria-label="Recent activity"><h2 class="heading">Recent activity</h2>
-<ul class="plain">${a.activity.slice(0, 20).map((e) => `<li>${esc(e.text)}<br><span class="quiet">${when(e.at)}</span></li>`).join("")}</ul></section>
+${tied || connect ? `<section class="stack" aria-label="Connected accounts"><h3 class="heading">Connected accounts</h3>
+${tied ? `<ul class="plain">${tied}</ul>` : ""}${connect}</section>` : ""}`,
+    devices: () => `<section class="stack" aria-label="Devices"><h3 class="heading">Where you’re signed in</h3><ul class="plain">${devices}</ul></section>
 <div class="stack">
-${o.operator ? `<a class="button" href="${esc(o.operator)}">Operator pages</a>` : ""}
 ${form(o, "/sign-out", `${as}<input type="hidden" name="then" value="sign-in"><button class="button">Use another account</button>`)}
 ${form(o, "/sign-out", `${as}<button class="button">Sign out</button>`)}
 ${form(o, "/sign-out", `${as}<input type="hidden" name="everywhere" value="1"><button class="button">Sign out on all devices</button>`)}
-</div>
-<section class="stack" aria-label="Safety"><h2 class="heading">Safety</h2>
+</div>`,
+    security: () => `<section class="stack" aria-label="Recent activity"><h3 class="heading">Recent activity</h3>
+<ul class="plain">${a.activity.slice(0, 20).map((e) => `<li>${esc(e.text)}<br><span class="quiet">${when(e.at)}</span></li>`).join("")}</ul></section>
+<section class="stack" aria-label="Safety">
 <a class="button" href="/account/secure">Secure my account</a>
-<a class="button" href="/account/close">Close account</a></section>`);
+<a class="button" href="/account/close">Close account</a></section>`,
+  };
+  const open = o.section ?? "profile";
+  const menu = Object.entries(sections).map(([id, name]) => `<a class="button${id === open ? " selected" : ""}" href="/account/${id}"${id === open ? ' aria-current="page"' : ""}>${name}</a>`).join("");
+  const moving = a.moves_at ? `<div class="stack">${alert(`This account moves to another address on ${day(a.moves_at)}. Not you?`)}${form(o, "/account/move/stop", `${as}<button class="button main">Stop the move</button>`)}</div>` : "";
+  // What goes with a warning stands beside its choice, not at the end of the card.
+  return page(look, o.section ? sections[o.section] : "Your account", `<div hidden data-account="${esc(a.user)}"></div>
+<div class="account${o.section ? " opened" : ""}">
+<header class="stack">${o.section ? back("/account", "account") : ""}${o.home === "/account" ? "" : `<div class="away">${back(o.home, look.company)}</div>`}${title("Your account")}${status(o.notice)}${moving}${status(a.only_way)}${pending}</header>
+<nav class="sections" aria-label="Account">${menu}${o.operator ? `<a class="button" href="${esc(o.operator)}">Operator pages</a>` : ""}</nav>
+<div class="card"><h2 class="heading">${sections[open]}</h2>
+${bodies[open]()}
+${look.also && !o.warning ? `<p class="quiet also" role="status">${esc(look.also)}</p>` : ""}</div>
+</div>`, { wide: true, bare: true });
 }
 
 /** A fresh proof, before a change to the account (R-ACC-1). */
-export const prove = (look: Look, o: Form & { email: string; password: boolean; passkey?: boolean; providers?: string[]; error?: string }) =>
-  page(look, "Confirm it’s you", `${back("/account", "account")}${title("Confirm it’s you")}
+export const prove = (look: Look, o: Form & { email: string; password: boolean; passkey?: boolean; providers?: string[]; error?: string; from?: string }) =>
+  page(look, "Confirm it’s you", `${back(o.from ?? "/account", "account")}${title("Confirm it’s you")}
 <p><strong>${esc(o.email)}</strong></p>
 ${o.password ? form(o, "/prove", `<input type="email" autocomplete="username" value="${esc(o.email)}" hidden readonly>
 ${field({ name: "password", label: "Password", type: "password", autocomplete: "current-password", focus: true, maxlength: 512, invalid: !!o.error, note: esc(o.error ?? "") })}
@@ -350,7 +370,7 @@ ${o.email ? form(o, "/prove", `<button class="button" name="mail" value="1">Emai
 ${o.passkey ? passkeyButton(o, "step", "Use a passkey") + passkeySaid : ""}${providerForm(o, "/prove", o.providers)}`);
 
 export const stillIn = (look: Look, why: string) =>
-  page(look, "Still signed in", `${back("/account", "account")}${title("That device is still signed in.")}<p>${esc(why)}</p>`);
+  page(look, "Still signed in", `${back("/account/devices", "account")}${title("That device is still signed in.")}<p>${esc(why)}</p>`);
 
 /** One network asked too often (R-LIM-11). */
 /** A form this browser may no longer send: nothing was done with it. */
@@ -369,7 +389,7 @@ export const unavailable = (look: Look, from?: { href: string; where: string }) 
 
 export const changeEmail = (look: Look, o: Form & { as: string; old: string; email?: string; error?: string; warnings?: Warning[] }) => {
   const warned = o.warnings?.[0];
-  return page(look, "Change email", `${back("/account", "account")}${title(o.old ? "Change email" : "Add an email")}
+  return page(look, "Change email", `${back("/account/profile", "account")}${title(o.old ? "Change email" : "Add an email")}
 ${o.old ? `<p>Now: <strong>${esc(o.old)}</strong></p>` : ""}
 ${form(o, "/account/email", `${hidden("as", o.as)}${warned ? hidden("warned", o.email ?? "") : ""}${emailField(o.email ?? "", { focus: true, invalid: !!o.error, note: warned ? emailNote(warned) : esc(o.error ?? "") })}
 ${warned
@@ -378,7 +398,7 @@ ${warned
 };
 
 export const secure = (look: Look, o: Form & { as: string; keepsPassword: boolean; error?: string }) =>
-  page(look, "Secure my account", `${back("/account", "account")}${title("Secure my account")}
+  page(look, "Secure my account", `${back("/account/security", "account")}${title("Secure my account")}
 <p>This signs out every other browser, device and app at once, your other apps in this browser too. You stay signed in here.</p>
 <p>${o.keepsPassword ? "Your password keeps working until you set a new one, because your email isn’t confirmed. Set one right after." : "Your password is switched off."}</p>
 <p>Then check each way in and remove what isn’t yours.</p>
@@ -387,18 +407,18 @@ ${form(o, "/account/secure", `${hidden("as", o.as)}${hidden("promised", o.keepsP
 
 /** After it, where the old password still opens the account: a new one, right here (R-ACC-4). */
 export const oldPasswordWorks = (look: Look, o: Form & { as: string; email: string }) =>
-  page(look, "Set a new password", `${back("/account", "account")}${title("Set a new password")}
+  page(look, "Set a new password", `${back("/account/ways", "account")}${title("Set a new password")}
 <p class="notice" role="status">Everything else is signed out. Your old password still works until you replace it.</p>
 ${form(o, "/account/password", `${hidden("as", o.as)}<input type="email" autocomplete="username" value="${esc(o.email)}" hidden readonly>
 ${field({ name: "password", label: "New password", type: "password", autocomplete: "new-password", newPassword: true, focus: true, maxlength: 512 })}
 <button class="button main">Change password</button>`)}`);
 
 export const closeAccount = (look: Look, o: Form & { as: string }) =>
-  page(look, "Close account", `${back("/account", "account")}${title("Close your account?")}
+  page(look, "Close account", `${back("/account/security", "account")}${title("Close your account?")}
 <p>You’re signed out everywhere at once and apps stop working with this account.</p>
 <p>It is deleted after 7 days. Sign in before then to keep it.</p>
 ${form(o, "/account/close", `${hidden("as", o.as)}<button class="button">Close my account</button>`)}
-<a class="button main" href="/account">Keep my account</a>`);
+<a class="button main" href="/account/security">Keep my account</a>`);
 
 export const closed = (look: Look, day: string, also?: string) =>
   page(look, "Account closed", `${title("Your account is closed")}<p>It will be deleted on <strong>${esc(day)}</strong>. Sign in before then to keep it.</p>${status(also)}

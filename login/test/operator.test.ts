@@ -372,7 +372,7 @@ describe("every act has a name and a move has a brake (review F21, F23)", () => 
     expect(letter(w, BOSS, "An account was blocked")).toContain(`UTC by ${BOSS}.`);
     expect((await boss.send(`${LOGIN}${at}`)).text).toContain(`, by ${BOSS}`);
     await rita.post(`${HOST}/sign-in`, { way: "password", email: "rita@company.com", password: PASSWORD });
-    const mine = (await rita.send(`${HOST}/account`)).text;
+    const mine = (await rita.send(`${HOST}/account/security`)).text;
     expect(mine).toContain("Blocked by an operator");
     expect(mine).not.toContain(BOSS);
     expect((await does("recover", asked)).text).toContain("Both addresses have been mailed.");
@@ -580,7 +580,7 @@ describe("every act has a name and a move has a brake (review F21, F23)", () => 
     await w.login.tick();
     const still = browser(w.sites);
     await byMail(w, still);
-    expect((await still.send(`${LOGIN}/account`)).text).toContain("The move to another address was stopped");
+    expect((await still.send(`${LOGIN}/account/security`)).text).toContain("The move to another address was stopped");
   });
 });
 
@@ -673,7 +673,7 @@ describe("after the phase 5 review", () => {
     const { w, boss } = await operatorWorld();
     const account = (await boss.send(`${LOGIN}/account`)).text;
     const as = account.match(/name="as" value="([^"]+)"/)![1]!;
-    expect((await boss.post(`${LOGIN}/account/name`, { as, name: "The Boss" }, `${LOGIN}/account`)).to).toBe("/account");
+    expect((await boss.post(`${LOGIN}/account/name`, { as, name: "The Boss" }, `${LOGIN}/account`)).to).toBe("/account/profile");
     expect((await boss.send(`${LOGIN}/account`)).text).toContain("The Boss");
     const b = browser(w.sites);
     w.clock.wait(61_000);

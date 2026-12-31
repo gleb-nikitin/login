@@ -131,6 +131,28 @@ th:first-child, td:first-child { padding-left: 0; }
 @media (max-width: 639px) { .wrap > .switch:has(> :nth-child(4)) > .button { flex-basis: 40%; } }
 .stack > .button, .stack form > .button { width: 100%; }
 .stack > .button.back { width: auto; }
+/* The account: the sections' tabs on the left, the open one's forms in a card on the right. */
+.account { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: 1.25rem 1.5rem; align-items: start; }
+.account > header { grid-column: 1 / -1; }
+.account > header h1 { text-align: center; }
+.account > header .back { display: none; }
+.account > header .away .back { display: flex; width: fit-content; }
+.sections { display: flex; flex-direction: column; gap: var(--gap); }
+.sections .button { justify-content: flex-start; }
+.account h3 { margin: 0; font-size: 1rem; }
+/* The first part of a section has no line above it: the section's name is over it. */
+.account .card > h2 + section { border-top: 0; margin-top: 0; padding-top: 0; }
+/* Nor does the last line of a list: the next part brings its own. */
+.account .card section > .plain:last-child > li:last-child { border-bottom: 0; }
+/* A phone shows one of the two: the list of the sections, or the open one. */
+@media (max-width: 639px) {
+  .account { grid-template-columns: minmax(0, 1fr); }
+  .account:not(.opened) > .card, .account.opened > .sections, .account.opened > header .away { display: none; }
+  .account:not(.opened) .sections .button.selected { background: linear-gradient(#ebf1eb, #e5ece5); border-color: var(--lit); box-shadow: var(--raised); color: var(--ink); font-weight: 500; }
+  .sections .button::after { content: "›"; content: "›" / ""; margin-left: auto; }
+  .account.opened > header .back { display: flex; width: fit-content; }
+  .account.opened > header h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 /* Without shadows (high contrast), the chosen one still shows. */
 @media (forced-colors: active) { .button.selected { border: 3px solid Highlight; } }
 

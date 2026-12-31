@@ -240,7 +240,7 @@ describe("a pass (R-WEB-2)", () => {
     const w = await people(), b = browser(w.sites);
     await b.visit(await (await installed(w)).open("photos"));
     const answer = await b.post(`${PHOTOS}/account/password`, { as: (w.photos.who(w.request(PHOTOS, b)) as { user: string }).user, password: "another long phrase 42" }, `${PHOTOS}/account`);
-    expect(answer.to).toBe("/prove");
+    expect(answer.to).toBe("/prove?next=%2Faccount%2Fways");
   });
 });
 

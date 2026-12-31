@@ -71,6 +71,12 @@ private struct RowButton: View {
     var body: some View { Button(title, action: action).buttonStyle(SoftStyle(kind: .low, small: true)) }
 }
 
+/// The account's parts, one open at a time.
+private enum Area: String, CaseIterable, Identifiable {
+    case profile = "Profile", ways = "Ways to sign in", devices = "Devices", security = "Security"
+    var id: String { rawValue }
+}
+
 public struct AccountView: View {
     private let options: LoginOptions
     private let webApps: [WebApp]
@@ -85,6 +91,15 @@ public struct AccountView: View {
     /// The account as the question before "Secure my account" shows it, while that question is up.
     @State private var securing: AccountInfo?
     @State private var closing = false
+    /// The open part. None: a narrow screen shows the list, a wide one the first part beside it.
+    @State private var area: Area?
+    @State private var confirmCode = ""
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var width
+    private var wide: Bool { width == .regular }
+    #else
+    private let wide = true
+    #endif
     @Environment(\.openURL) private var openURL
     private let sheets = Authorization()
     private let browser = BrowserRound()
@@ -106,30 +121,17 @@ public struct AccountView: View {
             code = ""
             proofPassword = ""
             proofCode = ""
+            confirmCode = ""
             if !model.holdsPassword { password = "" }
         }
     }
 
     public var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                if let closed = model.closedUntil {
-                    Text("Your account is closed. It will be deleted on \(closed.formatted(date: .long, time: .omitted)). Sign in before then to keep it.")
-                } else if model.proof != nil {
-                    proofSection
-                } else if let account = model.account {
-                    sections(account)
-                } else {
-                    ProgressView().frame(maxWidth: .infinity)
-                    if let refusal = model.refusal { Note(text: refusal.say) }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20)
-            .loginCard(radius: options.cornerRadius)
-            .frame(maxWidth: 520)
-            .padding()
-            .frame(maxWidth: .infinity)
+            screen
+                .frame(maxWidth: wide ? 760 : 520)
+                .padding()
+                .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
         .loginPage(options)
@@ -157,6 +159,107 @@ public struct AccountView: View {
             let ids = done["ways"].list.compactMap { $0["id"].text }
             // In an app from Apple's store Google and Facebook never stand without Apple (rule 4.8).
             offered = ids.filter { $0 == "apple" || (ids.contains("apple") && ($0 == "google" || $0 == "facebook")) }
+        }
+    }
+
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 14, content: content)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
+            .loginCard(radius: options.cornerRadius)
+    }
+
+    @ViewBuilder private var screen: some View {
+        if let closed = model.closedUntil {
+            card { Text("Your account is closed. It will be deleted on \(closed.formatted(date: .long, time: .omitted)). Sign in before then to keep it.") }
+        } else if model.proof != nil {
+            card { proofSection }
+        } else if let account = model.account {
+            VStack(alignment: .leading, spacing: 18) {
+                if !wide && area != nil { BackButton(to: "account") { turn(to: nil) } }
+                pending(account)
+                if wide {
+                    HStack(alignment: .top, spacing: 24) {
+                        list.frame(width: 210)
+                        part(area ?? .profile, account)
+                    }
+                } else if let area {
+                    part(area, account)
+                } else {
+                    list
+                }
+            }
+        } else {
+            card {
+                ProgressView().frame(maxWidth: .infinity)
+                if let refusal = model.refusal { Note(text: refusal.say) }
+            }
+        }
+    }
+
+    private func turn(to next: Area?) {
+        area = next
+        password = ""
+        code = ""
+        signedOut = nil
+        model.clearSaid()
+    }
+
+    /// The parts to open, and the company's web apps under them.
+    private var list: some View {
+        VStack(spacing: 14) {
+            ForEach(Area.allCases) { item in
+                let on = wide && item == (area ?? .profile)
+                Button { turn(to: item) } label: {
+                    HStack {
+                        Text(item.rawValue)
+                        Spacer(minLength: 8)
+                        if !wide { Image(systemName: "chevron.right").accessibilityHidden(true) }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(SoftStyle(kind: on ? .chosen : .raised))
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+            if !webApps.isEmpty {
+                Text("Open on the web").font(.headline).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+                ForEach(webApps) { web in
+                    Secondary(title: "Open \(web.title)") {
+                        act {
+                            // Works once, within a minute: the browser arrives signed in.
+                            if case .done(let done) = await model.session.call("/api/web/pass", .object(["app": .string(web.app)])),
+                               let url = done["url"].text.flatMap(URL.init(string:)) { openURL(url) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// What asks for an action stands above the parts, whichever is open.
+    @ViewBuilder private func pending(_ a: AccountInfo) -> some View {
+        if let only = a.onlyWay { Text(only) }
+        if a.emailUnconfirmed != nil {
+            Text("Confirm your email. Until you do, whoever owns that mailbox can take this account.")
+            Secondary(title: "Send the confirmation mail") { act { await model.confirmEmail() } }
+            if model.awaiting == .confirm {
+                CodeField(text: $confirmCode)
+                Secondary(title: "Confirm email") { send { await model.enter(code: confirmCode) } }
+            }
+        }
+    }
+
+    private func part(_ area: Area, _ a: AccountInfo) -> some View {
+        card {
+            Text(area.rawValue).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            if let said = model.said ?? signedOut { Text(said) }
+            if let refusal = model.refusal { Note(text: refusal.say) }
+            switch area {
+            case .profile: profileParts(a)
+            case .ways: wayParts(a)
+            case .devices: deviceParts(a)
+            case .security: safetyParts(a)
+            }
         }
     }
 
@@ -193,30 +296,26 @@ public struct AccountView: View {
         }
     }
 
-    @ViewBuilder private func sections(_ a: AccountInfo) -> some View {
-        if let only = a.onlyWay { Text(only) }
-        if let said = model.said ?? signedOut { Text(said) }
-        if let refusal = model.refusal { Note(text: refusal.say) }
-        Part("Name", first: a.onlyWay == nil && model.said == nil && signedOut == nil && model.refusal == nil) {
+    @ViewBuilder private func profileParts(_ a: AccountInfo) -> some View {
+        Part("Name", first: true) {
             NameField(text: $name)
             Secondary(title: "Save name") { act { await model.rename(name) } }
         }
         Part("Email") {
             Text(a.email ?? a.emailUnconfirmed ?? "No email address.")
-            if a.emailUnconfirmed != nil {
-                Text("Confirm your email. Until you do, whoever owns that mailbox can take this account.").font(.footnote)
-                Secondary(title: "Send the confirmation mail") { act { await model.confirmEmail() } }
-            }
             EmailField(text: $email, hints: Hints(), note: model.warnings.first { $0.field == "email" }?.say)
             Secondary(title: a.email == nil && a.emailUnconfirmed == nil ? "Add an email" : "Change email") {
                 act { await model.changeEmail(email, accept: model.warnings.isEmpty ? [] : ["doubtful_email"]) }
             }
-            if model.awaiting != nil {
+            if model.awaiting == .newEmail {
                 CodeField(text: $code)
-                Secondary(title: model.awaiting == .newEmail ? "Change email" : "Confirm email") { send { await model.enter(code: code) } }
+                Secondary(title: "Change email") { send { await model.enter(code: code) } }
             }
         }
-        Part("Password") {
+    }
+
+    @ViewBuilder private func wayParts(_ a: AccountInfo) -> some View {
+        Part("Password", first: true) {
             PasswordField(label: a.hasPassword ? "New password" : "Password", text: $password, new: true, note: model.warnings.first { $0.field == "password" }?.say)
             Secondary(title: !model.warnings.isEmpty ? "Continue anyway" : a.hasPassword ? "Change password" : "Set password") {
                 send { await model.setPassword(password, accept: model.warnings.isEmpty ? [] : ["short_password", "common_password"]) }
@@ -244,26 +343,13 @@ public struct AccountView: View {
                 }
             }
         }
-        Part("Where you’re signed in") {
+    }
+
+    @ViewBuilder private func deviceParts(_ a: AccountInfo) -> some View {
+        Part("Where you’re signed in", first: true) {
             ForEach(a.devices) { device in
                 Row(device.label) {
                     if device.current { Text("This device").foregroundStyle(Look.soft) } else { RowButton("Sign out") { act { await model.endDevice(device.id) } } }
-                }
-            }
-        }
-        Part("Recent activity") {
-            ForEach(Array(a.events.prefix(20).enumerated()), id: \.offset) { Text($0.element) }
-        }
-        if !webApps.isEmpty {
-            Part("Open on the web") {
-                ForEach(webApps) { web in
-                    Secondary(title: "Open \(web.title)") {
-                        act {
-                            // Works once, within a minute: the browser arrives signed in.
-                            if case .done(let done) = await model.session.call("/api/web/pass", .object(["app": .string(web.app)])),
-                               let url = done["url"].text.flatMap(URL.init(string:)) { openURL(url) }
-                        }
-                    }
                 }
             }
         }
@@ -271,7 +357,13 @@ public struct AccountView: View {
             Secondary(title: "Sign out") { act { signedOut = await model.session.signOut() } }
             Secondary(title: "Sign out on all devices") { act { signedOut = await model.session.signOut(everywhere: true) } }
         }
-        Part("Safety") {
+    }
+
+    @ViewBuilder private func safetyParts(_ a: AccountInfo) -> some View {
+        Part("Recent activity", first: true) {
+            ForEach(Array(a.events.prefix(20).enumerated()), id: \.offset) { Text($0.element) }
+        }
+        Part {
             if let changed = a.changedSays { Note(text: changed) }
             Secondary(title: "Secure my account") { securing = a }
             Secondary(title: "Close account", destructive: true) { closing = true }

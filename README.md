@@ -9,7 +9,7 @@ The screens as they come, from the example app. A project can restyle them.
 
 | Sign in, on a computer | Your account |
 |---|---|
-| <img src="screenshots/sign-in.png" width="420" alt="Sign in: the ways to sign in on the left, email and password on the right"> | <img src="screenshots/account.png" width="420" alt="The account page: name, email, password and passkeys"> |
+| <img src="screenshots/sign-in.png" width="420" alt="Sign in: the ways to sign in on the left, email and password on the right"> | <img src="screenshots/account.png" width="420" alt="The account page: its sections on the left, name and email on the right"> |
 
 | Sign up, on a phone | Forgot password, on a phone |
 |---|---|

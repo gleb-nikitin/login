@@ -291,7 +291,8 @@ Your app must leave these to the login: `handle` answers them before your own ro
 On your app's address (the host's, and every web app's server with the kit), the pages:
 
 `/sign-in` `/sign-up` `/create-account` `/forgot` `/check-mail` `/code` `/resend` `/waiting` `/continue` `/create` `/whose`
-`/earlier` `/provider-return` `/add-email` `/new-password` `/mail-link` `/account` `/account/name` `/account/confirm`
+`/earlier` `/provider-return` `/add-email` `/new-password` `/mail-link` `/account` `/account/profile`
+`/account/ways` `/account/devices` `/account/security` `/account/name` `/account/confirm`
 `/account/confirm/code` `/account/password` `/account/devices/end` `/account/email` `/account/email/code` `/account/provider`
 `/account/secure` `/account/close` `/account/move/stop` `/account/authenticator` `/account/passkey` `/keep` `/passkey`
 `/second-step` `/authenticator` `/prove` `/sign-out` `/operator` `/operator/user` `/operator/new` `/operator/statistics`

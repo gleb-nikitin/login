@@ -107,6 +107,7 @@ export async function checkApp(app: string, say: (line: string) => void): Promis
     await b.go(`${at}/account`);
     check((await b.run<string>("document.body.innerText")).includes(email), "the account screen shows the address");
     const signOut = `form[action="/sign-out"]:not(:has([name=everywhere],[name=then])) button`;
+    await b.go(`${at}/account/devices`);
     await submit(signOut);
     check((await path()) === "/sign-in", "signing out leads to the form");
     await b.go(`${at}/account`);
@@ -116,7 +117,7 @@ export async function checkApp(app: string, say: (line: string) => void): Promis
     check((await b.run<string>(`document.getElementById("password-note")?.textContent ?? ""`)) !== "", "a wrong password is said under the field");
     await pressEnter({ email, password });
     check((await path()) !== "/sign-in", "signing in with the password and Enter goes on");
-    await b.go(`${at}/account`);
+    await b.go(`${at}/account/devices`);
     await submit(signOut);
     for (const address of ["/sign-in", "/sign-up", "/forgot"]) {
       await b.width(320);

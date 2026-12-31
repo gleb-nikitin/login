@@ -31,6 +31,8 @@ export function page(look: Look, title: string, body: string, opts: {
   inside?: boolean;
   /** The sign-in and sign-up forms: on a phone the chosen way stands above the list of ways. */
   entry?: boolean;
+  /** The body lays out its own cards. */
+  bare?: boolean;
 } = {}) {
   return `<!doctype html>
 <html lang="en"${look.oneLine ? ' data-ways="one-line"' : ""}>
@@ -47,10 +49,10 @@ export function page(look: Look, title: string, body: string, opts: {
 <body>
 <main class="wrap ${opts.wide ? "wide" : "narrow"}${opts.inside ? " inside" : ""}${opts.entry ? " entry" : ""}">
 ${opts.before ?? ""}
-<div class="card">
+${opts.bare ? body : `<div class="card">
 ${body}
 ${look.also ? `<p class="quiet also" role="status">${esc(look.also)}</p>` : ""}
-</div>
+</div>`}
 ${opts.after ?? ""}
 </main>
 </body>

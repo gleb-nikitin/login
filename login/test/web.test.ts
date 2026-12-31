@@ -20,7 +20,7 @@ describe("in the host", () => {
     const wrong = await b.post(`${HOST}/account/confirm/code`, { code: "1" }, `${HOST}/check-mail`);
     expect(wrong.text).toContain("That code isn’t right.");
     const right = await b.post(`${HOST}/account/confirm/code`, { code: `${code.slice(0, 4)} ${code.slice(4)}` }, `${HOST}/check-mail`);
-    expect(right.to).toBe("/account");
+    expect(right.to).toBe("/account/profile");
     expect(w.login.who(w.request(HOST, b))).toMatchObject({ email: "rita@company.com" });
   });
 
@@ -151,10 +151,10 @@ describe("in the host", () => {
     const user = (w.login.who(w.request(HOST, b)) as { user: string }).user;
     w.clock.wait(11 * minute);
     const change = { password: "another long phrase 42", as: user };
-    expect((await b.post(`${HOST}/account/password`, change, `${HOST}/account`)).to).toBe("/prove");
+    expect((await b.post(`${HOST}/account/password`, change, `${HOST}/account`)).to).toBe("/prove?next=%2Faccount%2Fways");
     await b.send(`${HOST}/prove`);
     expect((await b.post(`${HOST}/prove`, { password: PASSWORD }, `${HOST}/account`)).to).toBe("/account");
-    expect((await b.post(`${HOST}/account/password`, change, `${HOST}/account`)).to).toBe("/account");
+    expect((await b.post(`${HOST}/account/password`, change, `${HOST}/account`)).to).toBe("/account/ways");
     expect(w.login.who(w.request(HOST, b))).toMatchObject({ user });
   });
 });
@@ -248,7 +248,7 @@ describe("in an app on the user's computer", () => {
     expect((await app.post(`${FILES}/new-password`, { skip: "1" })).to).toBe("/");
     expect(w.files.who(w.request(FILES, app))).toMatchObject({ email: "rita@company.com" });
     w.clock.wait(day + hour);
-    expect((await app.send(`${FILES}/account`)).text).toContain("Where you’re signed in");
+    expect((await app.send(`${FILES}/account/devices`)).text).toContain("Where you’re signed in");
   });
 });
 
@@ -364,7 +364,7 @@ describe("what a second server keeps in step", () => {
   test("changing the password keeps this browser signed in and ends the others (R-SES-3)", async () => {
     const w = await world(), { b, user } = await inBoth(w);
     const saved = await b.post(`${PHOTOS}/account/password`, { as: user, password: "a brand new long phrase" }, `${PHOTOS}/account`);
-    expect(saved.to).toBe("/account");
+    expect(saved.to).toBe("/account/ways");
     await w.photos.tick();
     w.clock.wait(minute);
     await w.photos.tick();

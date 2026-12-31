@@ -311,7 +311,7 @@ describe("the pages", () => {
     expect(check.text).toContain("Your address stays rita@company.com");
     expect(check.text).toContain("good for 7 days");
     const done = await b.post(`${HOST}/account/email/code`, { code: (await w.mail(NEW)).code }, `${HOST}/check-mail`);
-    expect(done.to).toBe("/account");
+    expect(done.to).toBe("/account/profile");
     expect((await b.send(`${HOST}/account`)).text).toContain(NEW);
 
     await w.login.tick();
@@ -340,9 +340,9 @@ describe("the pages", () => {
     const w = await world(), b = browser(w.sites);
     await w.confirmed(b);
     const secure = await b.send(`${HOST}/account/secure`);
-    expect((await b.post(`${HOST}/account/secure`, form(secure.text), `${HOST}/account/secure`)).to).toBe("/account");
+    expect((await b.post(`${HOST}/account/secure`, form(secure.text), `${HOST}/account/secure`)).to).toBe("/account/ways");
     expect((await b.send(`${HOST}/account`)).text).toContain("Everything else is signed out.");
-    expect((await b.send(`${HOST}/account`)).text).toContain("Set password");
+    expect((await b.send(`${HOST}/account/ways`)).text).toContain("Set password");
 
     const ask = await b.send(`${HOST}/account/close`);
     expect(ask.text).toContain("deleted after 7 days");
@@ -367,10 +367,10 @@ describe("the pages", () => {
     const page = await b.send(`${PHOTOS}/account/email`);
     await b.post(`${PHOTOS}/account/email`, { ...form(page.text), email: NEW }, `${PHOTOS}/account/email`);
     const done = await b.post(`${PHOTOS}/account/email/code`, { code: (await w.mail(NEW)).code }, `${PHOTOS}/check-mail`);
-    expect(done.to).toBe("/account");
+    expect(done.to).toBe("/account/profile");
     expect((await b.send(`${PHOTOS}/account`)).text).toContain(NEW);
     const secure = await b.send(`${PHOTOS}/account/secure`);
-    expect((await b.post(`${PHOTOS}/account/secure`, form(secure.text), `${PHOTOS}/account/secure`)).to).toBe("/account");
+    expect((await b.post(`${PHOTOS}/account/secure`, form(secure.text), `${PHOTOS}/account/secure`)).to).toBe("/account/ways");
     const ask = await b.send(`${PHOTOS}/account/close`);
     const closed = await b.post(`${PHOTOS}/account/close`, form(ask.text), `${PHOTOS}/account/close`);
     expect(closed.text).toContain("Your account is closed");
@@ -411,7 +411,7 @@ describe("review of phase 4", () => {
     // What the form on that page posts, to the address it names.
     expect(after.text).toContain('action="/account/password"');
     const changed = await b.post(`${HOST}/account/password`, { ...form(after.text), password: "a harbour full of small boats" }, `${HOST}/account`);
-    expect(changed.to).toBe("/account");
+    expect(changed.to).toBe("/account/ways");
     // Back and reload: what was said once, and is no longer true, is not said again.
     const again = await b.visit(new URL(secured.to!, HOST).href);
     expect(again.url).toBe(`${HOST}/account`);
@@ -456,7 +456,7 @@ describe("review of phase 4", () => {
       const act = async (path: string, fields: Record<string, string>, from: string) =>
         b.visit(new URL((await b.post(`${site}${path}`, { ...form((await b.send(`${site}${from}`)).text), ...fields }, `${site}${from}`)).to!, site).href);
       const secured = await act("/account/secure", {}, "/account/secure");
-      expect(secured.url).toBe(`${site}/account`);
+      expect(secured.url).toBe(`${site}/account/ways`);
       expect(secured.text).toContain("Everything else is signed out.");
       expect((await act("/account/password", { password: "a harbour full of small boats" }, "/account")).text).toContain("Password saved.");
     });

@@ -296,7 +296,7 @@ describe("in the web pages", () => {
     const done = await b.post(`${HOST}/add-email`, { email: "rita@gmail.com" });
     expect(done.to).toBe("/");
     expect(w.login.who(w.request(HOST, b))).toMatchObject({ email: "rita@gmail.com" });
-    const account = await b.send(`${HOST}/account`);
+    const account = await b.send(`${HOST}/account/ways`);
     expect(account.text).toContain("Remove Google");
     expect(account.text).toContain("Connect Facebook");
   }, 30_000);

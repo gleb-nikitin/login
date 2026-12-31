@@ -66,6 +66,13 @@ public struct AccountInfo: Sendable, Equatable {
     public private(set) var proofAsks: String?
     /// A sentence about what the login just did.
     public private(set) var said: String?
+    /// What the last press said goes when the screen turns to another part of the account.
+    public func clearSaid() {
+        said = nil
+        refusal = nil
+        warnings = []
+        onChange?()
+    }
     /// A warning waits for "Continue anyway"; otherwise the password field is emptied after the press (R-APP-6).
     public var holdsPassword: Bool { warnings.contains { $0.field == "password" } }
 
