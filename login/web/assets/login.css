@@ -144,7 +144,7 @@ th:first-child, td:first-child { padding-left: 0; }
   .entry .ways > * { flex: 1 0 100%; }
   .entry .ways > label, .entry .ways > [data-passkey] { flex: 1 1 40%; }
   .entry .ways > label:first-child { flex-basis: 100%; }
-  .entry .ways > label small, .entry .ways > [data-passkey] small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .entry .ways > label small, .entry .ways > [data-passkey] small { position: absolute; font-size: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .entry .ways > [data-passkey].apart { margin-top: 0; }
   /* The way that is chosen needs no button: its form is above. */
   .entry .picker:has([value=password]:checked) .ways > label:first-child { display: none; }
@@ -152,6 +152,8 @@ th:first-child, td:first-child { padding-left: 0; }
   .inside .fieldbox > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .inside .input::placeholder { color: var(--soft); letter-spacing: normal; }
 }
+/* The narrowest: the two that share a row give up their padding, not a second line. */
+@media (max-width: 359px) { .entry .ways > label, .entry .ways > [data-passkey] { justify-content: center; gap: .5rem; padding-inline: .25rem; } }
 @media (max-width: 400px) { .entry .chosen { padding: 1.25rem .875rem .625rem; } }
 @media (max-width: 639px) {
   @supports not selector(:has(*)) { .entry .picker[data-way=password] .ways > label:first-child { display: none; } }
