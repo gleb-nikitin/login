@@ -30,9 +30,14 @@ public enum Step: Sendable, Equatable {
     case signedIn
 }
 
+/// The passkey's own pane on the first screen: the device is asking, or no passkey got in and these words say so.
+public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
+
 @MainActor public final class SignInFlow {
     public private(set) var side: Side = .signIn
     public var way: WayIn = .password
+    /// Set while Passkey is the picked way: it stands where the fields did.
+    public private(set) var passkeyPane: PasskeyPane?
     public private(set) var step: Step = .form { didSet { changed() } }
     public private(set) var ways: [Way] = []
     public private(set) var hints = Hints()
@@ -75,6 +80,7 @@ public enum Step: Sendable, Equatable {
 
     public func open(_ side: Side) async {
         self.side = side
+        passkeyPane = nil
         await session.release()
         if !linking && (opened || step == .form) {
             clear()
@@ -105,7 +111,33 @@ public enum Step: Sendable, Equatable {
     /// The buttons a screen draws. On a narrow screen the form stands above them, so while it shows the password
     /// there is no button for the password.
     public func listedWays(narrow: Bool) -> [Way] {
-        shownWays.filter { !(narrow && way == .password && $0.id == "password") }
+        shownWays.filter { !(narrow && passkeyPane == nil && way == .password && $0.id == "password") }
+    }
+
+    /// Picks a way that has fields.
+    public func pick(_ way: WayIn) {
+        self.way = way
+        passkeyPane = nil
+        changed()
+    }
+
+    /// Passkey on the first screen: picked like a way, and the same press asks the device. `sheet` is the system's own,
+    /// and gives nil when it was closed or failed.
+    public func signInWithPasskey(_ sheet: @MainActor (JSON) async -> JSON?) async {
+        passkeyPane = .asking
+        refusal = nil
+        warnings = []
+        changed()
+        if let options = await passkeyOptions(), let credential = await sheet(options) { await passkey(credential) }
+        // Another way was picked while the device was asking: that one stays.
+        guard passkeyPane != nil else { return }
+        if step == .form {
+            passkeyPane = .ended(refusal?.say ?? "No passkey used.")
+            refusal = nil
+        } else {
+            passkeyPane = nil
+        }
+        changed()
     }
 
     /// Gives up the sign-in under way, such as on "Back".
@@ -121,6 +153,7 @@ public enum Step: Sendable, Equatable {
         purpose = nil
         refusal = nil
         warnings = []
+        passkeyPane = nil
         step = .form
     }
 

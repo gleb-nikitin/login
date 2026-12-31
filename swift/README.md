@@ -10,7 +10,7 @@ edit it. iOS 17 and macOS 14 or later, Swift 6. No third-party library. Apache-2
 |---|---|
 | `Sources/LoginKit` (calls, tokens, the form's steps, the account) | tested against a running login and against every case of the contract, on Linux and on a Mac (GitHub's runner). Compiled for iPhone, never run on one. |
 | `KeychainStore` in `Sources/LoginKit/Store.swift` | compiles. **Never run.** |
-| `Sources/LoginUI` (the screens, the system sheets, the logos) and the sample, `../example/apple/App.swift` | compile for iPhone and Mac. **Never run:** nobody has seen these screens. The narrow layout of `LoginView.swift` (form first, the other ways below it) was changed since and has not been compiled. |
+| `Sources/LoginUI` (the screens, the system sheets, the logos) and the sample, `../example/apple/App.swift` | compile for iPhone and Mac. **Never run:** nobody has seen these screens. The narrow layout of `LoginView.swift` (form first, the other ways below it) and the passkey's pane were changed since and have not been compiled. |
 
 So: build it, run it, and try every way in on a device before you ship. Please send back what you had to change.
 

@@ -265,24 +265,42 @@ public struct LoginView: View {
         case "password", "mail":
             let mine: WayIn = id == "password" ? .password : .mail
             Button {
-                flow.way = mine
-                model.objectWillChange.send()
+                flow.pick(mine)
                 if !wide { toForm += 1 }
             } label: {
                 WayLabel(verb: verb, name: id == "password" ? "Password" : "Email code", symbol: id == "password" ? "key" : "envelope", twoLines: twoLines)
             }
             .buttonStyle(.bordered)
-            .tint(flow.way == mine ? options.tint : .secondary)
+            .tint(flow.passkeyPane == nil && flow.way == mine ? options.tint : .secondary)
         case "passkey":
-            Button { act { await signWithPasskey() } } label: { WayLabel(verb: verb, name: "Passkey", symbol: "person.badge.key", twoLines: twoLines) }
-                .buttonStyle(.bordered).tint(.secondary)
+            Button { pickPasskey() } label: { WayLabel(verb: verb, name: "Passkey", symbol: "person.badge.key", twoLines: twoLines) }
+                .buttonStyle(.bordered).tint(flow.passkeyPane != nil ? options.tint : .secondary)
+                .disabled(flow.passkeyPane == .asking)
         default:
             Button { act { await signWith(id) } } label: { WayLabel(verb: verb, name: id.capitalized, logo: id, twoLines: twoLines) }
                 .buttonStyle(.bordered).tint(.secondary)
         }
     }
 
-    private var chosen: some View {
+    /// What stands beside the list, or above it on a narrow screen: the fields, or the passkey's answer.
+    @ViewBuilder private var chosen: some View {
+        if let pane = flow.passkeyPane {
+            VStack(spacing: 8) {
+                switch pane {
+                case .asking:
+                    Text("Your device asks for your passkey.").font(.footnote).foregroundStyle(.secondary)
+                case .ended(let say):
+                    Note(text: say)
+                    Primary(title: "Try again") { pickPasskey() }
+                }
+            }
+            .frame(maxWidth: .infinity)
+        } else {
+            fields
+        }
+    }
+
+    private var fields: some View {
         VStack(spacing: 8) {
             EmailField(text: $email, hints: flow.hints, note: note("email"))
             if flow.way == .password {
@@ -303,6 +321,11 @@ public struct LoginView: View {
     }
 
     // MARK: passkeys and providers
+
+    private func pickPasskey() {
+        if !wide { toForm += 1 }
+        act { await flow.signInWithPasskey { await sheets.passkey($0) } }
+    }
 
     private func signWithPasskey() async {
         guard let options = await flow.passkeyOptions(), let credential = await sheets.passkey(options) else { return }

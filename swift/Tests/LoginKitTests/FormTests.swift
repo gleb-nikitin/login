@@ -591,6 +591,31 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         #expect(flow.listedWays(narrow: true).map(\.id) == ["password", "mail", "passkey"])
     }
 
+    @Test func thePickedPasskeyHasItsOwnPaneAndSaysWhenNoneWasUsed() async {
+        let login = Played(), flow = SignInFlow(session(login, MemoryStore()))
+        login.on("/api/ways", ["done": ["ways": .array([["id": "password"], ["id": "passkey"]])]])
+        login.on("/api/passkey/options", ["done": ["signIn": "sig_1.secret", "options": ["rpId": "company.com"]]])
+        await flow.open(.signIn)
+        var asked: PasskeyPane?
+        await flow.signInWithPasskey { _ in
+            asked = flow.passkeyPane
+            return nil
+        }
+        #expect(asked == .asking)
+        #expect(flow.passkeyPane == .ended("No passkey used."))
+        // Password is not the picked way now, so a narrow screen has its button again.
+        #expect(flow.listedWays(narrow: true).map(\.id) == ["password", "passkey"])
+        flow.pick(.password)
+        #expect(flow.passkeyPane == nil)
+        // Another way picked while the device still asks: its answer changes nothing on the screen.
+        await flow.signInWithPasskey { _ in
+            flow.pick(.mail)
+            return nil
+        }
+        #expect(flow.passkeyPane == nil)
+        #expect(flow.way == .mail)
+    }
+
     @Test func secureMyAccountSaysOnTheScreenThatNothingWasDone() async {
         let (_, _, server, model) = await toldItStays()
         server.confirmed = true
