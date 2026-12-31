@@ -89,7 +89,7 @@ ${form(o, up ? "/sign-up" : "/sign-in", `${source}${onEmail ? hidden("warned", o
 ${buttons}
 </div>`, ` class="picker" data-way="${way}"`)}`;
   const help = up || look.solo ? "" : `<div class="help"><a class="button" href="/forgot">Forgot password?</a></div>`;
-  return page(look, up ? "Sign up" : "Sign in", body, { wide: true, before: look.solo ? "" : tabs(up, o.query), after: help });
+  return page(look, up ? "Sign up" : "Sign in", body, { wide: true, before: look.solo ? "" : tabs(up, o.query), after: help, inside: true, entry: true });
 }
 
 /** Pages that only carry a sign-in along. Each says what it is doing and is filled in by its script. */
@@ -116,7 +116,7 @@ export const forgot = (look: Look, o: Form & { email?: string; error?: string; w
 ${form(o, "/forgot", `${warned ? hidden("warned", o.email ?? "") : ""}${emailField(o.email ?? "", { focus: true, invalid: !!o.error, note: warned ? emailNote(warned) : esc(o.error ?? "") })}
 <button class="button main"${warned ? ` name="accept" value="${esc(warned.id)}"` : ""}>${warned ? "Continue anyway" : "Send the link"}</button>`)}
 <a class="button" href="/authenticator">Use my authenticator app</a>
-<p class="foot"><a href="/sign-up">Sign up</a></p>`);
+<p class="foot"><a href="/sign-up">Sign up</a></p>`, { inside: true });
 };
 
 export type CheckMail = Form & {
@@ -141,6 +141,7 @@ export function checkMail(look: Look, o: CheckMail) {
     prove: `We sent a link and a code to ${to}.`,
     "new-address": `We sent a link and a code to ${to}.${o.old ? ` Your address stays ${esc(o.old)} until you use one.` : ""}`,
   }[purpose];
+  const signedOut = !["confirm", "prove", "new-address"].includes(purpose);
   return page(look, "Check your mail", `${from}${title("Check your mail")}
 <p>${told}</p>
 ${purpose === "new-address" && o.old ? `<p class="quiet">${o.undo ? "The old address will get an “Undo this change” link, good for 7 days." : "The old address will only get a notice. There is no undo."}</p>` : ""}
@@ -149,7 +150,7 @@ ${status(o.said)}
 ${form(o, purpose === "confirm" ? "/account/confirm/code" : purpose === "new-address" ? "/account/email/code" : "/code", `${field({ name: "code", label: "Code", autocomplete: "one-time-code", focus: true, code: true, invalid: !!o.error, note: esc(o.error ?? "") })}
 <button class="button main">${purpose === "new-address" ? "Change email" : purpose === "confirm" ? "Confirm email" : purpose === "sign-up" ? "Create account" : purpose === "reset" || purpose === "prove" ? "Continue" : "Sign in"}</button>`)}
 ${form(o, "/resend", `<button class="button">Send again</button>`)}
-${purpose === "common" ? `<a class="button" href="/sign-in?way=link">Use another way</a>` : ""}`);
+${purpose === "common" ? `<a class="button" href="/sign-in?way=link">Use another way</a>` : ""}`, { inside: signedOut });
 }
 
 /** The second step of a sign-in: the app's six digits, or a mailed code instead (R-IN-2). */
@@ -157,14 +158,14 @@ export const secondStep = (look: Look, o: Form & { account: boolean; error?: str
   page(look, "Second step", `${o.account ? back("/account", "account") : back("/sign-in", "sign in")}${title("Code from your authenticator app")}
 ${form(o, "/second-step", `${field({ name: "code", label: "Six digits", autocomplete: "one-time-code", focus: true, code: true, invalid: !!o.error, note: esc(o.error ?? "") })}
 <button class="button main">${o.account ? "Confirm" : "Sign in"}</button>`)}
-${form(o, "/second-step", `<button class="button" name="mail" value="1">Email me a code instead</button>`)}`);
+${form(o, "/second-step", `<button class="button" name="mail" value="1">Email me a code instead</button>`)}`, { inside: !o.account });
 
 /** The way back with the app alone (R-BACK-3): the address and one code. */
 export const byApp = (look: Look, o: Form & { email?: string; error?: string; emailError?: string }) =>
   page(look, "Use your authenticator app", `${back("/forgot", "forgot password")}${title("Use your authenticator app")}
 ${form(o, "/authenticator", `${emailField(o.email ?? "", { focus: !o.email || !!o.emailError, invalid: !!o.emailError, note: esc(o.emailError ?? "") })}
 ${field({ name: "code", label: "Code from the app", autocomplete: "one-time-code", code: true, focus: !!o.email && !o.emailError, invalid: !!o.error, note: esc(o.error ?? "") })}
-<button class="button main">Sign in</button>`)}`);
+<button class="button main">Sign in</button>`)}`, { inside: true });
 
 const apps = [
   ["Google Authenticator", "https://support.google.com/accounts/answer/1066447"],
@@ -212,7 +213,7 @@ ${field({ name: "password", label: "Password", type: "password", autocomplete: "
 <button class="button main">It was me</button>`)}
 ${o.passkey ? passkeyButton(o, "step", "Use a passkey") + passkeySaid : ""}${providerForm(o, "/earlier", o.providers)}
 <p class="quiet">No longer have it? It goes, with any other way in. Your account stays.</p>
-${form(o, "/whose", `<button class="button" name="mine" value="no">I don’t remember it</button>`)}`);
+${form(o, "/whose", `<button class="button" name="mine" value="no">I don’t remember it</button>`)}`, { inside: true });
 
 export const newPassword = (look: Look, o: Form & { email: string; reset: boolean; error?: string; warning?: Warning; password?: string }) =>
   page(look, "Choose a new password", `${back("/sign-in", "sign in")}${title("Choose a new password")}
@@ -222,7 +223,7 @@ ${field({ name: "password", label: "New password", type: "password", autocomplet
 ${o.warning
     ? `<button class="button main" name="choose" value="1">Choose another</button><button class="button" name="accept" value="${esc(o.warning.id)}">Continue anyway</button>`
     : `<button class="button main">${o.reset ? "Save and sign in" : "Save password"}</button>`}
-${o.reset ? "" : `<button class="button" name="skip" value="1" formnovalidate>Skip</button>`}`)}`);
+${o.reset ? "" : `<button class="button" name="skip" value="1" formnovalidate>Skip</button>`}`)}`, { inside: true });
 
 /** The mailed link, before its script has handed the token in. Nothing changes by opening it. */
 export const linkOpened = (look: Look, o: Form) =>
@@ -250,7 +251,7 @@ export const addEmail = (look: Look, o: Form & { email: string; error?: string; 
 <p>A second way in, if you lose the other one.</p>
 ${form(o, "/add-email", `${o.warning ? hidden("warned", o.email) : ""}${emailField(o.email, { focus: true, invalid: !!o.error, note: o.warning ? emailNote(o.warning) : esc(o.error ?? "") })}
 <button class="button main"${o.warning ? ` name="accept" value="${esc(o.warning.id)}"` : ""}>${o.warning ? "Continue anyway" : "Add email"}</button>
-<button class="button" name="skip" value="1" formnovalidate>Skip</button>`)}`);
+<button class="button" name="skip" value="1" formnovalidate>Skip</button>`)}`, { inside: true });
 
 /** On the way to the provider: a redirect after a form would need its address in the page's policy, this needs none. */
 export const leaving = (look: Look, url: string, name: string) =>

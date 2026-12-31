@@ -101,6 +101,8 @@ for (const radio of document.querySelectorAll(".ways input"))
   radio.addEventListener("change", () => {
     radio.form.dataset.way = radio.value;
     for (const r of radio.form.querySelectorAll(".ways input")) r.parentElement.classList.toggle("selected", r.checked);
+    // On a phone the form stands above the list: back up to it, so that the press visibly does something.
+    if (matchMedia("(max-width: 639px)").matches) document.querySelector("main").scrollIntoView();
   });
 
 // The waiting screen moves on by itself once the mailed link is used in this browser.

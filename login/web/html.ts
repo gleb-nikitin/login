@@ -25,7 +25,13 @@ export type Look = {
 
 export const ASSETS = "/login-assets/";
 
-export function page(look: Look, title: string, body: string, opts: { wide?: boolean; before?: string; after?: string; head?: string } = {}) {
+export function page(look: Look, title: string, body: string, opts: {
+  wide?: boolean; before?: string; after?: string; head?: string;
+  /** A signed-out step: on a phone a field's label stands inside it. */
+  inside?: boolean;
+  /** The sign-in and sign-up forms: on a phone the chosen way stands above the list of ways. */
+  entry?: boolean;
+} = {}) {
   return `<!doctype html>
 <html lang="en"${look.oneLine ? ' data-ways="one-line"' : ""}>
 <head>
@@ -39,7 +45,7 @@ export function page(look: Look, title: string, body: string, opts: { wide?: boo
 <script type="module" src="${ASSETS}passkey.js"></script>
 </head>
 <body>
-<main class="wrap ${opts.wide ? "wide" : "narrow"}">
+<main class="wrap ${opts.wide ? "wide" : "narrow"}${opts.inside ? " inside" : ""}${opts.entry ? " entry" : ""}">
 ${opts.before ?? ""}
 <div class="card">
 ${body}
@@ -81,7 +87,7 @@ type FieldOptions = {
 export function field(o: FieldOptions) {
   const extra = o.email ? ' inputmode="email" autocapitalize="none" spellcheck="false" data-email' : o.code ? ' inputmode="numeric"' : "";
   return `<div class="fieldbox"><label for="${o.name}">${esc(o.label)}</label>
-<input class="input${o.code ? " code" : ""}" id="${o.name}" name="${o.name}" type="${o.type ?? "text"}" value="${esc(o.value ?? "")}" autocomplete="${o.autocomplete ?? "off"}"${o.required ? " required" : ""}${o.focus ? " autofocus" : ""}${o.maxlength ? ` maxlength="${o.maxlength}"` : ""}${o.invalid ? ' aria-invalid="true"' : ""}${o.newPassword ? " data-hint" : ""} aria-describedby="${o.name}-note"${extra}>
+<input class="input${o.code ? " code" : ""}" id="${o.name}" name="${o.name}" type="${o.type ?? "text"}" value="${esc(o.value ?? "")}" placeholder="${esc(o.label)}" autocomplete="${o.autocomplete ?? "off"}"${o.required ? " required" : ""}${o.focus ? " autofocus" : ""}${o.maxlength ? ` maxlength="${o.maxlength}"` : ""}${o.invalid ? ' aria-invalid="true"' : ""}${o.newPassword ? " data-hint" : ""} aria-describedby="${o.name}-note"${extra}>
 <div class="message" id="${o.name}-note" aria-live="polite">${o.note ?? ""}</div></div>`;
 }
 

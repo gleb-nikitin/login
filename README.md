@@ -13,7 +13,7 @@ The screens as they come, from the example app. A project can restyle them.
 
 | Sign up, on a phone | Forgot password, on a phone |
 |---|---|
-| <img src="screenshots/sign-up-phone.png" width="260" alt="Sign up on a phone, with every way listed above the form"> | <img src="screenshots/forgot-phone.png" width="260" alt="Forgot password on a phone, with the authenticator app as another way"> |
+| <img src="screenshots/sign-up-phone.png" width="260" alt="Sign up on a phone: the form on top, the other ways under it"> | <img src="screenshots/forgot-phone.png" width="260" alt="Forgot password on a phone, with the authenticator app as another way"> |
 
 | Here | What it is |
 |---|---|
