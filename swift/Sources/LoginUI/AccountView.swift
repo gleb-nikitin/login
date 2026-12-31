@@ -242,8 +242,9 @@ public struct AccountView: View {
         if a.emailUnconfirmed != nil {
             Text("Confirm your email. Until you do, whoever owns that mailbox can take this account.")
             Secondary(title: "Send the confirmation mail") { act { await model.confirmEmail() } }
+            if let says = model.sendSays { Note(text: says) }
             if model.awaiting == .confirm {
-                CodeField(text: $confirmCode)
+                CodeField(text: $confirmCode, note: model.codeSays)
                 Secondary(title: "Confirm email") { send { await model.enter(code: confirmCode) } }
             }
         }
@@ -253,7 +254,8 @@ public struct AccountView: View {
         card {
             Text(area.rawValue).font(.title3.bold()).accessibilityAddTraits(.isHeader)
             if let said = model.said ?? signedOut { Text(said) }
-            if let refusal = model.refusal { Note(text: refusal.say) }
+            // What stands at its own field is not said twice.
+            if let refusal = model.refusal, model.codeSays == nil, model.sendSays == nil { Note(text: refusal.say) }
             switch area {
             case .profile: profileParts(a)
             case .ways: wayParts(a)
@@ -308,7 +310,7 @@ public struct AccountView: View {
                 act { await model.changeEmail(email, accept: model.warnings.isEmpty ? [] : ["doubtful_email"]) }
             }
             if model.awaiting == .newEmail {
-                CodeField(text: $code)
+                CodeField(text: $code, note: model.codeSays)
                 Secondary(title: "Change email") { send { await model.enter(code: code) } }
             }
         }

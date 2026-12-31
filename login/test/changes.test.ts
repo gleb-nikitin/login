@@ -332,7 +332,7 @@ describe("the pages", () => {
     await w.confirmed(b);
     const page = await b.send(`${HOST}/account/email`);
     await b.post(`${HOST}/account/email`, { ...form(page.text), email: NEW }, `${HOST}/account/email`);
-    expect(await openLink(b, (await w.mail(NEW)).link)).toEqual({ next: "/account" });
+    expect(await openLink(b, (await w.mail(NEW)).link)).toEqual({ next: "/account/profile" });
     expect((await b.send(`${HOST}/account`)).text).toContain("Your email is changed.");
   });
 

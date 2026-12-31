@@ -66,6 +66,10 @@ public struct AccountInfo: Sendable, Equatable {
     public private(set) var proofAsks: String?
     /// A sentence about what the login just did.
     public private(set) var said: String?
+    /// Why the confirmation mail was not sent, and why an emailed code was not taken: each stands where it was asked,
+    /// whichever part of the account is open, until the next press.
+    public private(set) var sendSays: String?
+    public private(set) var codeSays: String?
     /// What the last press said goes when the screen turns to another part of the account.
     public func clearSaid() {
         said = nil
@@ -98,6 +102,7 @@ public struct AccountInfo: Sendable, Equatable {
         await run("/api/account/confirm", then: {
             if case .ask = self.last { self.awaiting = .confirm } else { await self.load() }
         })
+        if let no = refusal { sendSays = no.say; onChange?() }
     }
     public func changeEmail(_ email: String, accept: [String] = []) async {
         await run("/api/account/email", .object([("email", .string(email)), ("accept", accept.isEmpty ? nil : .array(accept.map(JSON.string)))]), asking: { await self.changeEmail(email, accept: accept) }, then: {
@@ -107,6 +112,7 @@ public struct AccountInfo: Sendable, Equatable {
     public func enter(code: String) async {
         let path = awaiting == .newEmail ? "/api/account/email/code" : "/api/account/confirm/code"
         await run(path, ["code": .string(code)], then: { self.awaiting = nil; await self.load() })
+        if awaiting != nil, let no = refusal { codeSays = no.say; onChange?() }
     }
     public func setPassword(_ password: String, accept: [String] = []) async {
         await run("/api/account/password", .object([("password", .string(password)), ("accept", accept.isEmpty ? nil : .array(accept.map(JSON.string)))]),
@@ -189,6 +195,8 @@ public struct AccountInfo: Sendable, Equatable {
 
     private func run(_ path: String, _ body: JSON = [:], asking: (@MainActor () async -> Void)? = nil, then: @MainActor () async -> Void = {}) async {
         refusal = nil
+        sendSays = nil
+        codeSays = nil
         warnings = []
         said = nil
         busy = true

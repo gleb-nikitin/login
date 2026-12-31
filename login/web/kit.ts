@@ -425,11 +425,14 @@ export function webPages(port: Port) {
     const offersProviders = (ways: Answer) =>
       "done" in ways && !look.solo ? (ways.done.ways as { id: string; group: number }[]).filter((w) => w.group === 3).map((w) => w.id) : [];
 
+    /** The fresh proof, which leads back to where the change was asked. */
+    const proveAt = (next?: string) => (next ? `/prove?next=${encodeURIComponent(next)}` : "/prove");
+
     /** To the provider's page. What this browser needs to finish stays in its step cookie. */
     async function leave(name: string, at: Step, path: "/api/provider/start" | "/api/account/provider/connect", more: object): Promise<Response | null> {
       const verifier = randomBytes(32).toString("base64url");
       const answer = await call(path, { provider: name, challenge: createHash("sha256").update(verifier).digest("base64url"), return: `${port.origin}/provider-return`, ...more });
-      if ("ask" in answer && answer.ask === "fresh_proof") return go("/prove");
+      if ("ask" in answer && answer.ask === "fresh_proof") return go(proveAt(at.next));
       if (!("done" in answer)) return null;
       keepStep({ ...at, signIn: answer.done.signIn as string, verifier });
       return html(view.leaving(look, answer.done.url as string, name));
@@ -523,7 +526,7 @@ export function webPages(port: Port) {
     // --- the steps of a sign-in ---
     const checkMail = (more: { error?: string; said?: string } = {}, status = 200) =>
       html(view.checkMail(look, {
-        token: formToken, email: step.email ?? "", purpose: step.purpose ?? "sign-in", undo: step.undo,
+        token: formToken, email: step.email ?? "", purpose: step.purpose ?? "sign-in", undo: step.undo, from: step.next,
         old: step.purpose === "new-address" && held ? held.email ?? held.emailUnconfirmed : undefined, ...more,
       }), status);
     const signInAgain = () => {
@@ -614,7 +617,7 @@ export function webPages(port: Port) {
         const code = url.searchParams.get("code");
         if (code && step.signIn) return html(view.providerBack(look, { token: formToken, code }));
         if (url.searchParams.get("error")) say("That sign-in was cancelled.");
-        return go(held ? "/account" : "/sign-in");
+        return go(held ? safeNext(step.next) ?? "/account" : "/sign-in");
       }
       if (!step.signIn || !step.verifier) return signInAgain();
       const answer = await call("/api/provider/return", { signIn: step.signIn, code: val("code"), verifier: step.verifier });
@@ -622,7 +625,7 @@ export function webPages(port: Port) {
       if (to) return go(to);
       drop(COOKIE.step);
       say(refusalOf(answer)?.say ?? "Try again.");
-      return go(held ? "/account" : "/sign-in");
+      return go(held ? safeNext(step.next) ?? "/account" : "/sign-in");
     }
     if (path === "/add-email") {
       if (!step.signIn) return signInAgain();
@@ -672,12 +675,12 @@ export function webPages(port: Port) {
       if (to) return reply({ next: to });
       say(step.purpose === "new-address" ? "Your email is changed." : "Email confirmed.");
       drop(COOKIE.step);
-      return reply({ next: "/account" });
+      return reply({ next: "/account/profile" });
     }
 
     if (path === "/second-step") {
       if (!step.signIn) return signInAgain();
-      const o = { token: formToken, account: step.purpose === "prove" };
+      const o = { token: formToken, account: step.purpose === "prove", from: step.next };
       if (get) return html(view.secondStep(look, o));
       const answer = val("mail") ? await call("/api/sign-in/code", { signIn: step.signIn }) : await call("/api/sign-in/second-step", { signIn: step.signIn, code: val("code") });
       const to = await lead(answer, step);
@@ -780,7 +783,7 @@ export function webPages(port: Port) {
     const section = sectionOf(path);
     if (section) return account({ section });
     /** A change that wants a fresh proof comes back to the section it was made in. */
-    const proveFor = (from: view.Section) => go(`/prove?next=${encodeURIComponent(`/account/${from}`)}`);
+    const proveFor = (from: view.Section) => go(proveAt(`/account/${from}`));
     if (path === "/prove") {
       const email = held.email ?? held.emailUnconfirmed ?? "";
       const o = { token: formToken, email };
@@ -797,7 +800,7 @@ export function webPages(port: Port) {
         return html(view.prove(look, { ...o, from: safeNext(url.searchParams.get("next")), password: begun.password, passkey: begun.passkey, providers: begun.providers }));
       }
       if (!step.signIn || step.purpose !== "prove") return go("/prove");
-      if (val("provider")) return (await leave(val("provider"), step, "/api/provider/start", { signIn: step.signIn })) ?? go("/prove");
+      if (val("provider")) return (await leave(val("provider"), step, "/api/provider/start", { signIn: step.signIn })) ?? go(proveAt(step.next));
       const answer = val("mail")
         ? await call("/api/sign-in/code", { signIn: step.signIn })
         : await call("/api/sign-in/password", { signIn: step.signIn, password: val("password") });
@@ -912,7 +915,7 @@ export function webPages(port: Port) {
     }
     if (path === "/account/provider") {
       if (val("connect")) {
-        const to = await leave(val("connect"), { purpose: "prove" }, "/api/account/provider/connect", {});
+        const to = await leave(val("connect"), { purpose: "prove", next: "/account/ways" }, "/api/account/provider/connect", {});
         if (to) return to;
       } else {
         const answer = await call("/api/account/provider/remove", { provider: val("remove") });

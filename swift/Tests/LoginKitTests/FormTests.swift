@@ -334,6 +334,25 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         #expect(model.refusal?.code == "unreachable" && model.proof == nil)
     }
 
+    @Test func aCodeThatIsNotTakenIsSaidAtItsFieldInWhicheverPartIsOpen() async {
+        let login = Played()
+        let session = session(login, MemoryStore())
+        await session.adopt(signedIn(confirmed: false)["done"]["session"])
+        login.on("/api/account", account(email: nil, unconfirmed: "rita@company.example"))
+        login.on("/api/account/confirm", ["ask": "code"])
+        login.on("/api/account/confirm/code", ["no": "wrong_code", "field": "code", "say": "That code isn’t right."])
+        let model = AccountModel(session)
+        await model.load()
+        await model.confirmEmail()
+        await model.enter(code: "00000000")
+        model.clearSaid()
+        #expect(model.awaiting == .confirm && model.codeSays == "That code isn’t right.")
+        login.on("/api/account/confirm", ["no": "limit", "say": "Try again in 15 minutes."])
+        await model.confirmEmail()
+        model.clearSaid()
+        #expect(model.codeSays == nil && model.sendSays == "Try again in 15 minutes.")
+    }
+
     @Test func aMailedLinkOpenedOverTheAccountScreenLoadsItAgain() async {
         let login = Played()
         let session = session(login, MemoryStore())

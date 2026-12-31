@@ -279,6 +279,23 @@ describe("in the web pages", () => {
     return handed.done.url as string;
   };
 
+  test("a change that waits for a fresh proof leads back to Ways to sign in, proved or cancelled", async () => {
+    const stood = standIn(), w = await world({ home: "/", providers: stood }), b = browser(w.sites), ways = "/prove?next=%2Faccount%2Fways";
+    await w.confirmed(b);
+    w.clock.wait(11 * minute);
+    const as = (w.login.who(w.request(HOST, b)) as { user: string }).user;
+    const connect = () => b.post(`${HOST}/account/provider`, { as, connect: "google" }, `${HOST}/account/ways`);
+    expect((await connect()).to).toBe(ways);
+    expect((await b.send(`${HOST}${ways}`)).text).toContain('class="button back" href="/account/ways"');
+    // By an emailed code, "Back to account" still knows where it came from.
+    expect((await b.post(`${HOST}/prove`, { mail: "1" }, `${HOST}${ways}`)).to).toBe("/check-mail");
+    expect((await b.send(`${HOST}/check-mail`)).text).toContain('class="button back" href="/account/ways"');
+    await b.send(`${HOST}${ways}`);
+    expect((await b.post(`${HOST}/prove`, { password: PASSWORD }, `${HOST}${ways}`)).to).toBe("/account/ways");
+    expect((await connect()).text).toContain('http-equiv="refresh"');
+    expect((await b.send(`${HOST}/provider-return?error=access_denied`)).to).toBe("/account/ways");
+  });
+
   test("one press to Google, back, an email offered, and in", async () => {
     const stood = standIn(), w = await world({ home: "/", providers: stood }), b = browser(w.sites);
     const form = await b.send(`${HOST}/sign-in`);

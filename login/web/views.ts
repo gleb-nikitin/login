@@ -126,11 +126,13 @@ export type CheckMail = Form & {
   error?: string; said?: string;
   /** Of a new address: the old one will get "Undo this change". */
   undo?: boolean; old?: string;
+  /** Where "Back to account" leads from a fresh proof. */
+  from?: string;
 };
 
 export function checkMail(look: Look, o: CheckMail) {
   const { purpose } = o, to = `<strong>${esc(o.email)}</strong>`;
-  const from = purpose === "new-address" ? back("/account/profile", "account") : purpose === "confirm" || purpose === "prove" ? back("/account", "account")
+  const from = purpose === "new-address" ? back("/account/profile", "account") : purpose === "confirm" || purpose === "prove" ? back((purpose === "prove" && o.from) || "/account", "account")
     : purpose === "sign-up" ? back("/sign-up", "sign up") : purpose === "reset" ? back("/forgot", "forgot password") : back("/sign-in", "sign in");
   const told = {
     common: `Many people use this password, so on a new device we also ask for a code. We sent it to ${to}, with a link. They work for 10 minutes.`,
@@ -155,8 +157,8 @@ ${purpose === "common" ? `<a class="button" href="/sign-in?way=link">Use another
 }
 
 /** The second step of a sign-in: the app's six digits, or a mailed code instead (R-IN-2). */
-export const secondStep = (look: Look, o: Form & { account: boolean; error?: string }) =>
-  page(look, "Second step", `${o.account ? back("/account", "account") : back("/sign-in", "sign in")}${title("Code from your authenticator app")}
+export const secondStep = (look: Look, o: Form & { account: boolean; error?: string; from?: string }) =>
+  page(look, "Second step", `${o.account ? back(o.from ?? "/account", "account") : back("/sign-in", "sign in")}${title("Code from your authenticator app")}
 ${form(o, "/second-step", `${field({ name: "code", label: "Six digits", autocomplete: "one-time-code", focus: true, code: true, invalid: !!o.error, note: esc(o.error ?? "") })}
 <button class="button main">${o.account ? "Confirm" : "Sign in"}</button>`)}
 ${form(o, "/second-step", `<button class="button" name="mail" value="1">Email me a code instead</button>`)}`, { inside: !o.account });
