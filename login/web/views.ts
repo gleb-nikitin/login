@@ -16,8 +16,8 @@ const icons: Record<string, string> = {
 };
 
 /** A button its script shows where the browser has passkeys, with room for what went wrong. `kind`: a new sign-in or a step of one. */
-const passkeyButton = (f: Form, kind: "new" | "step" | "add", inner: string, cls = "", as = "") =>
-  `<button type="button" class="button${cls}" data-passkey="${kind}" data-form="${esc(f.token)}" data-said="passkey-said"${as ? ` data-as="${esc(as)}"` : ""} hidden>${inner}</button>`;
+const passkeyButton = (f: Form, kind: "new" | "step" | "add", inner: string, cls = "", as = "", pane = "") =>
+  `<button type="button" class="button${cls}" data-passkey="${kind}" data-form="${esc(f.token)}" data-said="passkey-said"${as ? ` data-as="${esc(as)}"` : ""}${pane ? ` data-pane="${pane}"` : ""} hidden>${inner}</button>`;
 const passkeySaid = '<p class="message" id="passkey-said" role="alert"></p>';
 const names: Record<string, string> = { password: "Password", link: "Email link" };
 const titles: Record<string, string> = { google: "Google", apple: "Apple", facebook: "Facebook" };
@@ -74,7 +74,7 @@ function entry(look: Look, up: boolean, o: Entry) {
   const body = `<h1 class="unseen">${up ? "Sign up" : "Sign in"}</h1>${o.ask ? "<span data-ask hidden></span>" : ""}
 ${status(o.notice)}
 ${form(o, up ? "/sign-up" : "/sign-in", `${source}${onEmail ? hidden("warned", o.email ?? "") : ""}
-<fieldset aria-label="Ways"><div class="ways">${ways}${o.passkey ? passkeyButton(o, "new", `${icons.passkey}<span><small>${verb}</small> Passkey</span>`, " way apart") + passkeySaid : ""}${(o.providers ?? []).map((p, i) => providerButton(p, verb, i ? " way" : " way apart")).join("")}</div></fieldset>
+<fieldset aria-label="Ways"><div class="ways">${ways}${o.passkey ? passkeyButton(o, "new", `${icons.passkey}<span><small>${verb}</small> Passkey</span>`, " way apart", "", "passkey-pane") : ""}${(o.providers ?? []).map((p, i) => providerButton(p, verb, i ? " way" : " way apart")).join("")}</div></fieldset>
 <div class="chosen">
 <div data-for="password link">${emailField(o.email ?? "", {
     focus: !o.email || !!onEmail || !!o.emailError, invalid: !!o.emailError,
@@ -86,6 +86,7 @@ ${form(o, up ? "/sign-up" : "/sign-in", `${source}${onEmail ? hidden("warned", o
     invalid: !!o.passwordError, note: esc(onPassword?.say ?? o.passwordError ?? ""),
   })}</div>
 <p class="quiet" data-for="link">We email you a link and a code.<br>No password needed.</p>
+${o.passkey ? `<div class="stack" id="passkey-pane" data-for="passkey"><p class="quiet">Your device asks for your passkey.</p>${passkeySaid}<button type="button" class="button main" data-retry hidden>Try again</button></div>` : ""}
 ${buttons}
 </div>`, ` class="picker" data-way="${way}"`)}`;
   const help = up || look.solo ? "" : `<div class="help"><a class="button" href="/forgot">Forgot password?</a></div>`;

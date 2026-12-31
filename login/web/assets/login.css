@@ -80,6 +80,10 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
   .ways label, .ways button { gap: .5rem; padding-inline: .5rem; }
 }
 [data-for] { display: none; }
+/* Passkey has no radio: its button picks it, and the form's own button gives way to the pane's. */
+.picker[data-way=passkey] [data-for~=passkey] { display: flex; }
+.picker[data-way=passkey] .chosen > .button { display: none; }
+#passkey-pane p { text-align: center; }
 form:has([value=password]:checked) [data-for~=password], form:has([value=link]:checked) [data-for~=link] { display: block; }
 form:has([value=link]:checked) p[data-for~=link] { text-align: center; }
 span[data-for] { text-align: center; }

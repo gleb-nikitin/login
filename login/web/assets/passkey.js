@@ -36,10 +36,38 @@ for (const button of document.querySelectorAll("button[data-passkey]")) {
     const response = await fetch(`/passkey${location.search}`, { method: "POST", body: new URLSearchParams({ form, as, ...body }) });
     return response.json();
   };
+  // On the sign-in form Passkey is a way like the others: the list marks it, and the pane beside is its own.
+  const pane = button.dataset.pane && document.getElementById(button.dataset.pane);
+  const retry = pane?.querySelector("[data-retry]"), waiting = pane?.querySelector(".quiet");
+  const pick = () => {
+    const picker = button.closest(".picker");
+    for (const radio of picker.querySelectorAll(".ways input")) {
+      radio.checked = false;
+      radio.parentElement.classList.remove("selected");
+    }
+    button.classList.add("selected");
+    button.setAttribute("aria-current", "true");
+    picker.dataset.way = "passkey";
+    // On a phone the pane stands above the list, as the form does.
+    if (matchMedia("(max-width: 639px)").matches) document.querySelector("main").scrollIntoView();
+  };
+  const failed = (text) => {
+    said.textContent = text;
+    button.disabled = false;
+    if (pane) {
+      retry.hidden = false;
+      waiting.hidden = true;
+    }
+  };
   button.hidden = false;
-  button.onclick = async () => {
+  const use = async () => {
     said.textContent = "";
     button.disabled = true;
+    if (pane) {
+      retry.hidden = true;
+      waiting.hidden = false;
+      pick();
+    }
     try {
       let answer = await post({ do: add ? "add-begin" : "begin", kind });
       if (answer.options) {
@@ -48,17 +76,16 @@ for (const button of document.querySelectorAll("button[data-passkey]")) {
           credential = await (add ? create : sign)(answer.options);
         } catch (error) {
           // Closed, timed out or refused by the system: in every browser that means none was used.
-          said.textContent = WHY[error.name] ?? "No passkey used.";
-          button.disabled = false;
-          return;
+          return failed(WHY[error.name] ?? "No passkey used.");
         }
         answer = await post({ do: add ? "add" : "finish", credential: JSON.stringify(credential) });
       }
       if (answer.next) return location.assign(answer.next);
-      said.textContent = answer.say ?? "Something went wrong. Try again.";
+      failed(answer.say ?? "Something went wrong. Try again.");
     } catch {
-      said.textContent = "Something went wrong. Try again.";
+      failed("Something went wrong. Try again.");
     }
-    button.disabled = false;
   };
+  button.onclick = use;
+  if (retry) retry.onclick = use;
 }

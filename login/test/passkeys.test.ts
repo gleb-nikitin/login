@@ -210,6 +210,9 @@ test("sign-up offers no passkey, on pages and to apps; sign-in does (R-IN-2)", a
     (await (await made.login.handle(new Request(`${APP}${path}`, { headers: { "x-forwarded-for": "10.0.0.1" } })))!.text());
   expect(await page("/sign-up")).not.toContain("data-passkey");
   expect(await page("/sign-in")).toContain("data-passkey=\"new\"");
+  // Pressed, the passkey has a pane of its own beside the list, with a second try.
+  expect(await page("/sign-in")).toContain("data-for=\"passkey\"");
+  expect(await page("/sign-up")).not.toContain("data-for=\"passkey\"");
   // A form answered with a fault is the same form: still none.
   const form = await made.login.handle(new Request(`${APP}/sign-up`, { headers: { "x-forwarded-for": "10.0.0.1" } }));
   const token = (await form!.text()).match(/name="form" value="([^"]+)"/)![1]!;
