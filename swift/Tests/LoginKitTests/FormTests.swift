@@ -583,7 +583,7 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
 
     @Test func onANarrowScreenTheChosenPasswordHasNoButton() async {
         let login = Played(), flow = SignInFlow(session(login, MemoryStore()))
-        login.on("/api/ways", ["done": ["ways": .array([["id": "password"], ["id": "mail"], ["id": "passkey", "group": 2]])]])
+        login.on("/api/ways", ["done": ["ways": .array([["id": "password"], ["id": "mail"], ["id": "passkey"]])]])
         await flow.open(.signIn)
         #expect(flow.listedWays(narrow: true).map(\.id) == ["mail", "passkey"])
         #expect(flow.listedWays(narrow: false).map(\.id) == ["password", "mail", "passkey"])
