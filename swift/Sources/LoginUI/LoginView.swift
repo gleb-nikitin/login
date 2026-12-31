@@ -47,26 +47,30 @@ public struct LoginView: View {
     public var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                VStack(spacing: 12) {
+                VStack(spacing: 18) {
                     if flow.showsSides && !forgot { sides }
                     card {
-                        if let notice = flow.notice { Text(notice).font(.callout) }
+                        if let notice = flow.notice {
+                            Text(notice).font(.callout).frame(maxWidth: .infinity).padding(14)
+                                .pressedIn(RoundedRectangle(cornerRadius: 16, style: .continuous), fill: Look.field)
+                        }
                         screen
                     }
-                    if flow.step == .form && !forgot && !up { Button("Forgot password?") { forgot = true; flow.reset() }.buttonStyle(.borderless) }
+                    if flow.step == .form && !forgot && !up { Button("Forgot password?") { forgot = true; flow.reset() }.buttonStyle(SoftStyle(kind: .low, small: true)) }
                     // A narrow screen has the other ways below, clear of the form and of the keyboard.
                     if !wide && flow.step == .form && !forgot && !flow.listedWays(narrow: true).isEmpty {
-                        card { list(twoLines: false) }
+                        waysBelow
                     }
                 }
                 .id("top")
-                .frame(maxWidth: wide ? 620 : 400)
+                .frame(maxWidth: wide ? (options.oneLine ? 700 : 640) : 400)
                 .padding()
                 .frame(maxWidth: .infinity)
             }
+            .scrollDismissesKeyboard(.interactively)
             .onChange(of: toForm) { withAnimation { scroll.scrollTo("top", anchor: .top) } }
         }
-        .tint(options.tint)
+        .loginPage(options)
         .task { await flow.open(.signIn) }
         // Back in front: a sign-out that could not reach the login goes now.
         .onChange(of: scenePhase) { if scenePhase == .active { act { await session.sendPending() } } }
@@ -81,19 +85,34 @@ public struct LoginView: View {
 
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         VStack(spacing: 12, content: content)
-            .padding(20)
-            .background(.background, in: RoundedRectangle(cornerRadius: options.cornerRadius))
-            .overlay(RoundedRectangle(cornerRadius: options.cornerRadius).strokeBorder(.separator))
+            .frame(maxWidth: .infinity)
+            .padding(wide ? 24 : 18)
+            .loginCard(radius: options.cornerRadius)
     }
 
+    /// One control with two sides: the side you are on is pushed down into the track, the other stands raised.
     private var sides: some View {
-        Picker("", selection: Binding(get: { flow.side }, set: { side in Task { password = ""; await flow.open(side) } })) {
-            Text("Sign in").tag(Side.signIn)
-            Text("Sign up").tag(Side.signUp)
+        HStack(spacing: 6) {
+            sideButton(.signIn, "Sign in")
+            sideButton(.signUp, "Sign up")
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .frame(maxWidth: 300)
+        .padding(5)
+        .pressedIn(RoundedRectangle(cornerRadius: Look.tall / 2 + 5, style: .continuous), fill: Look.field)
+        .overlay(RoundedRectangle(cornerRadius: Look.tall / 2 + 5, style: .continuous).strokeBorder(Look.edge))
+        .frame(maxWidth: 400)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func sideButton(_ side: Side, _ name: String) -> some View {
+        let on = flow.side == side
+        return Button {
+            guard !on else { return }
+            Task { password = ""; await flow.open(side) }
+        } label: {
+            Text(name).font(on ? .headline : .body).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(SoftStyle(kind: on ? .chosen : .low))
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// The sentence under a field, or the one that belongs to no field.
@@ -102,7 +121,7 @@ public struct LoginView: View {
     }
     @ViewBuilder private var loose: some View {
         if let refusal = flow.refusal, refusal.field == nil { Note(text: refusal.say) }
-        if let also = flow.refusal?.also ?? flow.warnings.compactMap(\.more).first { Text(also).font(.footnote).foregroundStyle(.secondary) }
+        if let also = flow.refusal?.also ?? flow.warnings.compactMap(\.more).first { Text(also).font(.footnote).foregroundStyle(Look.soft) }
     }
     private func act(_ work: @escaping @MainActor () async -> Void) { Task { await work() } }
     /// A press that sends what was typed: the password and the code are not kept after it (R-APP-6).
@@ -113,7 +132,9 @@ public struct LoginView: View {
             if !flow.holdsPassword { password = "" }
         }
     }
-    private func title(_ text: String) -> some View { Text(text).font(.title3.bold()).multilineTextAlignment(.center) }
+    private func title(_ text: String) -> some View {
+        Text(text).font(.title3.bold()).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
+    }
     private func back(_ to: String = "sign in") -> BackButton { BackButton(to: to) { forgot = false; flow.reset() } }
 
     @ViewBuilder private var screen: some View {
@@ -241,9 +262,9 @@ public struct LoginView: View {
     @ViewBuilder private var form: some View {
         if wide {
             HStack(alignment: .top, spacing: 20) {
-                list(twoLines: !options.oneLine).frame(width: 190)
-                Divider()
-                chosen.padding(.horizontal, 16)
+                list(twoLines: !options.oneLine).frame(width: options.oneLine ? 250 : 200)
+                Divider().overlay(Look.line)
+                chosen.padding(.leading, 16).padding(.trailing, 8)
             }
         } else {
             chosen
@@ -252,33 +273,61 @@ public struct LoginView: View {
 
     private func list(twoLines: Bool) -> some View {
         let ways = flow.listedWays(narrow: !wide)
-        return VStack(spacing: 6) {
+        return VStack(spacing: 12) {
             ForEach(Array(ways.enumerated()), id: \.element.id) { index, way in
-                if index > 0 && ways[index - 1].group != way.group { Spacer().frame(height: 10) }
+                if index > 0 && ways[index - 1].group != way.group { Spacer().frame(height: 4) }
                 wayButton(way.id, twoLines: twoLines)
             }
         }
     }
 
-    @ViewBuilder private func wayButton(_ id: String, twoLines: Bool) -> some View {
+    /// The other ways of a narrow screen, on the page itself: the login's own by name, the emailed code and the passkey
+    /// side by side while they fit; then the providers.
+    private var waysBelow: some View {
+        let ids = flow.listedWays(narrow: true).map(\.id)
+        let pair = ids.filter { $0 == "mail" || $0 == "passkey" }
+        let others = ids.filter { !["password", "mail", "passkey"].contains($0) }
+        return VStack(spacing: 14) {
+            if ids.contains("password") { wayButton("password", twoLines: false, nameOnly: true) }
+            if !pair.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) { ForEach(pair, id: \.self) { wayButton($0, twoLines: false, nameOnly: true) } }
+                    VStack(spacing: 14) { ForEach(pair, id: \.self) { wayButton($0, twoLines: false, nameOnly: true) } }
+                }
+            }
+            if !others.isEmpty {
+                VStack(spacing: 14) { ForEach(others, id: \.self) { wayButton($0, twoLines: false) } }
+                    .padding(.top, 8)
+            }
+        }
+    }
+
+    @ViewBuilder private func wayButton(_ id: String, twoLines: Bool, nameOnly: Bool = false) -> some View {
         switch id {
         case "password", "mail":
             let mine: WayIn = id == "password" ? .password : .mail
+            let name = id == "password" ? "Password" : "Email code"
+            let on = flow.passkeyPane == nil && flow.way == mine
             Button {
                 flow.pick(mine)
                 if !wide { toForm += 1 }
             } label: {
-                WayLabel(verb: verb, name: id == "password" ? "Password" : "Email code", symbol: id == "password" ? "key" : "envelope", twoLines: twoLines)
+                WayLabel(verb: verb, name: name, symbol: id == "password" ? "key" : "envelope", twoLines: twoLines, nameOnly: nameOnly)
             }
-            .buttonStyle(.bordered)
-            .tint(flow.passkeyPane == nil && flow.way == mine ? options.tint : .secondary)
+            .buttonStyle(SoftStyle(kind: on ? .chosen : .raised))
+            .accessibilityLabel("\(verb) \(name)")
+            .accessibilityAddTraits(on ? .isSelected : [])
         case "passkey":
-            Button { pickPasskey() } label: { WayLabel(verb: verb, name: "Passkey", symbol: "person.badge.key", twoLines: twoLines) }
-                .buttonStyle(.bordered).tint(flow.passkeyPane != nil ? options.tint : .secondary)
+            let on = flow.passkeyPane != nil
+            Button { pickPasskey() } label: { WayLabel(verb: verb, name: "Passkey", symbol: "person.badge.key", twoLines: twoLines, nameOnly: nameOnly) }
+                .buttonStyle(SoftStyle(kind: on ? .chosen : .raised))
+                .accessibilityLabel("\(verb) Passkey")
+                .accessibilityAddTraits(on ? .isSelected : [])
                 .disabled(flow.passkeyPane == .asking)
         default:
             Button { act { await signWith(id) } } label: { WayLabel(verb: verb, name: id.capitalized, logo: id, twoLines: twoLines) }
-                .buttonStyle(.bordered).tint(.secondary)
+                .buttonStyle(SoftStyle())
+                .accessibilityLabel("\(verb) \(id.capitalized)")
         }
     }
 
@@ -288,7 +337,7 @@ public struct LoginView: View {
             VStack(spacing: 8) {
                 switch pane {
                 case .asking:
-                    Text("Your device asks for your passkey.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Your device asks for your passkey.").font(.footnote).foregroundStyle(Look.soft)
                 case .ended(let say):
                     Note(text: say)
                     Primary(title: "Try again") { pickPasskey() }
@@ -306,7 +355,7 @@ public struct LoginView: View {
             if flow.way == .password {
                 PasswordField(label: "Password", text: $password, new: up, hints: flow.hints, note: note("password"))
             } else {
-                Text("We email you a link and a code.\nNo password needed.").font(.footnote).foregroundStyle(.secondary)
+                Text("We email you a link and a code.\nNo password needed.").font(.footnote).foregroundStyle(Look.soft)
             }
             loose
             if flow.warnings.isEmpty {

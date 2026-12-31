@@ -24,6 +24,53 @@ public struct WebApp: Sendable, Identifiable {
     }
 }
 
+/// A part of the account's card, under its heading, with a line above it.
+private struct Part<Content: View>: View {
+    var title: String?
+    var first: Bool
+    var content: Content
+    init(_ title: String? = nil, first: Bool = false, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.first = first
+        self.content = content()
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !first { Divider().overlay(Look.line).padding(.vertical, 4) }
+            if let title { Text(title).font(.headline).accessibilityAddTraits(.isHeader) }
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A name and what can be done with it, on one line.
+private struct Row<Content: View>: View {
+    var label: String
+    var content: Content
+    init(_ label: String, @ViewBuilder content: () -> Content) {
+        self.label = label
+        self.content = content()
+    }
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(label)
+            Spacer(minLength: 0)
+            content
+        }
+    }
+}
+
+private struct RowButton: View {
+    var title: String
+    var action: () -> Void
+    init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+    var body: some View { Button(title, action: action).buttonStyle(SoftStyle(kind: .low, small: true)) }
+}
+
 public struct AccountView: View {
     private let options: LoginOptions
     private let webApps: [WebApp]
@@ -64,19 +111,32 @@ public struct AccountView: View {
     }
 
     public var body: some View {
-        Form {
-            if let closed = model.closedUntil {
-                Text("Your account is closed. It will be deleted on \(closed.formatted(date: .long, time: .omitted)). Sign in before then to keep it.")
-            } else if model.proof != nil {
-                proofSection
-            } else if let account = model.account {
-                sections(account)
-            } else {
-                ProgressView()
-                if let refusal = model.refusal { Note(text: refusal.say) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if let closed = model.closedUntil {
+                    Text("Your account is closed. It will be deleted on \(closed.formatted(date: .long, time: .omitted)). Sign in before then to keep it.")
+                } else if model.proof != nil {
+                    proofSection
+                } else if let account = model.account {
+                    sections(account)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity)
+                    if let refusal = model.refusal { Note(text: refusal.say) }
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
+            .loginCard(radius: options.cornerRadius)
+            .frame(maxWidth: 520)
+            .padding()
+            .frame(maxWidth: .infinity)
         }
-        .formStyle(.grouped)
+        .scrollDismissesKeyboard(.interactively)
+        .loginPage(options)
+        #if os(iOS)
+        .toolbarBackground(Look.ground, for: .navigationBar)
+        .toolbarColorScheme(.light, for: .navigationBar)
+        #endif
         .alert("Secure my account?", isPresented: Binding(get: { securing != nil }, set: { if !$0 { securing = nil } }), presenting: securing) { shown in
             Button("Secure my account") { act { await model.secure(keeps: shown.keepsPassword) } }
             Button("Cancel", role: .cancel) {}
@@ -90,7 +150,6 @@ public struct AccountView: View {
             Text(AccountModel.closeSays)
         }
         .refreshable { await model.load() }
-        .tint(options.tint)
         .task {
             await model.load()
             name = model.account?.name ?? ""
@@ -102,7 +161,7 @@ public struct AccountView: View {
     }
 
     @ViewBuilder private var proofSection: some View {
-        Section("Confirm it’s you") {
+        Part("Confirm it’s you", first: true) {
             if let refusal = model.refusal, refusal.field == nil { Note(text: refusal.say) }
             if model.proofAsks == "second_step" {
                 CodeField(label: "Code from your authenticator app", text: $proofCode, note: model.refusal?.field == "code" ? model.refusal?.say : nil)
@@ -138,36 +197,36 @@ public struct AccountView: View {
         if let only = a.onlyWay { Text(only) }
         if let said = model.said ?? signedOut { Text(said) }
         if let refusal = model.refusal { Note(text: refusal.say) }
-        Section("Name") {
-            TextField("Name", text: $name)
-            Button("Save name") { act { await model.rename(name) } }
+        Part("Name", first: a.onlyWay == nil && model.said == nil && signedOut == nil && model.refusal == nil) {
+            NameField(text: $name)
+            Secondary(title: "Save name") { act { await model.rename(name) } }
         }
-        Section("Email") {
+        Part("Email") {
             Text(a.email ?? a.emailUnconfirmed ?? "No email address.")
             if a.emailUnconfirmed != nil {
                 Text("Confirm your email. Until you do, whoever owns that mailbox can take this account.").font(.footnote)
-                Button("Send the confirmation mail") { act { await model.confirmEmail() } }
+                Secondary(title: "Send the confirmation mail") { act { await model.confirmEmail() } }
             }
             EmailField(text: $email, hints: Hints(), note: model.warnings.first { $0.field == "email" }?.say)
-            Button(a.email == nil && a.emailUnconfirmed == nil ? "Add an email" : "Change email") {
+            Secondary(title: a.email == nil && a.emailUnconfirmed == nil ? "Add an email" : "Change email") {
                 act { await model.changeEmail(email, accept: model.warnings.isEmpty ? [] : ["doubtful_email"]) }
             }
             if model.awaiting != nil {
                 CodeField(text: $code)
-                Button(model.awaiting == .newEmail ? "Change email" : "Confirm email") { send { await model.enter(code: code) } }
+                Secondary(title: model.awaiting == .newEmail ? "Change email" : "Confirm email") { send { await model.enter(code: code) } }
             }
         }
-        Section("Password") {
+        Part("Password") {
             PasswordField(label: a.hasPassword ? "New password" : "Password", text: $password, new: true, note: model.warnings.first { $0.field == "password" }?.say)
-            Button(!model.warnings.isEmpty ? "Continue anyway" : a.hasPassword ? "Change password" : "Set password") {
+            Secondary(title: !model.warnings.isEmpty ? "Continue anyway" : a.hasPassword ? "Change password" : "Set password") {
                 send { await model.setPassword(password, accept: model.warnings.isEmpty ? [] : ["short_password", "common_password"]) }
             }
         }
-        Section("Passkeys") {
+        Part("Passkeys") {
             ForEach(a.passkeys) { key in
-                LabeledContent(key.label) { Button("Remove") { act { await model.removePasskey(key.id) } } }
+                Row(key.label) { RowButton("Remove") { act { await model.removePasskey(key.id) } } }
             }
-            Button("Add a passkey") {
+            Secondary(title: "Add a passkey") {
                 act {
                     guard let options = await model.passkeyOptions(), let made = await sheets.newPasskey(options) else { return }
                     await model.addPasskey(made, label: a.email ?? "Passkey")
@@ -176,29 +235,29 @@ public struct AccountView: View {
         }
         authenticatorSection(a)
         if !a.providers.isEmpty || !offered.isEmpty {
-            Section("Connected accounts") {
+            Part("Connected accounts") {
                 ForEach(a.providers, id: \.self) { provider in
-                    LabeledContent(provider.capitalized) { Button("Remove") { act { await model.removeProvider(provider) } } }
+                    Row(provider.capitalized) { RowButton("Remove") { act { await model.removeProvider(provider) } } }
                 }
                 ForEach(offered.filter { !a.providers.contains($0) }, id: \.self) { provider in
-                    Button("Connect \(provider.capitalized)") { act { await connect(provider) } }
+                    Secondary(title: "Connect \(provider.capitalized)") { act { await connect(provider) } }
                 }
             }
         }
-        Section("Where you’re signed in") {
+        Part("Where you’re signed in") {
             ForEach(a.devices) { device in
-                LabeledContent(device.label) {
-                    if device.current { Text("This device").foregroundStyle(.secondary) } else { Button("Sign out") { act { await model.endDevice(device.id) } } }
+                Row(device.label) {
+                    if device.current { Text("This device").foregroundStyle(Look.soft) } else { RowButton("Sign out") { act { await model.endDevice(device.id) } } }
                 }
             }
         }
-        Section("Recent activity") {
+        Part("Recent activity") {
             ForEach(Array(a.events.prefix(20).enumerated()), id: \.offset) { Text($0.element) }
         }
         if !webApps.isEmpty {
-            Section("Open on the web") {
+            Part("Open on the web") {
                 ForEach(webApps) { web in
-                    Button("Open \(web.title)") {
+                    Secondary(title: "Open \(web.title)") {
                         act {
                             // Works once, within a minute: the browser arrives signed in.
                             if case .done(let done) = await model.session.call("/api/web/pass", .object(["app": .string(web.app)])),
@@ -208,34 +267,38 @@ public struct AccountView: View {
                 }
             }
         }
-        Section {
-            Button("Sign out") { act { signedOut = await model.session.signOut() } }
-            Button("Sign out on all devices") { act { signedOut = await model.session.signOut(everywhere: true) } }
+        Part {
+            Secondary(title: "Sign out") { act { signedOut = await model.session.signOut() } }
+            Secondary(title: "Sign out on all devices") { act { signedOut = await model.session.signOut(everywhere: true) } }
         }
-        Section("Safety") {
+        Part("Safety") {
             if let changed = a.changedSays { Note(text: changed) }
-            Button("Secure my account") { securing = a }
-            Button("Close account", role: .destructive) { closing = true }
+            Secondary(title: "Secure my account") { securing = a }
+            Secondary(title: "Close account", destructive: true) { closing = true }
         }
     }
 
     @ViewBuilder private func authenticatorSection(_ a: AccountInfo) -> some View {
-        Section("Authenticator app") {
+        Part("Authenticator app") {
             if let setup = model.authenticator {
                 Text("Scan this with your app, or copy the key.")
-                if let picture = qr(setup.uri) { Image(decorative: picture, scale: 1).interpolation(.none).resizable().frame(width: 200, height: 200) }
+                if let picture = qr(setup.uri) {
+                    // White around the code, so that it scans.
+                    Image(decorative: picture, scale: 1).interpolation(.none).resizable().frame(width: 200, height: 200)
+                        .padding(12).background(Color.white, in: RoundedRectangle(cornerRadius: 16)).frame(maxWidth: .infinity)
+                }
                 Text(setup.secret).font(.body.monospaced()).textSelection(.enabled)
-                Button("Open in authenticator app") { if let url = URL(string: setup.uri) { openURL(url) } }
+                Secondary(title: "Open in authenticator app") { if let url = URL(string: setup.uri) { openURL(url) } }
                 CodeField(label: "Code from the app", text: $code)
-                Button("Turn on") { send { await model.confirmAuthenticator(code) } }
+                Secondary(title: "Turn on") { send { await model.confirmAuthenticator(code) } }
             } else if a.authenticatorOn {
                 Text(a.secondStep ? "On. A sign-in with your password also asks for its code." : "On. It gets you back in if you lose the other ways.")
-                Button(a.secondStep ? "Turn the second step off" : "Turn the second step on") { act { await model.secondStep(!a.secondStep) } }
-                Button("Set the app up again") { act { await model.startAuthenticator() } }
-                Button("Remove the app") { act { await model.removeAuthenticator() } }
+                Secondary(title: a.secondStep ? "Turn the second step off" : "Turn the second step on") { act { await model.secondStep(!a.secondStep) } }
+                Secondary(title: "Set the app up again") { act { await model.startAuthenticator() } }
+                Secondary(title: "Remove the app") { act { await model.removeAuthenticator() } }
             } else {
                 Text("A way back if you lose your mailbox or password.")
-                Button("Set up authenticator app") { act { await model.startAuthenticator() } }
+                Secondary(title: "Set up authenticator app") { act { await model.startAuthenticator() } }
             }
         }
     }

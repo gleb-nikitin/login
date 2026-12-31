@@ -10,7 +10,7 @@ edit it. iOS 17 and macOS 14 or later, Swift 6. No third-party library. Apache-2
 |---|---|
 | `Sources/LoginKit` (calls, tokens, the form's steps, the account) | tested against a running login and against every case of the contract, on Linux and on a Mac (GitHub's runner). Compiled for iPhone, never run on one. |
 | `KeychainStore` in `Sources/LoginKit/Store.swift` | compiles. **Never run.** |
-| `Sources/LoginUI` (the screens, the system sheets, the logos) and the sample, `../example/apple/App.swift` | compile for iPhone and Mac. **Never run:** nobody has seen these screens. The narrow layout of `LoginView.swift` (form first, the other ways below it) and the passkey's pane were changed since and have not been compiled. |
+| `Sources/LoginUI` (the screens, the system sheets, the logos) and the sample, `../example/apple/App.swift` | compile for iPhone and Mac. **Never run:** nobody has seen these screens. The narrow layout of `LoginView.swift` (form first, the other ways below it) and the passkey's pane were changed since and have not been compiled. Neither has the whole new look (`Theme.swift`, `Fields.swift`, `LoginView.swift`, `AccountView.swift`): the Swift compiler has parsed these files but never type-checked them against SwiftUI, and nobody has seen them, at large text sizes or with VoiceOver either. |
 
 So: build it, run it, and try every way in on a device before you ship. Please send back what you had to change.
 
@@ -57,7 +57,9 @@ Your API gets `Authorization: Bearer <token>` and asks the login who it is (`log
 `/api/who` from another server). Keep `session` one for the whole app: a refresh token works once, and `LoginSession`
 makes one refresh at a time.
 
-**The look** is `LoginOptions`, in your own code: tint, corner radius, one line per way, the return address. Do not edit
+**The look** is that of the web pages: soft raised and pressed shapes on a pale sage surface, a coral main button. It is
+light only, so the screens ask for the light scheme while they show. `LoginOptions`, in your own code, holds the tint
+(yours also colours the main button), the cards' corner radius, one line per way and the return address. Do not edit
 this folder.
 
 **Passkeys, Sign in with Apple, mailed links.** Add the capabilities Associated Domains (`webcredentials:company.com`,

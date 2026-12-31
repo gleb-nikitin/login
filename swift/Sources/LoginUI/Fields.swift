@@ -13,9 +13,44 @@ struct Note: View {
             else { Text(text ?? " ") }
         }
         .font(.footnote)
-        .foregroundStyle(.red)
+        .foregroundStyle(Look.alarm)
         .lineLimit(2)
         .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+    }
+}
+
+/// A field is pressed into the surface; its edge turns to the alarm colour with a warning, to the tint with the cursor.
+private struct FieldShape: ViewModifier {
+    var warned: Bool
+    var focused: Bool
+    var trailing: CGFloat = 20
+    @Environment(\.loginOptions) private var options
+
+    func body(content: Content) -> some View {
+        content
+            .textFieldStyle(.plain)
+            .padding(.leading, 20)
+            .padding(.trailing, trailing)
+            .padding(.vertical, 5)
+            .frame(minHeight: Look.tall)
+            .pressedIn(Look.pill, fill: Look.field)
+            .overlay(Look.pill.strokeBorder(warned ? Look.alarm : focused ? options.tint : Look.edge, lineWidth: focused ? 2 : 1))
+            .contentShape(Look.pill)
+    }
+}
+
+/// The words inside an empty field, dark enough to read on it.
+private func inside(_ label: String) -> Text { Text(label).foregroundColor(Look.soft) }
+
+/// The account's name.
+struct NameField: View {
+    @Binding var text: String
+    @FocusState private var focused: Bool
+    var body: some View {
+        TextField("Name", text: $text, prompt: inside("Name"))
+            .focused($focused)
+            .modifier(FieldShape(warned: false, focused: focused))
+            .onTapGesture { focused = true }
     }
 }
 
@@ -34,15 +69,16 @@ struct EmailField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            TextField("Email", text: $text)
+            TextField("Email", text: $text, prompt: inside("Email"))
                 .textContentType(.username)
                 .autocorrectionDisabled()
                 #if os(iOS)
                 .keyboardType(.emailAddress)
                 .textInputAutocapitalization(.never)
                 #endif
-                .textFieldStyle(.roundedBorder)
                 .focused($focused)
+                .modifier(FieldShape(warned: note != nil || hint != nil, focused: focused))
+                .onTapGesture { focused = true }
                 .onChange(of: focused) { if !focused { hint = hints.email(text) } }
                 .onChange(of: text) { hint = nil }
             Note(text: note ?? hint?.say, use: hint?.use.map { fix in { text = fix } })
@@ -58,6 +94,7 @@ struct PasswordField: View {
     var hints = Hints()
     var note: String?
     @State private var shown = true
+    @FocusState private var focused: Bool
 
     init(label: String, text: Binding<String>, new: Bool = false, hints: Hints = Hints(), note: String? = nil) {
         self.label = label
@@ -68,24 +105,38 @@ struct PasswordField: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        let said = note ?? (new ? hints.password(text)?.say : nil)
+        return VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Group {
-                    if shown { TextField(label, text: $text) } else { SecureField(label, text: $text) }
+                    if shown { TextField(label, text: $text, prompt: inside(label)) } else { SecureField(label, text: $text, prompt: inside(label)) }
                 }
                 .textContentType(new ? .newPassword : .password)
                 .autocorrectionDisabled()
+                .focused($focused)
                 #if os(iOS)
                 .textInputAutocapitalization(.never)
                 #endif
                 Button { shown.toggle() } label: { Image(systemName: shown ? "eye.slash" : "eye") }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(EyeStyle())
                     .help(shown ? "Hide password" : "Show password")
                     .accessibilityLabel(shown ? "Hide password" : "Show password")
             }
-            .textFieldStyle(.roundedBorder)
-            Note(text: note ?? (new ? hints.password(text)?.say : nil))
+            .modifier(FieldShape(warned: said != nil, focused: focused, trailing: 5))
+            .onTapGesture { focused = true }
+            Note(text: said)
         }
+    }
+}
+
+/// The eye: a small round raised button inside the field.
+private struct EyeStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(Look.soft)
+            .frame(width: 40, height: 40)
+            .raised(Circle(), fill: configuration.isPressed ? Look.field : Look.surface, depth: 0.4)
+            .contentShape(Circle())
     }
 }
 
@@ -93,15 +144,18 @@ struct CodeField: View {
     var label = "Code"
     @Binding var text: String
     var note: String?
+    @FocusState private var focused: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            TextField(label, text: $text)
+            TextField(label, text: $text, prompt: inside(label))
                 .textContentType(.oneTimeCode)
                 #if os(iOS)
                 .keyboardType(.numberPad)
                 #endif
-                .textFieldStyle(.roundedBorder)
                 .font(.title2.monospacedDigit())
+                .focused($focused)
+                .modifier(FieldShape(warned: note != nil, focused: focused))
+                .onTapGesture { focused = true }
             Note(text: note)
         }
     }
@@ -113,8 +167,7 @@ struct Primary: View {
     var action: () -> Void
     var body: some View {
         Button(action: action) { Text(title).frame(maxWidth: .infinity) }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
+            .buttonStyle(SoftStyle(kind: .main))
             .keyboardShortcut(.defaultAction)
             .disabled(busy)
     }
@@ -122,9 +175,14 @@ struct Primary: View {
 
 struct Secondary: View {
     var title: String
+    /// What cannot be taken back is written in the alarm colour.
+    var destructive = false
     var action: () -> Void
     var body: some View {
-        Button(action: action) { Text(title).frame(maxWidth: .infinity) }.buttonStyle(.bordered).controlSize(.large)
+        Button(role: destructive ? .destructive : nil, action: action) {
+            Text(title).foregroundStyle(destructive ? Look.alarm : Look.ink).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(SoftStyle())
     }
 }
 
@@ -133,7 +191,9 @@ struct BackButton: View {
     var to: String
     var action: () -> Void
     var body: some View {
-        Button(action: action) { Label("Back to \(to)", systemImage: "chevron.left") }.buttonStyle(.borderless).frame(maxWidth: .infinity, alignment: .leading)
+        Button(action: action) { Label("Back to \(to)", systemImage: "chevron.left") }
+            .buttonStyle(SoftStyle(kind: .low, small: true))
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -144,16 +204,21 @@ struct WayLabel: View {
     var logo: String?
     var symbol: String?
     var twoLines: Bool
+    /// The login's own ways below the form of a narrow screen; the button still tells a screen reader the whole phrase.
+    var nameOnly = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            if let logo { Image(logo, bundle: .module).resizable().scaledToFit().frame(width: 18, height: 18) }
-            else if let symbol { Image(systemName: symbol).frame(width: 18) }
-            if twoLines {
+        HStack(spacing: 10) {
+            if let logo { Image(logo, bundle: .module).renderingMode(.original).resizable().scaledToFit().frame(width: 20, height: 20) }
+            else if let symbol { Image(systemName: symbol).frame(width: 20) }
+            if nameOnly {
+                Text(name).lineLimit(1).minimumScaleFactor(0.8)
+            } else if twoLines {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(verb).font(.caption2)
                     Text(name)
                 }
+                .multilineTextAlignment(.leading)
             } else {
                 Text("\(verb) \(name)").lineLimit(1).minimumScaleFactor(0.8)
             }
