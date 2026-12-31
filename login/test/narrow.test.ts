@@ -32,9 +32,11 @@ describe.skipIf(!chromium)("a screen 320 wide", () => {
       return new Set([...range.getClientRects()].filter((r) => r.width > 1).map((r) => Math.round(r.bottom / 8))).size; })`);
     for (const side of ["sign-in", "sign-up"]) {
       await b.go(`${at}/${side}`);
-      const ways = await lines(".ways .button > span");
-      // Sign-up offers no passkey.
-      expect(ways, `the ways on ${side}`).toEqual(side === "sign-in" ? [1, 1, 1] : [1, 1]);
+      // Sign-up offers no passkey. Password, chosen at first, has its form on top and no button: no line.
+      const passkey = side === "sign-in" ? [1] : [];
+      expect(await lines(".ways .button > span"), `the ways on ${side}`).toEqual([0, 1, ...passkey]);
+      await b.run(`document.querySelector(".ways input[value=link]").click()`);
+      expect(await lines(".ways .button > span"), `the ways on ${side} with the link chosen`).toEqual([1, 1, ...passkey]);
       expect(await lines(".switch .button")).toEqual([1, 1]);
     }
     const said = [
