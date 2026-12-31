@@ -56,12 +56,11 @@ a { color: var(--accent); }
 .kept .usual, .kept.stale .anyway { display: none; }
 .kept.stale .usual { display: contents; }
 
-/* One control with two sides: a pressed-in track, and a raised knob on the side that is chosen. Large and bold, so white reads on the colour. */
+/* One control with two sides: the side you are on is pushed down into the track, the other stands raised, ready to press. */
 .switch { display: flex; gap: .375rem; padding: .3125rem; background: var(--field); border: 1px solid var(--edge); border-radius: var(--round); box-shadow: var(--pressed); }
-.switch .button { flex: 1; border-color: transparent; background: transparent; box-shadow: none; }
-.switch .button:hover { background: var(--surface); }
-.switch .button.selected { border-color: var(--fill-deep); background: linear-gradient(var(--fill), var(--fill-deep)); color: #fff; font-size: 1.2rem; font-weight: 700;
-  box-shadow: 0 4px 10px rgb(217 74 35 / .38), inset 0 1px 0 rgb(255 255 255 / .35); }
+.switch .button { flex: 1; box-shadow: var(--low); }
+.switch .button.selected { border-color: rgb(169 48 15 / .4); background: var(--tint); color: var(--accent); font-size: 1.1rem; font-weight: 700;
+  box-shadow: inset 3px 5px 9px rgb(150 60 30 / .34), inset -2px -3px 6px rgb(255 255 255 / .7); }
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 /* The list of ways: one height, one alignment, the mark then the name. */
 .ways { display: flex; flex-direction: column; gap: var(--gap); }
