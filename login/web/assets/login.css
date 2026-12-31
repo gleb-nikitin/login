@@ -1,7 +1,7 @@
 /* The whole look of the login's pages, plain on purpose: give it your own. Colours and sizes are the values at the top. */
 :root {
   color-scheme: light;
-  --ink: #1f2430; --soft: #596070; --ground: #f1f2f4; --surface: #fff; --line: #d9dce2; --edge: #8b93a3;
+  --ink: #1f2430; --soft: #596070; --ground: #dadde3; --panel: #e8eaef; --surface: #fff; --line: #c6cad3; --edge: #8b93a3;
   --accent: #2557c7; --tint: #e9effc; --alarm: #a32318;
   --gap: .75rem; --round: 6px; --tall: 2.75rem;
 }
@@ -16,7 +16,7 @@ a { color: var(--accent); }
 .wrap { display: flex; flex-direction: column; gap: 1rem; width: 100%; margin: 0 auto; padding: 1rem; overflow-wrap: anywhere; }
 .wrap.narrow { max-width: 26rem; }
 .wrap.wide { max-width: 40rem; }
-.card { display: flex; flex-direction: column; gap: var(--gap); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 1.25rem; }
+.card { display: flex; flex-direction: column; gap: var(--gap); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1.25rem; }
 .card h1 { text-align: center; }
 .card form, .fieldbox, .chosen, .stack, .help { display: flex; flex-direction: column; gap: var(--gap); margin: 0; }
 .fieldbox { gap: .25rem; }
@@ -44,8 +44,11 @@ a { color: var(--accent); }
 .kept .usual, .kept.stale .anyway { display: none; }
 .kept.stale .usual { display: contents; }
 
-.switch { display: flex; gap: .5rem; }
-.switch .button { flex: 1; }
+/* One control with two sides: a track, and the side that is chosen raised on it. */
+.switch { display: flex; gap: .25rem; padding: .25rem; background: var(--line); border-radius: 10px; }
+.switch .button { flex: 1; border-color: transparent; background: transparent; }
+.switch .button:hover { background: var(--panel); }
+.switch .button.selected { background: var(--surface); color: var(--accent); font-weight: 600; box-shadow: 0 1px 3px rgb(0 0 0 / .25); }
 .wrap > .switch { margin-bottom: -.5rem; }
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 /* The list of ways: one height, one alignment, the mark then the name. */
@@ -111,7 +114,7 @@ th:first-child, td:first-child { padding-left: 0; }
 /* A phone. The keyboard rises from below: the form stands at the top in a card of its own, the other ways under it. */
 @media (max-width: 639px) {
   .wrap.entry > .card, .entry .picker { display: contents; }
-  .entry .chosen, .entry .ways { margin: 0; padding: 1.25rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+  .entry .chosen, .entry .ways { margin: 0; padding: 1.25rem; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
   /* (and what is said under it) */
   .entry .chosen, .entry .also { order: 1; }
   .entry .help { order: 2; }
