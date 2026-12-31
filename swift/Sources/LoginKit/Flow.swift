@@ -102,6 +102,12 @@ public enum Step: Sendable, Equatable {
         return ways.filter { !hidden.contains($0.id) && (apple || ($0.id != "google" && $0.id != "facebook")) && !(side == .signUp && $0.id == "passkey") }
     }
 
+    /// The buttons a screen draws. On a narrow screen the form stands above them, so while it shows the password
+    /// there is no button for the password.
+    public func listedWays(narrow: Bool) -> [Way] {
+        shownWays.filter { !(narrow && way == .password && $0.id == "password") }
+    }
+
     /// Gives up the sign-in under way, such as on "Back".
     public func reset() {
         session.wait(nil)

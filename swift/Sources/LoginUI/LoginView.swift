@@ -22,6 +22,8 @@ public struct LoginView: View {
     @State private var password = ""
     @State private var code = ""
     @State private var forgot = false
+    /// Counts presses on a way below the form of a narrow screen, to bring the form back into view.
+    @State private var toForm = 0
     private let sheets = Authorization()
     private let browser = BrowserRound()
     #if os(iOS)
@@ -43,21 +45,26 @@ public struct LoginView: View {
     private var verb: String { up ? "Sign up with" : "Sign in with" }
 
     public var body: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                if flow.showsSides && !forgot { sides }
+        ScrollViewReader { scroll in
+            ScrollView {
                 VStack(spacing: 12) {
-                    if let notice = flow.notice { Text(notice).font(.callout) }
-                    screen
+                    if flow.showsSides && !forgot { sides }
+                    card {
+                        if let notice = flow.notice { Text(notice).font(.callout) }
+                        screen
+                    }
+                    if flow.step == .form && !forgot && !up { Button("Forgot password?") { forgot = true; flow.reset() }.buttonStyle(.borderless) }
+                    // A narrow screen has the other ways below, clear of the form and of the keyboard.
+                    if !wide && flow.step == .form && !forgot && !flow.listedWays(narrow: true).isEmpty {
+                        card { list(twoLines: false) }
+                    }
                 }
-                .padding(20)
-                .background(.background, in: RoundedRectangle(cornerRadius: options.cornerRadius))
-                .overlay(RoundedRectangle(cornerRadius: options.cornerRadius).strokeBorder(.separator))
-                if flow.step == .form && !forgot && !up { Button("Forgot password?") { forgot = true; flow.reset() }.buttonStyle(.borderless) }
+                .id("top")
+                .frame(maxWidth: wide ? 620 : 400)
+                .padding()
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: wide ? 620 : 400)
-            .padding()
-            .frame(maxWidth: .infinity)
+            .onChange(of: toForm) { withAnimation { scroll.scrollTo("top", anchor: .top) } }
         }
         .tint(options.tint)
         .task { await flow.open(.signIn) }
@@ -70,6 +77,13 @@ public struct LoginView: View {
             if flow.step != .form { forgot = false }
             if flow.step == .signedIn { onSignedIn() }
         }
+    }
+
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(spacing: 12, content: content)
+            .padding(20)
+            .background(.background, in: RoundedRectangle(cornerRadius: options.cornerRadius))
+            .overlay(RoundedRectangle(cornerRadius: options.cornerRadius).strokeBorder(.separator))
     }
 
     private var sides: some View {
@@ -232,13 +246,12 @@ public struct LoginView: View {
                 chosen.padding(.horizontal, 16)
             }
         } else {
-            list(twoLines: false)
             chosen
         }
     }
 
     private func list(twoLines: Bool) -> some View {
-        let ways = flow.shownWays
+        let ways = flow.listedWays(narrow: !wide)
         return VStack(spacing: 6) {
             ForEach(Array(ways.enumerated()), id: \.element.id) { index, way in
                 if index > 0 && ways[index - 1].group != way.group { Spacer().frame(height: 10) }
@@ -251,7 +264,11 @@ public struct LoginView: View {
         switch id {
         case "password", "mail":
             let mine: WayIn = id == "password" ? .password : .mail
-            Button { flow.way = mine; model.objectWillChange.send() } label: {
+            Button {
+                flow.way = mine
+                model.objectWillChange.send()
+                if !wide { toForm += 1 }
+            } label: {
                 WayLabel(verb: verb, name: id == "password" ? "Password" : "Email code", symbol: id == "password" ? "key" : "envelope", twoLines: twoLines)
             }
             .buttonStyle(.bordered)
