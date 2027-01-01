@@ -609,6 +609,25 @@ export async function signUp(
 }
 
 /**
+ * What a sign-up form asks when a field is left (R-IN-4), one field at a time: whether the address is taken, or what a
+ * password would be warned of. It starts and keeps nothing.
+ */
+export async function signUpCheck(core: Core, caller: Caller, body: { email?: string; password?: string }): Promise<Answer> {
+  if (body.email !== undefined && canReceive(body.email) && !tooLong(body.email)) {
+    if (!(await signUpOpen(core, body.email))) return refusal("closed_signup");
+    // It says whether the address has an account, so it is counted as a sign-up attempt is (R-LIM-5).
+    const slow = core.limits.newAccount(from(core, caller, undefined));
+    if (slow) return limited(slow);
+    if (accounts.byEmail(core.db, body.email)) return refusal("taken", "email");
+  }
+  if (body.password && passwords.fits(body.password)) {
+    const found = warnings(undefined, body.password);
+    if (found.length) return { ask: "accept", warnings: found };
+  }
+  return { done: {} };
+}
+
+/**
  * Marks the device of a confirmation that a server asked for: no screen waits for its code, so its link is also finished
  * by its user's own sign-in, wherever it is opened (R-MAIL-2).
  */

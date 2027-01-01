@@ -129,7 +129,7 @@ public struct LoginView: View {
 
     /// The sentence under a field, or the one that belongs to no field.
     private func note(_ field: String) -> String? {
-        flow.warnings.first { $0.field == field }?.say ?? (flow.refusal?.field == field ? flow.refusal?.say : nil)
+        flow.warnings.first { $0.field == field }?.say ?? (flow.refusal?.field == field ? flow.refusal?.say : flow.early(field))
     }
     @ViewBuilder private var loose: some View {
         if let refusal = flow.refusal, refusal.field == nil { Note(text: refusal.say) }
@@ -381,9 +381,13 @@ public struct LoginView: View {
 
     private var fields: some View {
         VStack(spacing: 8) {
-            EmailField(text: $email, hints: flow.hints, note: note("email"))
+            // A taken address has one press to sign in, which keeps what was typed.
+            EmailField(text: $email, hints: flow.hints, note: note("email"),
+                       signIn: flow.addressTaken ? { act { await flow.open(.signIn) } } : nil,
+                       left: { typed in act { await flow.leave("email", typed) } })
             if flow.way == .password {
-                PasswordField(label: "Password", text: $password, new: up, hints: flow.hints, note: note("password"))
+                PasswordField(label: "Password", text: $password, new: up, hints: flow.hints, note: note("password"),
+                              left: { typed in act { await flow.leave("password", typed) } })
             } else {
                 Text("We email you a link and a code.\nNo password needed.").font(.footnote).foregroundStyle(Look.soft)
             }

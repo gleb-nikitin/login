@@ -290,7 +290,7 @@ Your app must leave these to the login: `handle` answers them before your own ro
 
 On your app's address (the host's, and every web app's server with the kit), the pages:
 
-`/sign-in` `/sign-up` `/create-account` `/forgot` `/check-mail` `/code` `/resend` `/waiting` `/continue` `/create` `/whose`
+`/sign-in` `/sign-up` `/sign-up/check` `/create-account` `/forgot` `/check-mail` `/code` `/resend` `/waiting` `/continue` `/create` `/whose`
 `/earlier` `/provider-return` `/add-email` `/new-password` `/mail-link` `/account` `/account/profile`
 `/account/ways` `/account/devices` `/account/security` `/account/name` `/account/confirm`
 `/account/confirm/code` `/account/password` `/account/devices/end` `/account/email` `/account/email/code` `/account/provider`
@@ -303,7 +303,7 @@ name apps for them, and the paths of the `https` return addresses of your apps.
 
 The calls, on every host name your server gets (the rest of `/api/` stays yours):
 
-`/api/ways` `/api/sign-up` `/api/sign-in/password` `/api/sign-in/code` `/api/code` `/api/link` `/api/sign-in/check`
+`/api/ways` `/api/sign-up` `/api/sign-up/check` `/api/sign-in/password` `/api/sign-in/code` `/api/code` `/api/link` `/api/sign-in/check`
 `/api/sign-in/create`
 `/api/sign-in/whose` `/api/sign-in/second-step` `/api/sign-in/keep` `/api/sign-in/new-password` `/api/sign-in/email`
 `/api/passkey/options` `/api/passkey/verify` `/api/provider/start` `/api/provider/token` `/api/provider/answer`
@@ -424,6 +424,16 @@ On a third host that your server does serve, the exact path `/mail-link` answers
 `/phone/mail-link`. In the app, add your domain as an associated domain
 (`webcredentials:company.com`, `applinks:…`) or in its asset statements. An Android app shows a passkey only once named so.
 Not yet tried on a phone.
+
+## Sign-up in your own form
+
+Say every problem before "Create account" is pressed, and keep what was typed after any answer to it. When the email
+field is left, call `/api/sign-up/check` with `{ email }`: `{ no: "taken" }` is shown under the field with a button to the
+sign-in form that keeps the address. When the new password field is left, call it with `{ password }`: `ask: "accept"`
+gives the warning for under that field; "Create account" stays, and asks "Continue anyway" as ever. One field a call.
+An address counts as a sign-up attempt does (30 from one network in 15 minutes). At `limit`, `unreachable` or any other
+answer say nothing: the press decides. Drop the words once the field is changed. `hints` of `/api/ways` still serve while
+the user types. A web app's server sends the user's address with it, as with the other calls.
 
 ## "Check your mail" in an installed app's own forms
 

@@ -55,6 +55,10 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
     /// A sentence to show once, such as after signing in.
     public private(set) var notice: String?
     public private(set) var busy = false { didSet { changed() } }
+    /// What the login said of a field that was left on the sign-up form (R-IN-4). It changes no button.
+    private var left: [String: (say: String, taken: Bool)] = [:]
+    /// The count of `edits` each field was last asked about at, so that the same text is not asked about twice.
+    private var askedAt: [String: Int] = [:]
     /// Ways left out on this app: "password", "mail", "passkey", "google", "apple", "facebook" (`shownIds`). It hides what
     /// the user can pick; a step the login itself asks for, such as a mailed code to confirm an address, still comes.
     public var hidden: Set<String> = [] { didSet { settle(); changed() } }
@@ -93,7 +97,37 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
     public var showsSides: Bool { step == .form || step == .closed }
     /// A warning waits for "Continue anyway", which sends the same password again. Otherwise the form's fields that hold
     /// a password or a code are emptied after every press (R-APP-6).
-    public var holdsPassword: Bool { !warnings.isEmpty }
+    public var holdsPassword: Bool { !warnings.isEmpty || (side == .signUp && step == .form && refusal != nil) }
+
+    /// The sentence for under a field of the sign-up form, from when it was left.
+    public func early(_ field: String) -> String? { side == .signUp && step == .form ? left[field]?.say : nil }
+
+    /// The address on the sign-up form already has an account: the screen offers "Sign in" under it.
+    public var addressTaken: Bool {
+        side == .signUp && step == .form && (left["email"]?.taken == true || (refusal?.code == "taken" && refusal?.field == "email"))
+    }
+
+    /// A field of the sign-up form lost the cursor: the login is asked what "Create account" would say of it. Nothing on
+    /// the screen waits for it, and no answer, or a limit, says nothing.
+    public func leave(_ field: String, _ text: String) async {
+        let value = field == "email" ? text.trimmingCharacters(in: .whitespaces) : text
+        let edit = edits[field, default: 0]
+        guard side == .signUp, step == .form, !value.isEmpty, field != "password" || way == .password, askedAt[field] != edit else { return }
+        askedAt[field] = edit
+        let asked = turn
+        let answer = await session.client.call("/api/sign-up/check", .object([field: .string(value)]))
+        // The field or the screen has moved on since.
+        guard asked == turn, edit == edits[field, default: 0] else { return }
+        switch answer {
+        case .no(let no) where no.code == "taken" || no.code == "closed_signup": left[field] = (no.say, no.code == "taken")
+        case .ask("accept", let body):
+            guard let say = body["warnings"].list.first?["say"].text else { return }
+            left[field] = (say, false)
+        case .no: askedAt[field] = nil; return
+        default: return
+        }
+        changed()
+    }
 
     public func open(_ side: Side) async {
         self.side = side
@@ -189,7 +223,8 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
 
     /// Also for "Choose another".
     public func drop(_ field: String) {
-        let had = warnings.contains { $0.field == field } || refusal?.field == field
+        let had = warnings.contains { $0.field == field } || refusal?.field == field || left[field] != nil
+        left[field] = nil
         accept.removeAll { $0.field == field }
         guard had else { return }
         warnings.removeAll { $0.field == field }
@@ -223,6 +258,8 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         purpose = nil
         refusal = nil
         warnings = []
+        left = [:]
+        askedAt = [:]
         passkeyPane = nil
         step = .form
     }

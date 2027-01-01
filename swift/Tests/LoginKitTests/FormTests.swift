@@ -297,16 +297,53 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         #expect(flow.step == .form && flow.side == .signIn)
     }
 
-    @Test func thePasswordIsHeldOnlyWhileAWarningWaitsForContinueAnyway() async {
+    @Test func thePasswordIsHeldOnlyWhileTheSamePressCanBeTriedAgain() async {
         let login = Played()
         let flow = SignInFlow(session(login, MemoryStore()))
+        login.on("/api/ways", ["done": .object(["signUp": true, "ways": .array([])])])
         await flow.open(.signUp)
         login.on("/api/sign-up", ["ask": "accept", "warnings": .array([.object(["id": "short_password", "field": "password", "say": "Short."])])])
         await flow.submit(email: "rita@company.example", password: "123")
         #expect(flow.holdsPassword)
-        login.on("/api/sign-up", ["no": "limit", "say": "Too many."])
+        // Refused at sign-up, whatever for: nothing typed is lost.
+        login.on("/api/sign-up", ["no": "taken", "say": "This email has an account.", "field": "email"])
+        await flow.submit(email: "rita@company.example", password: "123")
+        #expect(flow.holdsPassword && flow.addressTaken)
+        await flow.open(.signIn)
+        #expect(!flow.addressTaken)
+        login.on("/api/sign-in/password", ["no": "wrong", "say": "Wrong email or password.", "field": "password"])
         await flow.submit(email: "rita@company.example", password: "123")
         #expect(!flow.holdsPassword)
+    }
+
+    @Test func aFieldThatIsLeftOnTheSignUpFormIsAskedAboutAndSaysItsWord() async {
+        let login = Played()
+        let flow = SignInFlow(session(login, MemoryStore()))
+        login.on("/api/ways", ["done": .object(["signUp": true, "ways": .array([])])])
+        await flow.open(.signIn)
+        await flow.leave("email", "rita@company.example")
+        #expect(login.calls("/api/sign-up/check").isEmpty)
+        await flow.open(.signUp)
+        login.on("/api/sign-up/check", ["no": "taken", "say": "This email has an account.", "field": "email"])
+        await flow.leave("email", " rita@company.example ")
+        #expect(flow.early("email") == "This email has an account." && flow.addressTaken)
+        #expect(login.calls("/api/sign-up/check").last?.body["email"].text == "rita@company.example")
+        // The same text is not asked about twice.
+        await flow.leave("email", "rita@company.example")
+        #expect(login.calls("/api/sign-up/check").count == 1)
+        flow.edited("email", "rit@company.example")
+        #expect(flow.early("email") == nil && !flow.addressTaken)
+        login.on("/api/sign-up/check", ["ask": "accept", "warnings": .array([.object(["id": "common_password", "field": "password", "say": "Easy to guess."])])])
+        await flow.leave("password", "ltybcrj1992")
+        #expect(flow.early("password") == "Easy to guess." && flow.warnings.isEmpty)
+        // At a limit or offline nothing is said, and the field is asked about again.
+        flow.edited("password", "another")
+        login.on("/api/sign-up/check", ["no": "limit", "say": "Too many."])
+        await flow.leave("password", "another")
+        #expect(flow.early("password") == nil && flow.refusal == nil)
+        login.lose("/api/sign-up/check")
+        await flow.leave("password", "another")
+        #expect(flow.early("password") == nil && flow.refusal == nil)
     }
 
     @Test func aLostKeyStoreWriteDoesNotLoseTheWarningOfSignOutEverywhere() async {

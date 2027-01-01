@@ -7,9 +7,16 @@ import LoginKit
 struct Note: View {
     var text: String?
     var use: (() -> Void)? = nil
+    var signIn: (() -> Void)? = nil
     var body: some View {
         Group {
             if let use, let text { Button(text, action: use).buttonStyle(.borderless) }
+            else if let signIn, let text {
+                HStack(spacing: 6) {
+                    Text(text)
+                    Button("Sign in", action: signIn).buttonStyle(.borderless)
+                }
+            }
             else { Text(text ?? " ") }
         }
         .font(.footnote)
@@ -58,13 +65,17 @@ struct EmailField: View {
     @Binding var text: String
     var hints: Hints
     var note: String?
+    var signIn: (() -> Void)?
+    var left: ((String) -> Void)?
     @State private var hint: Hints.Hint?
     @FocusState private var focused: Bool
 
-    init(text: Binding<String>, hints: Hints, note: String? = nil) {
+    init(text: Binding<String>, hints: Hints, note: String? = nil, signIn: (() -> Void)? = nil, left: ((String) -> Void)? = nil) {
         _text = text
         self.hints = hints
         self.note = note
+        self.signIn = signIn
+        self.left = left
     }
 
     var body: some View {
@@ -79,9 +90,9 @@ struct EmailField: View {
                 .focused($focused)
                 .modifier(FieldShape(warned: note != nil || hint != nil, focused: focused))
                 .onTapGesture { focused = true }
-                .onChange(of: focused) { if !focused { hint = hints.email(text) } }
+                .onChange(of: focused) { if !focused { hint = hints.email(text); left?(text) } }
                 .onChange(of: text) { hint = nil }
-            Note(text: note ?? hint?.say, use: hint?.use.map { fix in { text = fix } })
+            Note(text: note ?? hint?.say, use: note == nil ? hint?.use.map { fix in { text = fix } } : nil, signIn: signIn)
         }
     }
 }
@@ -93,15 +104,18 @@ struct PasswordField: View {
     var new = false
     var hints = Hints()
     var note: String?
+    var left: ((String) -> Void)?
     @State private var shown = true
     @FocusState private var focused: Bool
 
-    init(label: String, text: Binding<String>, new: Bool = false, hints: Hints = Hints(), note: String? = nil) {
+    init(label: String, text: Binding<String>, new: Bool = false, hints: Hints = Hints(), note: String? = nil,
+         left: ((String) -> Void)? = nil) {
         self.label = label
         _text = text
         self.new = new
         self.hints = hints
         self.note = note
+        self.left = left
     }
 
     var body: some View {
@@ -126,6 +140,7 @@ struct PasswordField: View {
             .onTapGesture { focused = true }
             Note(text: said)
         }
+        .onChange(of: focused) { if !focused { left?(text) } }
     }
 }
 

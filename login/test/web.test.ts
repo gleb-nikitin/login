@@ -36,6 +36,26 @@ describe("in the host", () => {
     expect((await b.post(`${HOST}/sign-up`, { ...form, accept })).to).toBe("/check-mail");
   });
 
+  test("a field that is left on the sign-up form is answered before any submit, and the sign-in there keeps what was typed (R-IN-4)", async () => {
+    const w = await world(), b = browser(w.sites);
+    await b.post(`${HOST}/sign-up`, { way: "password", email: "rita@company.com", password: PASSWORD });
+    const c = browser(w.sites);
+    const ask = async (field: Record<string, string>) => JSON.parse((await c.post(`${HOST}/sign-up/check`, field, `${HOST}/sign-up`)).text);
+    expect(await ask({ email: "rita@company.com" })).toEqual({ say: "This email has an account.", signIn: true });
+    expect(await ask({ email: "new@company.com" })).toEqual({});
+    expect(await ask({ password: "ltybcrj1992" })).toEqual({ say: "Easy to guess." });
+    expect(await ask({ password: "quiet river by the old mill" })).toEqual({});
+    expect((await c.post(`${HOST}/sign-up/check`, { email: "a@company.com" }, `${HOST}/sign-up`, { origin: "https://elsewhere.example" })).status).toBe(403);
+    const refused = await c.post(`${HOST}/sign-up`, { way: "password", email: "rita@company.com", password: PASSWORD });
+    expect(refused.text).toContain(`value="${PASSWORD}"`);
+    expect(refused.text).toMatch(/This email has an account\. <button[^>]*name="carry"[^>]*formaction="\/sign-in"/);
+    const carried = await c.post(`${HOST}/sign-in`, { way: "password", email: "rita@company.com", password: PASSWORD, carry: "1" });
+    expect(carried.status).toBe(200);
+    expect(carried.text).toContain(`value="rita@company.com"`);
+    expect(carried.text).toContain(`value="${PASSWORD}"`);
+    expect(carried.text).toContain(`action="/sign-in"`);
+  });
+
   test("a form from another origin, without one, or without its token is refused (R-SEC-3)", async () => {
     const w = await world(), b = browser(w.sites);
     const form = { way: "password", email: "rita@company.com", password: PASSWORD };

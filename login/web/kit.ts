@@ -150,7 +150,7 @@ class Flood extends Error {
 }
 
 const PAGES = new Set([
-  "/sign-in", "/sign-up", "/create-account", "/forgot", "/check-mail", "/code", "/resend", "/waiting", "/continue", "/create", "/whose",
+  "/sign-in", "/sign-up", "/sign-up/check", "/create-account", "/forgot", "/check-mail", "/code", "/resend", "/waiting", "/continue", "/create", "/whose",
   "/earlier", "/provider-return", "/add-email", "/account/provider", "/new-password", "/mail-link", "/account", "/account/profile", "/account/ways", "/account/devices", "/account/security", "/account/name", "/account/confirm", "/account/confirm/code", "/account/password",
   "/account/devices/end", "/account/email", "/account/email/code", "/account/secure", "/account/close", "/account/move/stop", "/keep", "/account/authenticator", "/account/passkey", "/passkey", "/second-step", "/authenticator", "/prove", "/sign-out", "/operator", "/operator/user", "/operator/new", "/operator/statistics", "/operator/status", "/login-pass", "/login-join", "/login-trip", "/login-config",
 ]);
@@ -187,7 +187,7 @@ export function webPages(port: Port) {
 
   function failed(error: unknown, method: string, path: string): Response {
     // A script's post waits for JSON.
-    const script = method === "POST" && (path === "/login-pass" || path === "/login-trip" || path === "/mail-link");
+    const script = method === "POST" && (path === "/login-pass" || path === "/login-trip" || path === "/mail-link" || path === "/sign-up/check");
     const json = (say: string, status: number, more: Record<string, string> = {}) =>
       new Response(JSON.stringify({ say }), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...more } });
     if (error instanceof Flood) {
@@ -238,7 +238,7 @@ export function webPages(port: Port) {
     if (!get && (req.headers.get("origin") !== own || !jar[COOKIE.form] || !same(val("form"), jar[COOKIE.form]!))) {
       const say = "This request was refused. Reload the page and try again.";
       // A script's post waits for JSON.
-      if (["/login-pass", "/login-trip", "/mail-link", "/passkey"].includes(path)) return respond(JSON.stringify({ say }), 403, { "content-type": "application/json", "cache-control": "no-store" });
+      if (["/login-pass", "/login-trip", "/mail-link", "/passkey", "/sign-up/check"].includes(path)) return respond(JSON.stringify({ say }), 403, { "content-type": "application/json", "cache-control": "no-store" });
       const [href, where] = path === "/sign-up" || path === "/create-account" ? ["/sign-up", "sign up"]
         : path === "/forgot" || path === "/authenticator" ? ["/forgot", "forgot password"]
           : path.startsWith("/account") || path === "/sign-out" || path === "/prove" ? ["/account", "account"]
@@ -476,6 +476,17 @@ export function webPages(port: Port) {
       };
     };
 
+    // A field of the sign-up form was left: what the login already knows is said under it (R-IN-4). Where the login does
+    // not answer, or at a limit, nothing is said and the press of "Create account" decides.
+    if (path === "/sign-up/check") {
+      if (get) return go("/sign-up");
+      const email = val("email").trim(), password = val("password");
+      const answer = await call("/api/sign-up/check", email ? { email } : { password });
+      if ("ask" in answer) return json({ say: (answer.warnings as Warning[])[0]!.say });
+      const said = "no" in answer && (answer.no === "taken" || answer.no === "closed_signup") ? answer : undefined;
+      return json(said ? { say: said.say, signIn: said.no === "taken" } : {});
+    }
+
     if (path === "/sign-in" || path === "/sign-up" || path === "/create-account") {
       const up = path !== "/sign-in", show = up ? view.signUp : view.signIn;
       const next = safeNext(url.searchParams.get("next"));
@@ -506,6 +517,8 @@ export function webPages(port: Port) {
       }
       if (val("use")) return again({}, 200);
       if (val("choose")) return again({ password: "" }, 200);
+      // "Sign in" under a taken address on the sign-up form: the sign-in form with what was typed, and nothing tried yet.
+      if (val("carry")) return again({}, 200);
       if (!email) return again({ emailError: "Enter your email address." });
       // A page asked for with a mail that is out belongs to that address: another one does not inherit it.
       const after = safeNext(url.searchParams.get("next")) ?? (!step.signIn || step.email === email ? step.next : undefined);
@@ -526,7 +539,7 @@ export function webPages(port: Port) {
       if (warnings) return again({ warnings }, 200);
       const no = refusalOf(answer);
       return again({
-        ...(no?.field === "password" ? { passwordError: no.say, password: no.no === "wrong" ? "" : password } : { emailError: no?.say }),
+        ...(no?.field === "password" ? { passwordError: no.say, password: no.no === "wrong" ? "" : password } : { emailError: no?.say, taken: no?.no === "taken" }),
       }, no?.no === "limit" ? 429 : 422);
     }
 

@@ -30,6 +30,7 @@ type Call = { needs?: "key" | "session"; run: (a: Asks) => Answer | Promise<Answ
 const calls: Record<string, Call> = {
   "/api/ways": { run: ({ core, caller, body }) => signIn.ways(core, caller, body) },
   "/api/sign-up": { mails: true, run: ({ core, caller, body }) => signIn.signUp(core, caller, body) },
+  "/api/sign-up/check": { counts: true, run: ({ core, caller, body }) => signIn.signUpCheck(core, caller, body) },
   "/api/sign-in/password": { mails: true, run: ({ core, caller, body }) => signIn.password(core, caller, body) },
   "/api/sign-in/code": { mails: true, run: ({ core, caller, body }) => signIn.requestCode(core, caller, body) },
   "/api/code": { counts: true, run: ({ core, caller, body }) => signIn.submitCode(core, caller, body) },

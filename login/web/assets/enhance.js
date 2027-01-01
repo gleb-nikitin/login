@@ -89,6 +89,50 @@ hinted.then((hints) => {
   }
 });
 
+// On the sign-up form, leaving a field asks what "Create account" would say of it, and says it under the field. What is
+// typed stays as it is. No answer, no words.
+const signUp = document.querySelector('form[action^="/sign-up"]');
+if (signUp) {
+  const asked = new WeakMap();
+  /** "Sign in" under a taken address: the sign-in form, with what was typed. */
+  const carry = () => {
+    const go = document.createElement("button");
+    go.name = "carry";
+    go.value = "1";
+    go.formNoValidate = true;
+    go.formAction = signUp.getAttribute("action").replace("/sign-up", "/sign-in");
+    go.hidden = true;
+    signUp.append(go);
+    signUp.requestSubmit(go);
+    go.remove();
+  };
+  for (const input of signUp.querySelectorAll('input[data-email], input[data-hint]')) {
+    const name = input.name, note = document.getElementById(`${input.id}-note`);
+    const ask = async () => {
+      const value = name === "email" ? input.value.trim() : input.value;
+      if (!value || asked.get(input) === value || (name === "password" && signUp.dataset.way === "link")) return;
+      asked.set(input, value);
+      const answer = await fetch("/sign-up/check", { method: "POST", body: new URLSearchParams({ form: signUp.elements.form.value, [name]: value }) })
+        .then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      if (!answer) return asked.delete(input);
+      // The field has moved on since.
+      if ((name === "email" ? input.value.trim() : input.value) !== value || !answer.say) return;
+      note.textContent = answer.say;
+      if (!answer.signIn) return;
+      input.dataset.about = value;
+      const go = document.createElement("button");
+      go.type = "button";
+      go.className = "as-link";
+      go.textContent = "Sign in";
+      go.onclick = carry;
+      note.append(" ", go);
+    };
+    input.addEventListener("blur", ask);
+    // An address already there, as on the page that warns of the password, is asked about at once.
+    if (name === "email" && !note.textContent) ask();
+  }
+}
+
 // The same for a code or a name.
 for (const input of document.querySelectorAll("input[aria-invalid]:not([data-email]):not([data-hint])")) {
   input.addEventListener("input", () => {

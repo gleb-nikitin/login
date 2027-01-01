@@ -334,6 +334,87 @@
    ]
   },
   {
+   "id": "sign-up-check-taken",
+   "rules": [
+    "R-IN-3",
+    "R-IN-4"
+   ],
+   "name": "Leaving the email field of the sign-up form, a taken address is said at once.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-up/check",
+     "body": {
+      "email": "rita@example.com"
+     },
+     "answer": {
+      "no": "taken",
+      "say": "*",
+      "field": "email"
+     },
+     "form": {
+      "shows": "message",
+      "under": "email"
+     }
+    },
+    {
+     "call": "/api/sign-up/check",
+     "body": {
+      "email": "new@example.com"
+     },
+     "answer": {
+      "done": {}
+     }
+    }
+   ]
+  },
+  {
+   "id": "sign-up-check-password",
+   "rules": [
+    "R-IN-4"
+   ],
+   "name": "Leaving the password field, a rare common password outside the 1,000 gets its warning, and nothing is kept.",
+   "given": {},
+   "steps": [
+    {
+     "call": "/api/sign-up/check",
+     "body": {
+      "password": "ltybcrj1992"
+     },
+     "answer": {
+      "ask": "accept",
+      "warnings": [
+       {
+        "id": "common_password",
+        "field": "password"
+       }
+      ]
+     },
+     "form": {
+      "shows": "accept",
+      "under": "password"
+     }
+    },
+    {
+     "call": "/api/sign-up/check",
+     "body": {
+      "password": "a long one nobody has used"
+     },
+     "answer": {
+      "done": {}
+     }
+    }
+   ]
+  },
+  {
    "id": "sign-up-empty-password",
    "rules": [
     "R-NEW-1"

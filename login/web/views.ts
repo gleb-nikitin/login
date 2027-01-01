@@ -40,6 +40,8 @@ export type Entry = Form & {
   passkey?: boolean;
   /** Google, Apple, Facebook: those the company set up. */
   providers?: string[];
+  /** The address already has an account. */
+  taken?: boolean;
   /** The page may sign itself in, if the browser already is at the login. */
   ask?: boolean;
 };
@@ -69,6 +71,8 @@ function entry(look: Look, up: boolean, o: Entry) {
     ? `<span data-for="password">Create account</span><span data-for="link">Send sign-up link</span>`
     : `<span data-for="password">Sign in</span><span data-for="link">Send sign-in link</span>`;
   // "Choose another" comes first, so Enter picks it.
+  // The address is taken: one press goes to sign in, with what was typed.
+  const signInNote = up && o.taken ? ` <button class="as-link" name="carry" value="1" formaction="/sign-in${esc(o.query)}" formnovalidate>Sign in</button>` : "";
   const buttons = onPassword
     ? `<button class="button main" name="choose" value="1">Choose another</button>${anyway(ids, usual)}`
     : onEmail
@@ -82,7 +86,7 @@ ${form(o, up ? "/sign-up" : "/sign-in", `${source}${onEmail ? hidden("warned", o
 <div class="chosen">
 <div data-for="password link">${emailField(o.email ?? "", {
     focus: !o.email || !!onEmail || !!o.emailError, invalid: !!o.emailError,
-    note: onEmail ? emailNote(onEmail) : esc(o.emailError ?? ""),
+    note: onEmail ? emailNote(onEmail) : esc(o.emailError ?? "") + signInNote,
   })}</div>
 <div data-for="password">${field({
     name: "password", label: "Password", type: "password", value: o.password, maxlength: 512,

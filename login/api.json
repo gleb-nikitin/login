@@ -277,6 +277,114 @@
     ]
    }
   },
+  "/api/sign-up/check": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "What a sign-up form asks when a field is left, one field at a time: whether the address is taken, or what the password would be warned of. It keeps nothing, and an address counts as a sign-up attempt does.",
+    "x-rules": [
+     "R-IN-3",
+     "R-IN-4",
+     "R-LIM-5"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "email": {
+          "type": "string",
+          "description": "The address as typed; compared trimmed and lower-case."
+         },
+         "password": {
+          "type": "string",
+          "description": "1 to 256 characters."
+         }
+        },
+        "additionalProperties": false
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {},
+             "additionalProperties": false
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "accept"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "warnings"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "accept"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "closed_signup",
+     "invalid",
+     "limit",
+     "refused",
+     "taken",
+     "update_app"
+    ]
+   }
+  },
   "/api/sign-in/password": {
    "post": {
     "tags": [
