@@ -152,7 +152,7 @@ class Flood extends Error {
 const PAGES = new Set([
   "/sign-in", "/sign-up", "/sign-up/check", "/create-account", "/forgot", "/check-mail", "/code", "/resend", "/waiting", "/continue", "/create", "/whose",
   "/earlier", "/provider-return", "/add-email", "/account/provider", "/new-password", "/mail-link", "/account", "/account/profile", "/account/ways", "/account/devices", "/account/security", "/account/name", "/account/confirm", "/account/confirm/code", "/account/password",
-  "/account/devices/end", "/account/email", "/account/email/code", "/account/secure", "/account/close", "/account/move/stop", "/keep", "/account/authenticator", "/account/passkey", "/passkey", "/second-step", "/authenticator", "/prove", "/sign-out", "/operator", "/operator/user", "/operator/new", "/operator/statistics", "/operator/status", "/login-pass", "/login-join", "/login-trip", "/login-config",
+  "/account/devices/end", "/account/email", "/account/email/code", "/account/close", "/account/move/stop", "/keep", "/account/authenticator", "/account/passkey", "/passkey", "/second-step", "/authenticator", "/prove", "/sign-out", "/operator", "/operator/user", "/operator/new", "/operator/statistics", "/operator/status", "/login-pass", "/login-join", "/login-trip", "/login-config",
 ]);
 
 /** The script and the style the pages use, all from this server. */
@@ -884,38 +884,6 @@ export function webPages(port: Port) {
       say("Your email is changed.");
       return go("/account/profile");
     }
-    if (path === "/account/secure") {
-      /** What the button will do, as the login has the account now. */
-      const securePage = async (error?: string) => {
-        const mine = await call("/api/account", {});
-        const account = "done" in mine ? (mine.done.account as view.AccountView) : undefined;
-        const keepsPassword = !!account && !account.email && account.password;
-        return html(view.secure(look, { token: formToken, as: held.user, keepsPassword, error }), error ? 403 : 200);
-      };
-      if (get) {
-        // Where "Secure my account" lands an unconfirmed user, after the browser's sign-in was renewed. Said once: Back and
-        // reload show the account as it is by then.
-        if (url.searchParams.has("kept")) {
-          if (jar[COOKIE.kept] !== held.user) return go("/account");
-          drop(COOKIE.kept);
-          return html(view.oldPasswordWorks(look, { token: formToken, as: held.user, email: held.emailUnconfirmed ?? "" }));
-        }
-        return securePage();
-      }
-      const promised = val("promised");
-      const answer = await call("/api/account/secure", promised === "stays" || promised === "goes" ? { password: promised } : {});
-      if ("ask" in answer && answer.ask === "fresh_proof") return proveFor("security");
-      // The page was out of date: shown again, with what happens now.
-      if ("no" in answer && answer.field === "password") return securePage(answer.say);
-      const after = "done" in answer ? (answer.done.account as view.AccountView) : undefined;
-      // No older copy of the login's cookie opens anything now: the browser in use gets a new one.
-      if (after?.password && !after.email) {
-        put(COOKIE.kept, held.user, 10 * minute);
-        return go(arrive("/account/secure?kept=1"));
-      }
-      say(after ? "Everything else is signed out. Set a new password, then check your ways in." : refusalOf(answer)?.say ?? "Try again.");
-      return go(after ? arrive("/account/ways") : "/account/security");
-    }
     if (path === "/account/move/stop") {
       if (get) return go("/account");
       const answer = await call("/api/account/move/stop", {});
@@ -1015,7 +983,6 @@ export function webPages(port: Port) {
     if ("done" in answer && answer.done.session) {
       // Every session of the account ended, this one too; the answer carries this browser's new one.
       put(COOKIE.session, await port.keep(answer.done.session as Signed, person), 180 * 24 * 60 * minute);
-      if (jar[COOKIE.kept]) drop(COOKIE.kept);
       say("Password saved.");
       return go(arrive("/account/ways"));
     }

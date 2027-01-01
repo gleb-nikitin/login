@@ -8,8 +8,7 @@ yours beside it: settings and hooks. The rules it follows are in `RULES.md`, the
 
 Built: email and password, mailed code or link, forgotten password, sessions and refresh, sign-out here and everywhere,
 passkeys, one sign-in for all your web apps (also on further domains), opening a web app signed in from an installed app,
-the account screen (name, confirmation, password, devices, activity), a new address with "Undo this change", "Secure my
-account", closing an account and taking it back, the authenticator app (second step and way back), Google, Apple and
+the account screen (name, confirmation, password, devices, activity), a new address with "Undo this change", closing an account and taking it back, the authenticator app (second step and way back), Google, Apple and
 Facebook (tried against stand-ins, not yet against the providers themselves), web forms, a kit for a second server, a kit for an
 app on the user's computer (Linux, Electron, Tauri), import from an older login, backup and restore, the request log, the
 operator pages with statistics, admin accounts, your own wording, a hook after each new account, the files that name your
@@ -294,7 +293,7 @@ On your app's address (the host's, and every web app's server with the kit), the
 `/earlier` `/provider-return` `/add-email` `/new-password` `/mail-link` `/account` `/account/profile`
 `/account/ways` `/account/devices` `/account/security` `/account/name` `/account/confirm`
 `/account/confirm/code` `/account/password` `/account/devices/end` `/account/email` `/account/email/code` `/account/provider`
-`/account/secure` `/account/close` `/account/move/stop` `/account/authenticator` `/account/passkey` `/keep` `/passkey`
+`/account/close` `/account/move/stop` `/account/authenticator` `/account/passkey` `/keep` `/passkey`
 `/second-step` `/authenticator` `/prove` `/sign-out` `/operator` `/operator/user` `/operator/new` `/operator/statistics`
 `/operator/status` `/login-pass` `/login-join` `/login-trip` `/login-config` `/login-assets/…`
 
@@ -317,6 +316,9 @@ The calls, on every host name your server gets (the rest of `/api/` stays yours)
 `/api/web/trip/trade` `/api/web/pass` `/api/web/pass/take` `/api/web/pass/answer` `/api/web/pass/trade`
 `/api/server/changes` `/api/server/end` `/api/server/confirm`
 `/api/server/sign-out`
+
+The ready screens don't offer `/api/account/secure` (it ends every other session and switches the password off): a
+new password ends every other session too. The call stays for an app that wants it.
 
 On the login's own host name: `/mail-link`, `/undo`, `/setup`, `/provider/return/…`, and the operator pages with the sign-in
 they need.
@@ -624,8 +626,6 @@ Not there:
 
 And:
 
-- While the login can't be reached, a second server's "Secure my account" page says the password will be switched
-  off, also for an account whose address is not confirmed, where it stays until a new one is set.
 - Closing an account and at once taking it back can leave a second web app (seen in WebKit) signed out until it is
   opened again.
 

@@ -373,7 +373,6 @@ ${form(o, "/sign-out", `${as}<input type="hidden" name="everywhere" value="1"><b
     security: () => `<section class="stack" aria-label="Recent activity"><h3 class="heading">Recent activity</h3>
 <ul class="plain">${a.activity.slice(0, 20).map((e) => `<li>${esc(e.text)}<br><span class="quiet">${when(e.at)}</span></li>`).join("")}</ul></section>
 <section class="stack" aria-label="Safety">
-<a class="button" href="/account/secure">Secure my account</a>
 <a class="button" href="/account/close">Close account</a></section>`,
   };
   const open = o.section ?? "profile";
@@ -427,22 +426,6 @@ ${warned
     ? `<button class="button main kept" name="accept" value="${esc(warned.id)}" data-kept="${esc(o.email ?? "")}"><span class="anyway">Continue anyway</span><span class="usual">Send the link</span></button>`
     : `<button class="button main">Send the link</button>`}`)}`);
 };
-
-export const secure = (look: Look, o: Form & { as: string; keepsPassword: boolean; error?: string }) =>
-  page(look, "Secure my account", `${back("/account/security", "account")}${title("Secure my account")}
-<p>This signs out every other browser, device and app at once, your other apps in this browser too. You stay signed in here.</p>
-<p>${o.keepsPassword ? "Your password keeps working until you set a new one, because your email isn’t confirmed. Set one right after." : "Your password is switched off."}</p>
-<p>Then check each way in and remove what isn’t yours.</p>
-${o.error ? `<p class="notice" role="alert">${esc(o.error)}</p>` : ""}
-${form(o, "/account/secure", `${hidden("as", o.as)}${hidden("promised", o.keepsPassword ? "stays" : "goes")}<button class="button main">Secure my account</button>`)}`);
-
-/** After it, where the old password still opens the account: a new one, right here (R-ACC-4). */
-export const oldPasswordWorks = (look: Look, o: Form & { as: string; email: string }) =>
-  page(look, "Set a new password", `${back("/account/ways", "account")}${title("Set a new password")}
-<p class="notice" role="status">Everything else is signed out. Your old password still works until you replace it.</p>
-${form(o, "/account/password", `${hidden("as", o.as)}<input type="email" autocomplete="username" value="${esc(o.email)}" hidden readonly>
-${field({ name: "password", label: "New password", type: "password", autocomplete: "new-password", newPassword: true, focus: true, maxlength: 512 })}
-<button class="button main">Change password</button>`)}`);
 
 export const closeAccount = (look: Look, o: Form & { as: string }) =>
   page(look, "Close account", `${back("/account/security", "account")}${title("Close your account?")}

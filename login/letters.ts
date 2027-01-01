@@ -104,13 +104,13 @@ function written(core: Core, step: Step): Letter | null {
   const letter = (subject: string, ...lines: string[]): Letter => ({ to: step.to, subject, text: `${lines.filter(Boolean).join("\n\n")}\n\n${company}\n` });
   if (step.letter === "new-device")
     return letter(`A new sign-in to your ${company} account`, `Signed in on ${data.label}.`,
-      `Not you? Open your account, choose “Secure my account”, or write to ${contact}.`);
+      `Not you? Open your account, set a new password and check your ways to sign in, or write to ${contact}.`);
   if (step.letter === "password-changed")
     return letter("Password changed", `The password of your ${company} account was changed.`,
-      `Not you? Open your account, choose “Secure my account”, or write to ${contact}.`);
+      `Not you? Open your account, set a new password and check your ways to sign in, or write to ${contact}.`);
   if (step.letter === "way-changed")
     return letter("Your ways to sign in changed", `${data.what} on your ${company} account.`,
-      `Not you? Open your account, choose “Secure my account”, or write to ${contact}.`);
+      `Not you? Open your account, set a new password and check your ways to sign in, or write to ${contact}.`);
   // R-LIM-7: a wrong authenticator code from a device that is not the user's, told once in 24 hours.
   if (step.letter === "app-code-wrong") {
     if (!account || data.known || !authenticator.of(core.db, account.id)) return null;
@@ -120,7 +120,7 @@ function written(core: Core, step: Step): Letter | null {
     }
     return letter("A wrong authenticator code", `Someone tried a wrong code of your authenticator app on a new device.`,
       data.why === "guarded" ? "An admin account does not open with the app alone, also when the code is right." : "",
-      `Not you? Open your account, choose “Secure my account”, or write to ${contact}.`);
+      `Not you? Open your account, set a new password and check your ways to sign in, or write to ${contact}.`);
   }
   if (step.letter === "backup-overdue" || step.letter === "backup-broken")
     return letter("Backups need you", step.letter === "backup-broken" ? "The newest backup cannot be opened." : "No backup has arrived. Check the backup place and the server's output.");
@@ -157,7 +157,7 @@ function written(core: Core, step: Step): Letter | null {
   if (step.letter === "account-closed")
     return letter("Your account is closed", `It will be deleted on ${day(data.deleteAt!)}.`,
       "Sign in before then to keep it.", account && endByHand(core, account.id) ? sentences.apple_by_hand : "",
-      `Not you? Sign in, keep it, and choose “Secure my account”, or write to ${contact}.`);
+      `Not you? Sign in, keep it, set a new password and check your ways to sign in, or write to ${contact}.`);
   if (step.letter !== "code") return null;
 
   // A code asked for at an address that was just given up brings the notice again (R-ACC-2).

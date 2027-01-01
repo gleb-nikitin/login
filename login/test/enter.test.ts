@@ -42,7 +42,6 @@ const pages: Record<string, () => string> = {
   "confirm it's you": () => view.prove(look, { ...f, email: "rita@company.com", password: true, providers }),
   "change email": () => view.changeEmail(look, { ...as, old: "r@company.com" }),
   "change email, typo": () => view.changeEmail(look, { ...as, old: "r@company.com", email: "rita@gmial.com", warnings: [typo] }),
-  "replace the old password": () => view.oldPasswordWorks(look, { ...as, email: "rita@company.com" }),
 };
 
 describe.skipIf(!chromium)("Enter in a field", () => {

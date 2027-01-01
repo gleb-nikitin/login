@@ -88,8 +88,6 @@ public struct AccountView: View {
     @State private var proofPassword = ""
     @State private var proofCode = ""
     @State private var signedOut: String?
-    /// The account as the question before "Secure my account" shows it, while that question is up.
-    @State private var securing: AccountInfo?
     @State private var closing = false
     /// The open part. None: a narrow screen shows the list, a wide one the first part beside it.
     @State private var area: Area?
@@ -141,12 +139,6 @@ public struct AccountView: View {
         .toolbarBackground(Look.ground, for: .navigationBar)
         .toolbarColorScheme(.light, for: .navigationBar)
         #endif
-        .alert("Secure my account?", isPresented: Binding(get: { securing != nil }, set: { if !$0 { securing = nil } }), presenting: securing) { shown in
-            Button("Secure my account") { act { await model.secure(keeps: shown.keepsPassword) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { shown in
-            Text(shown.secureSays)
-        }
         .alert("Close your account?", isPresented: $closing) {
             Button("Close account", role: .destructive) { act { await model.close() } }
             Button("Cancel", role: .cancel) {}
@@ -396,8 +388,6 @@ public struct AccountView: View {
             ForEach(Array(a.events.prefix(20).enumerated()), id: \.offset) { Text($0.element) }
         }
         Part {
-            if let changed = a.changedSays { Note(text: changed) }
-            Secondary(title: "Secure my account") { securing = a }
             Secondary(title: "Close account", destructive: true) { closing = true }
         }
     }

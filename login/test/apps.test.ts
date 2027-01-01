@@ -107,7 +107,7 @@ describe("one sign-in for the web apps (R-WEB-1)", () => {
 
   for (const [what, end] of [
     ["Sign out on all devices", async (w: World, b: Browser) => void (await b.post(`${HOST}/sign-out`, { everywhere: "1", ...(await accountForm(b, HOST)) }, `${HOST}/account`))],
-    ["Secure my account", async (w: World, b: Browser) => void (await b.post(`${HOST}/account/secure`, await accountForm(b, HOST), `${HOST}/account/secure`))],
+    ["Change password", async (w: World, b: Browser) => void (await b.post(`${HOST}/account/password`, { ...(await accountForm(b, HOST)), password: "a harbour full of small boats" }, `${HOST}/account`))],
   ] as const)
     test(`a copy of the login's cookie opens nothing after "${what}", also once the user is signed in again (review F9)`, async () => {
       const w = await people(), rita = browser(w.sites), copy = browser(w.sites);

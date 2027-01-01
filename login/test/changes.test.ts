@@ -336,13 +336,11 @@ describe("the pages", () => {
     expect((await b.send(`${HOST}/account`)).text).toContain("Your email is changed.");
   });
 
-  test("secure, close, and keep it", async () => {
+  test("close and keep it", async () => {
     const w = await world(), b = browser(w.sites);
     await w.confirmed(b);
-    const secure = await b.send(`${HOST}/account/secure`);
-    expect((await b.post(`${HOST}/account/secure`, form(secure.text), `${HOST}/account/secure`)).to).toBe("/account/ways");
-    expect((await b.send(`${HOST}/account`)).text).toContain("Everything else is signed out.");
-    expect((await b.send(`${HOST}/account/ways`)).text).toContain("Set password");
+    expect((await b.send(`${HOST}/account/security`)).text).not.toContain("Secure my account");
+    expect((await b.send(`${HOST}/account/secure`)).text).not.toContain("Secure my account");
 
     const ask = await b.send(`${HOST}/account/close`);
     expect(ask.text).toContain("deleted after 7 days");
@@ -369,8 +367,6 @@ describe("the pages", () => {
     const done = await b.post(`${PHOTOS}/account/email/code`, { code: (await w.mail(NEW)).code }, `${PHOTOS}/check-mail`);
     expect(done.to).toBe("/account/profile");
     expect((await b.send(`${PHOTOS}/account`)).text).toContain(NEW);
-    const secure = await b.send(`${PHOTOS}/account/secure`);
-    expect((await b.post(`${PHOTOS}/account/secure`, form(secure.text), `${PHOTOS}/account/secure`)).to).toBe("/account/ways");
     const ask = await b.send(`${PHOTOS}/account/close`);
     const closed = await b.post(`${PHOTOS}/account/close`, form(ask.text), `${PHOTOS}/account/close`);
     expect(closed.text).toContain("Your account is closed");
@@ -379,74 +375,7 @@ describe("the pages", () => {
 });
 
 describe("review of phase 4", () => {
-  // As a browser posts it: the page's hidden fields.
-  const form = (text: string) => {
-    const promised = text.match(/name="promised" value="([^"]+)"/)?.[1];
-    return { as: text.match(/name="as" value="([^"]+)"/)![1]!, ...(promised ? { promised } : {}) };
-  };
-  test("Secure my account ends the other web app of the same browser too (R-SES-1, R-ACC-4)", async () => {
-    const w = await world(), b = browser(w.sites);
-    await w.confirmed(b);
-    await b.visit(`${PHOTOS}/account`);
-    expect(w.photos.who(w.request(PHOTOS, b)).signedOut).toBeFalsy();
-    const secure = await b.send(`${HOST}/account/secure`);
-    expect(secure.text).toContain("your other apps in this browser too");
-    await b.post(`${HOST}/account/secure`, form(secure.text), `${HOST}/account/secure`);
-    w.clock.wait(31_000);
-    await w.photos.tick();
-    const held = w.request(PHOTOS, b);
-    expect(w.photos.who(held).signedOut).toBe(true);
-    expect(w.login.who(w.request(HOST, b)).signedOut).toBeFalsy();
-  });
-
-  test("an unconfirmed account is told its password still works, and can replace it there (R-ACC-4)", async () => {
-    const w = await world(), b = browser(w.sites);
-    await w.signUp(b);
-    const before = await b.send(`${HOST}/account/secure`);
-    expect(before.text).toContain("Your password keeps working until you set a new one");
-    expect(before.text).not.toContain("switched off");
-    const secured = await b.post(`${HOST}/account/secure`, form(before.text), `${HOST}/account/secure`);
-    const after = await b.visit(new URL(secured.to!, HOST).href);
-    expect(after.text).toContain("Your old password still works until you replace it.");
-    // What the form on that page posts, to the address it names.
-    expect(after.text).toContain('action="/account/password"');
-    const changed = await b.post(`${HOST}/account/password`, { ...form(after.text), password: "a harbour full of small boats" }, `${HOST}/account`);
-    expect(changed.to).toBe("/account/ways");
-    // Back and reload: what was said once, and is no longer true, is not said again.
-    const again = await b.visit(new URL(secured.to!, HOST).href);
-    expect(again.url).toBe(`${HOST}/account`);
-    expect(again.text).not.toContain("Your old password still works");
-    const other = browser(w.sites);
-    expect((await other.post(`${HOST}/sign-in`, { way: "password", email: EMAIL, password: PASSWORD })).text).toContain("Wrong");
-  });
-
-  test("a page that said the password stays does nothing once the address is confirmed (R-ACC-4)", async () => {
-    const w = await world(), b = browser(w.sites);
-    await w.signUp(b);
-    const before = await b.send(`${HOST}/account/secure`);
-    expect(before.text).toContain("Your password keeps working until you set a new one");
-    await openLink(b, (await w.mail()).link);
-    const stale = await b.post(`${HOST}/account/secure`, form(before.text), `${HOST}/account/secure`);
-    // Shown again where it was pressed, saying why, with what a press does now.
-    const now = stale;
-    expect(now.text).toContain("nothing was done");
-    expect(now.text).toContain("Your password is switched off.");
-    const other = browser(w.sites);
-    expect((await other.post(`${HOST}/sign-in`, { way: "password", email: EMAIL, password: PASSWORD })).text).not.toContain("Wrong");
-    await b.post(`${HOST}/account/secure`, form(now.text), `${HOST}/account/secure`);
-    expect((await browser(w.sites).post(`${HOST}/sign-in`, { way: "password", email: EMAIL, password: PASSWORD })).text).toContain("Wrong");
-  });
-
-  test("an unconfirmed user who secures the account and goes back stays signed in to the other apps (R-WEB-1)", async () => {
-    const w = await world(), b = browser(w.sites);
-    await w.signUp(b);
-    const before = await b.send(`${HOST}/account/secure`);
-    const secured = await b.post(`${HOST}/account/secure`, form(before.text), `${HOST}/account/secure`);
-    await b.visit(new URL(secured.to!, HOST).href);
-    await b.visit(`${PHOTOS}/sign-in`);
-    expect((w.photos.who(w.request(PHOTOS, b)) as { emailUnconfirmed?: string }).emailUnconfirmed).toBe(EMAIL);
-  });
-
+  const form = (text: string) => ({ as: text.match(/name="as" value="([^"]+)"/)![1]! });
   for (const [where, site, drops] of [["a further domain", SHOP, false], ["a browser that drops a page's cookie", HOST, true]] as const)
     test(`what was done is still said after the sign-in's round trip, on ${where}`, async () => {
       const w = await world({ home: "/", more: true }), b = browser(w.sites, { drops });
@@ -455,9 +384,9 @@ describe("review of phase 4", () => {
       /** Posts the form and follows the page to where it stays. */
       const act = async (path: string, fields: Record<string, string>, from: string) =>
         b.visit(new URL((await b.post(`${site}${path}`, { ...form((await b.send(`${site}${from}`)).text), ...fields }, `${site}${from}`)).to!, site).href);
-      const secured = await act("/account/secure", {}, "/account/secure");
-      expect(secured.url).toBe(`${site}/account/ways`);
-      expect(secured.text).toContain("Everything else is signed out.");
+      const saved = await act("/account/password", { password: "a harbour full of small boats" }, "/account/ways");
+      expect(saved.url).toBe(`${site}/account/ways`);
+      expect(saved.text).toContain("Password saved.");
       expect((await act("/account/password", { password: "a harbour full of small boats" }, "/account")).text).toContain("Password saved.");
     });
 
