@@ -40,8 +40,8 @@ const pages: Record<string, () => string> = {
   "account": () => view.account(look, { ...f, a: user, home: "/", providers }),
   "account, weak password": () => view.account(look, { ...f, a: user, home: "/", providers, password: "1", warning: weak }),
   "confirm it's you": () => view.prove(look, { ...f, email: "rita@company.com", password: true, providers }),
-  "change email": () => view.changeEmail(look, { ...as, old: "r@company.com" }),
-  "change email, typo": () => view.changeEmail(look, { ...as, old: "r@company.com", email: "rita@gmial.com", warnings: [typo] }),
+  "account, email typo": () => view.account(look, { ...f, a: user, home: "/", section: "profile", typed: "rita@gmial.com", emailWarning: typo }),
+  "account, new address waiting": () => view.account(look, { ...f, a: user, home: "/", section: "profile", wait: { email: "rita@company.com" } }),
 };
 
 describe.skipIf(!chromium)("Enter in a field", () => {

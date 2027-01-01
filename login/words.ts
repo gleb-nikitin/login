@@ -28,7 +28,8 @@ const plain = (html: string) =>
 function changed(words: Words, text: string): string | null {
   const [, before, sentence, after] = text.match(/^(\s*)([\s\S]*?)(\s*)$/)!;
   if (!sentence) return null;
-  const meant = plain(sentence), own = say(words, meant);
+  // A sentence set on two lines is still the one sentence.
+  const meant = plain(sentence).replace(/[ \t]*\n\s*/g, " "), own = say(words, meant);
   return own === meant ? null : `${before}${own}${after}`;
 }
 

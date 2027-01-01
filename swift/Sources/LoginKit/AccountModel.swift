@@ -75,8 +75,18 @@ public struct AccountInfo: Sendable, Equatable {
     private func typed(_ field: String?, since before: [String: Int]) -> Bool { field.map { edits[$0] != before[$0] } ?? false }
     /// What the proof asks on top: "second_step" for the authenticator app's code, "code" for a mailed one.
     public private(set) var proofAsks: String?
-    /// A sentence about what the login just did.
+    /// A sentence about what the login just did, where what was pressed is gone from the screen.
     public private(set) var said: String?
+    /// The part of the screen the last press came from, so that its answer stands there: "name", "email", "confirm",
+    /// "password", "passkey", "passkey:<id>", "passkeys", "provider:<name>", "providers", "app", "devices:<id>",
+    /// "devices", "close".
+    public private(set) var at = ""
+    /// The password was set and nothing has been typed since: its button says so.
+    public private(set) var passwordSaved = false
+    /// The new address that waits for its code.
+    public private(set) var sentTo = ""
+    /// Whether the last press was carried out: nothing refused it, and nothing is asked first.
+    public var carried: Bool { refusal == nil && proof == nil && warnings.isEmpty && sendSays == nil && codeSays == nil }
     /// Why the confirmation mail was not sent, and why an emailed code was not taken: each stands where it was asked,
     /// whichever part of the account is open, until the next press.
     public private(set) var sendSays: String?
@@ -84,6 +94,8 @@ public struct AccountInfo: Sendable, Equatable {
     /// What the last press said goes when the screen turns to another part of the account.
     public func clearSaid() {
         said = nil
+        at = ""
+        passwordSaved = false
         refusal = nil
         warnings = []
         onChange?()
@@ -93,6 +105,10 @@ public struct AccountInfo: Sendable, Equatable {
     public func edited(_ field: String, _ text: String) {
         guard !text.isEmpty else { return }
         edits[field, default: 0] += 1
+        if field == "password" && passwordSaved {
+            passwordSaved = false
+            onChange?()
+        }
         let code = field == "code" && (codeSays != nil || refusal?.field == "code")
         guard code || warnings.contains(where: { $0.field == field }) || refusal?.field == field else { return }
         warnings.removeAll { $0.field == field }
@@ -128,53 +144,70 @@ public struct AccountInfo: Sendable, Equatable {
         awaiting = nil
         await load()
     }
-    public func rename(_ name: String) async { await run("/api/account/name", ["name": .string(name)], then: load) }
-    /// Reads the account again and says what the press did.
-    private func told(_ say: String) async {
+    public func rename(_ name: String) async { await run("/api/account/name", ["name": .string(name)], at: "name", then: { await self.reread() }) }
+    /// Reads the account again after a change, keeping where the press came from.
+    private func reread() async {
+        let from = at
         await load()
+        at = from
+    }
+    /// Reads the account again and says, where it was pressed, what the press did.
+    private func told(_ say: String, at place: String) async {
+        await load()
+        at = place
         said = say
         onChange?()
     }
     public func confirmEmail() async {
-        await run("/api/account/confirm", then: {
-            if case .ask = self.last { self.awaiting = .confirm } else { await self.told("Your email is confirmed.") }
+        await run("/api/account/confirm", at: "confirm", then: {
+            if case .ask = self.last { self.awaiting = .confirm } else { await self.told("Your email is confirmed.", at: "confirm") }
         })
         if let no = refusal { sendSays = no.say; onChange?() }
     }
     public func changeEmail(_ email: String, accept: [String] = []) async {
-        await run("/api/account/email", .object([("email", .string(email)), ("accept", accept.isEmpty ? nil : .array(accept.map(JSON.string)))]), asking: { await self.changeEmail(email, accept: accept) }, then: {
+        await run("/api/account/email", .object([("email", .string(email)), ("accept", accept.isEmpty ? nil : .array(accept.map(JSON.string)))]), at: "email", asking: { await self.changeEmail(email, accept: accept) }, then: {
             if case .ask(_, let body) = self.last {
                 self.awaiting = .newEmail
+                self.sentTo = email
                 self.undo = body["undo"].flag
-            } else { await self.told("Email saved.") }
+            } else { await self.reread() }
         })
+    }
+    /// "Send again" for the new address that waits. Whether the mail went.
+    public func sendAgain() async -> Bool {
+        await changeEmail(sentTo, accept: ["doubtful_email"])
+        return awaiting == .newEmail && carried
     }
     public func enter(code: String) async {
         let path = awaiting == .newEmail ? "/api/account/email/code" : "/api/account/confirm/code"
-        let say = awaiting == .newEmail ? "Your email is changed." : "Your email is confirmed."
-        await run(path, ["code": .string(code)], then: { self.awaiting = nil; await self.told(say) })
+        // A new address shows on "Email saved"; a confirmed one is said, its button being gone.
+        let changes = awaiting == .newEmail
+        await run(path, ["code": .string(code)], at: changes ? "email" : "confirm", then: {
+            self.awaiting = nil
+            if changes { await self.reread() } else { await self.told("Your email is confirmed.", at: "confirm") }
+        })
         if awaiting != nil, let no = refusal { codeSays = no.say; onChange?() }
     }
     public func setPassword(_ password: String, accept: [String] = []) async {
         await run("/api/account/password", .object([("password", .string(password)), ("accept", accept.isEmpty ? nil : .array(accept.map(JSON.string)))]),
-                  asking: { await self.setPassword(password, accept: accept) }, then: { await self.done("Password saved.") })
+                  at: "password", asking: { await self.setPassword(password, accept: accept) }, then: { await self.done(); self.passwordSaved = true })
     }
     /// A change that is what was offered: nothing more to offer.
     private func done(_ say: String? = nil) async {
         if case .done = last { await session.offer(nil) }
-        await load()
+        await reread()
         said = say
         onChange?()
     }
-    public func removePasskey(_ id: String) async { await run("/api/account/passkey/remove", ["id": .string(id)], asking: { await self.removePasskey(id) }, then: { await self.told("The passkey is removed.") }) }
-    public func startAuthenticator() async { await run("/api/account/authenticator/start", asking: { await self.startAuthenticator() }) }
+    public func removePasskey(_ id: String) async { await run("/api/account/passkey/remove", ["id": .string(id)], at: "passkey:\(id)", asking: { await self.removePasskey(id) }, then: { await self.told("The passkey is removed.", at: "passkeys") }) }
+    public func startAuthenticator() async { await run("/api/account/authenticator/start", at: "app:start", asking: { await self.startAuthenticator() }) }
     public func confirmAuthenticator(_ code: String) async {
-        await run("/api/account/authenticator/confirm", ["code": .string(code)], asking: { await self.confirmAuthenticator(code) }, then: { self.authenticator = nil; await self.done() })
+        await run("/api/account/authenticator/confirm", ["code": .string(code)], at: "app:confirm", asking: { await self.confirmAuthenticator(code) }, then: { self.authenticator = nil; await self.done("The authenticator app is on.") })
     }
-    public func secondStep(_ on: Bool) async { await run("/api/account/authenticator/second-step", ["on": .bool(on)], asking: { await self.secondStep(on) }, then: { await self.done() }) }
-    public func removeAuthenticator() async { await run("/api/account/authenticator/remove", asking: { await self.removeAuthenticator() }, then: load) }
-    public func removeProvider(_ name: String) async { await run("/api/account/provider/remove", ["provider": .string(name)], asking: { await self.removeProvider(name) }, then: { await self.told("Removed.") }) }
-    public func endDevice(_ id: String) async { await run("/api/account/devices/end", ["session": .string(id)], asking: { await self.endDevice(id) }, then: { await self.told("Signed out on that device.") }) }
+    public func secondStep(_ on: Bool) async { await run("/api/account/authenticator/second-step", ["on": .bool(on)], at: "app:second-step", asking: { await self.secondStep(on) }, then: { await self.done() }) }
+    public func removeAuthenticator() async { await run("/api/account/authenticator/remove", at: "app:remove", asking: { await self.removeAuthenticator() }, then: { await self.told("The app is removed.", at: "app") }) }
+    public func removeProvider(_ name: String) async { await run("/api/account/provider/remove", ["provider": .string(name)], at: "provider:\(name)", asking: { await self.removeProvider(name) }, then: { await self.told("Removed.", at: "providers") }) }
+    public func endDevice(_ id: String) async { await run("/api/account/devices/end", ["session": .string(id)], at: "devices:\(id)", asking: { await self.endDevice(id) }, then: { await self.told("Signed out on that device.", at: "devices") }) }
     /// `keeps` is `keepsPassword` as the screen showed it when pressed, never read again from the model: the account may
     /// be loaded anew before this runs. It goes with every retry, and the login does nothing if it no longer holds.
     public func secure(keeps: Bool) async {
@@ -190,28 +223,35 @@ public struct AccountInfo: Sendable, Equatable {
         account?.changed = true
         onChange?()
     }
-    public static let closeSays = "You’re signed out everywhere at once. It is deleted after 7 days. Sign in before then to keep it."
-    public func close() async { await run("/api/account/close", asking: { await self.close() }) }
+    public static let closeSays = "You’re signed out everywhere at once. It is deleted after 7 days.\nSign in before then to keep it."
+    public func close() async { await run("/api/account/close", at: "close", asking: { await self.close() }) }
 
     /// The options a new passkey is made with, or nil while a fresh proof is asked for.
     public func passkeyOptions() async -> JSON? {
         var options: JSON?
-        await run("/api/account/passkey/options", asking: {})
+        await run("/api/account/passkey/options", at: "passkey", asking: {})
         if case .done(let done) = last { options = done["options"] }
         return options
     }
+    /// The system's sheet was closed or failed: the press is answered all the same.
+    public func noPasskey() {
+        at = "passkey"
+        said = nil
+        refusal = .init(code: "refused", say: "No passkey used.")
+        onChange?()
+    }
     public func addPasskey(_ credential: JSON, label: String) async {
-        await run("/api/account/passkey/add", ["credential": credential, "label": .string(label)], then: { await self.told("Passkey added.") })
+        await run("/api/account/passkey/add", ["credential": credential, "label": .string(label)], at: "passkey", then: { await self.reread() })
     }
 
     /// Begins connecting a provider: the address for the browser, or the nonce for the system's sheet.
     public func connect(_ provider: String, challenge: String?, returning: String?) async -> (signIn: String, nonce: String?, url: URL?)? {
         await run("/api/account/provider/connect", .object([("provider", .string(provider)), ("challenge", challenge.map(JSON.string)), ("return", returning.map(JSON.string))]),
-                  asking: { })
+                  at: "provider:\(provider)", asking: { })
         guard case .done(let done) = last, let signIn = done["signIn"].text else { return nil }
         return (signIn, done["nonce"].text, done["url"].text.flatMap(URL.init(string:)))
     }
-    public func connected(_ path: String, _ body: JSON) async { await run(path, body, then: { await self.told("Connected.") }) }
+    public func connected(_ path: String, _ body: JSON) async { await run(path, body, at: at, then: { await self.told("Connected.", at: "providers") }) }
     /// The address that opens one of the company's web apps signed in, once and within a minute; else why not.
     public func webPass(_ app: String) async -> (url: URL?, say: String?) {
         switch await session.call("/api/web/pass", .object(["app": .string(app)])) {
@@ -250,7 +290,9 @@ public struct AccountInfo: Sendable, Equatable {
 
     private var last: Answer = .done([:])
 
-    private func run(_ path: String, _ body: JSON = [:], asking: (@MainActor () async -> Void)? = nil, then: @MainActor () async -> Void = {}) async {
+    private func run(_ path: String, _ body: JSON = [:], at place: String = "", asking: (@MainActor () async -> Void)? = nil, then: @MainActor () async -> Void = {}) async {
+        at = place
+        passwordSaved = false
         refusal = nil
         sendSays = nil
         codeSays = nil

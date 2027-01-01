@@ -160,17 +160,20 @@ if (signUp) {
   }
 }
 
-// A field that shows what is saved: its button rests as "Saved" until the value differs (or rests as it is, with nothing
-// saved). Without scripts the button is always there to press. A value that was refused is not a saved one.
+// A field that shows what is saved: its button rests as "… saved" until the value differs (or rests as it is, with
+// nothing saved). Without scripts the button is always there to press. A value that was refused is not a saved one.
 for (const input of document.querySelectorAll("input[data-saved]")) {
   const button = input.form.querySelector("button.save");
-  const label = button.textContent, saved = input.hasAttribute("aria-invalid") ? null : input.defaultValue.trim();
+  if (!button) continue;
+  const saved = input.hasAttribute("aria-invalid") ? null : input.dataset.saved.trim();
   const judge = () => {
+    if (button.dataset.pause) return;
     const rest = input.value.trim() === saved;
     button.disabled = rest;
-    button.textContent = rest && saved ? "Saved" : label;
+    button.textContent = rest && (saved || button.dataset.done) ? button.dataset.word : button.dataset.usual;
   };
   input.addEventListener("input", judge);
+  button.addEventListener("rested", judge);
   addEventListener("pageshow", judge);
   judge();
 }
@@ -326,16 +329,21 @@ if (hashed) {
 // Every press is answered: what was pressed says what it is doing until the next page is here, and a second press
 // sends nothing. Without scripts the next page says what happened.
 const pressed = new Map();
+// A screen reader hears what a button says of its press.
+const voice = document.body.appendChild(Object.assign(document.createElement("span"), { className: "unseen" }));
+voice.setAttribute("role", "status");
+function heard(text) { voice.textContent = text; }
 function working(button, say) {
   if (pressed.has(button)) return;
   pressed.set(button, button.innerHTML);
   button.classList.add("busy");
   button.setAttribute("aria-busy", "true");
-  if (say !== "") button.textContent = say ?? doing(button.innerText.trim());
+  if (say !== "") button.textContent = `${say ?? doing(button.innerText.trim())}…`;
+  if (say !== "") heard(button.textContent);
 }
 function doing(label) {
   const words = [["Sign in", "Signing in"], ["Sign up", "Signing up"], ["Sign out", "Signing out"], ["Save", "Saving"], ["Change", "Saving"],
-    ["Set password", "Saving"], ["Send", "Sending"], ["Email me", "Sending"], ["Remove", "Removing"], ["Delete", "Deleting"], ["Add", "Adding"],
+    ["Set password", "Saving"], ["Turn", "Saving"], ["Send", "Sending"], ["Email me", "Sending"], ["Remove", "Removing"], ["Delete", "Deleting"], ["Add", "Adding"],
     ["Connect", "Opening"], ["Create", "Creating"], ["Make the", "Creating"], ["Confirm", "Checking"], ["Search", "Searching"], ["Close", "Closing"]];
   return words.find(([first]) => label.startsWith(first))?.[1] ?? "One moment";
 }
@@ -356,6 +364,7 @@ addEventListener("submit", (e) => {
   const form = e.target;
   if (form.dataset.sent) return e.preventDefault();
   form.dataset.sent = "1";
+  sessionStorage.setItem("pressed-at", `${Date.now()} ${Math.round(scrollY)}`);
   const button = e.submitter?.classList.contains("unseen") ? form.querySelector(".button.main") : e.submitter;
   if (button && button.name === "provider") working(button, `Opening ${button.innerText.trim().split(/\s+/).pop()}`);
   else if (button && !button.hidden) working(button);
@@ -369,3 +378,36 @@ addEventListener("click", (e) => {
   working(link, "");
   setTimeout(rest, 30_000);
 });
+
+// What the last press did is said on its button, after a moment of "Saving…". The press itself was sent at once: the
+// wait is only this page's, counted from the press, so leaving early loses nothing.
+function answered() {
+  const [at, y] = (sessionStorage.getItem("pressed-at") ?? "").split(" ").map(Number);
+  const buttons = document.querySelectorAll("button[data-done]");
+  if (!buttons.length) return;
+  sessionStorage.removeItem("pressed-at");
+  const left = at ? Math.min(2000, Math.max(0, at + 2000 - Date.now())) : 0;
+  // The page stands where it was pressed, so the button is in sight.
+  if (left) scrollTo(0, y);
+  for (const button of buttons) {
+    const { done, usual } = button.dataset;
+    const show = () => {
+      delete button.dataset.pause;
+      button.disabled = false;
+      button.classList.remove("busy");
+      button.removeAttribute("aria-busy");
+      button.textContent = done;
+      heard(done);
+      // A save rests; any other button gets its own words back.
+      if (button.classList.contains("save")) button.dispatchEvent(new Event("rested"));
+      else setTimeout(() => { if (button.textContent === done) button.textContent = usual; }, 2000);
+    };
+    if (!left) { show(); continue; }
+    button.dataset.pause = "1";
+    button.disabled = true;
+    working(button, doing(usual));
+    pressed.delete(button);
+    setTimeout(show, left);
+  }
+}
+answered();

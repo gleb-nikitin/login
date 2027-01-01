@@ -115,7 +115,7 @@ describe("a page that fails", () => {
   test("says so and no more, and the operators get a fault", async () => {
     const w = await world(), b = browser(w.sites);
     await w.confirmed(b);
-    const page = await b.send(`${HOST}/account/email`);
+    const page = await b.send(`${HOST}/account/profile`);
     const form = { form: page.text.match(/name="form" value="([^"]+)"/)![1]!, as: page.text.match(/name="as" value="([^"]+)"/)![1]! };
     // Letters outside plain text in an address, and in where to go next.
     const changed = await b.send(`${HOST}/account/email`, { form: { ...form, email: "josé@company.com", accept: "" } });

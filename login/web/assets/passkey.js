@@ -52,10 +52,11 @@ for (const button of document.querySelectorAll("button[data-passkey]")) {
     if (matchMedia("(max-width: 639px)").matches) document.querySelector("main").scrollIntoView();
   };
   // The button itself says it, where no pane beside it does.
-  const label = button.innerHTML;
+  const label = button.dataset.usual ?? button.innerHTML;
   const failed = (text) => {
     said.textContent = text;
     button.disabled = false;
+    button.classList.remove("busy");
     if (!pane) button.innerHTML = label;
     if (pane) {
       retry.hidden = false;
@@ -66,7 +67,10 @@ for (const button of document.querySelectorAll("button[data-passkey]")) {
   const use = async () => {
     said.textContent = "";
     button.disabled = true;
-    if (!pane) button.textContent = add ? "Adding" : "Waiting for your device";
+    if (!pane) {
+      button.textContent = add ? "Adding…" : "Waiting for your device…";
+      button.classList.add("busy");
+    }
     if (pane) {
       retry.hidden = true;
       waiting.hidden = false;
@@ -84,7 +88,10 @@ for (const button of document.querySelectorAll("button[data-passkey]")) {
         }
         answer = await post({ do: add ? "add" : "finish", credential: JSON.stringify(credential) });
       }
-      if (answer.next) return location.assign(answer.next);
+      if (answer.next) {
+        if (add) sessionStorage.setItem("pressed-at", `${Date.now()} ${Math.round(scrollY)}`);
+        return location.assign(answer.next);
+      }
       failed(answer.say ?? "Something went wrong. Try again.");
     } catch {
       failed("Something went wrong. Try again.");

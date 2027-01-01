@@ -194,24 +194,49 @@ struct Press<Content: View>: View {
     var action: @MainActor () async -> Void
     /// Draws the button; given the working words, or nil at rest.
     var content: (String?) -> Content
+    /// Asked once the work is done: what happened, or nil where nothing did. With words, "Saving…" stays for two seconds
+    /// from the press; the wait is the screen's alone.
+    var outcome: (@MainActor () -> String?)?
+    /// The words come to stand on the button by themselves (a save). Otherwise it says them, then its own words again.
+    var rests: Bool
     @State private var working: String?
+    @State private var answer: String?
+    @Environment(\.accessibilityReduceMotion) private var still
 
-    init(_ title: String, role: ButtonRole? = nil, action: @escaping @MainActor () async -> Void, @ViewBuilder content: @escaping (String?) -> Content) {
+    init(_ title: String, role: ButtonRole? = nil, rests: Bool = false, outcome: (@MainActor () -> String?)? = nil,
+         action: @escaping @MainActor () async -> Void, @ViewBuilder content: @escaping (String?) -> Content) {
         self.title = title
         self.role = role
+        self.rests = rests
+        self.outcome = outcome
         self.action = action
         self.content = content
     }
 
     var body: some View {
         Button(role: role) {
-            guard working == nil else { return }
-            working = workingTitle(title)
+            guard working == nil, answer == nil else { return }
+            let doing = workingTitle(title)
+            working = doing == title ? doing : "\(doing)…"
+            let shown = ContinuousClock.now + .seconds(2)
+            if doing != title { AccessibilityNotification.Announcement(doing).post() }
             Task { @MainActor in
                 await action()
+                guard let word = outcome?() else { working = nil; return }
+                try? await Task.sleep(until: shown, clock: .continuous)
                 working = nil
+                AccessibilityNotification.Announcement(word).post()
+                guard !rests else { return }
+                answer = word
+                try? await Task.sleep(for: .seconds(2))
+                answer = nil
             }
-        } label: { content(working) }
+        } label: {
+            HStack(spacing: 8) {
+                content(working ?? answer)
+                if working != nil && working != title && !still { ProgressView().controlSize(.small).accessibilityHidden(true) }
+            }
+        }
     }
 }
 
@@ -233,9 +258,11 @@ struct Secondary: View {
     var destructive = false
     /// Nothing to do yet, as "Saved": flat, and takes no press.
     var resting = false
+    var rests = false
+    var outcome: (@MainActor () -> String?)?
     var action: @MainActor () async -> Void
     var body: some View {
-        Press(title, role: destructive ? .destructive : nil, action: action) {
+        Press(title, role: destructive ? .destructive : nil, rests: rests, outcome: outcome, action: action) {
             Text($0 ?? title).foregroundStyle(destructive ? Look.alarm : resting ? Look.soft : Look.ink).frame(maxWidth: .infinity)
         }
         .buttonStyle(SoftStyle())

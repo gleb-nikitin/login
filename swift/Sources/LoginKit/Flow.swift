@@ -44,7 +44,7 @@ public func workingTitle(_ title: String) -> String {
     if ["Google", "Apple", "Facebook"].contains(last) { return "Opening \(last)" }
     let words = [("Sign in", "Signing in"), ("Sign up", "Signing up"), ("Sign out", "Signing out"), ("Save", "Saving"), ("Change", "Saving"),
                  ("Set password", "Saving"), ("Send", "Sending"), ("Email me", "Sending"), ("Remove", "Removing"), ("Add", "Adding"),
-                 ("Create", "Creating"), ("Confirm", "Checking"), ("Close", "Closing"), ("Turn on", "Turning on"), ("Try again", "Trying"),
+                 ("Create", "Creating"), ("Confirm", "Checking"), ("Close", "Closing"), ("Turn on", "Turning on"), ("Turn the", "Saving"), ("Try again", "Trying"),
                  ("Open", "Opening"), ("Use a passkey", "Waiting for your device")]
     return words.first { title.hasPrefix($0.0) }?.1 ?? "One moment"
 }

@@ -634,3 +634,69 @@ describe("what a page says of a field", () => {
     expect(warned.text).toContain('<span data-for="password">Create account</span>');
   });
 });
+
+describe("what a press is answered with", () => {
+  const form = (text: string) => ({ as: text.match(/name="as" value="([^"]+)"/)![1]! });
+  const signedIn = async () => {
+    const w = await world(), b = browser(w.sites);
+    await w.confirmed(b);
+    const get = async (path: string) => (await b.send(`${HOST}${path}`)).text;
+    const press = async (path: string, fields: Record<string, string>, from = "/account/profile") =>
+      b.post(`${HOST}${path}`, { ...form(await get(from)), ...fields }, `${HOST}${from}`);
+    return { w, b, get, press };
+  };
+
+  test("a save is answered on its button, and nowhere else says it", async () => {
+    const { get, press } = await signedIn();
+    for (const [path, fields, section, words] of [
+      ["/account/name", { name: "Rita" }, "/account/profile", "Name saved"],
+      ["/account/password", { password: "a harbour full of small boats" }, "/account/ways", "Password saved"],
+    ] as const) {
+      expect((await press(path, fields, section)).to).toBeDefined();
+      const page = await get(section);
+      expect(page).toContain(`data-done="${words}">${words}</button>`);
+      expect(page).not.toContain('class="notice" role="status"');
+      // Said once: the next look at the page is at rest.
+      expect(await get(section)).not.toContain("data-done");
+    }
+  });
+
+  test("a new address waits in Profile, under the field, with its code and what is wrong with it", async () => {
+    const { w, b, get, press } = await signedIn();
+    expect((await press("/account/email", { email: "new@company.com" })).to).toBe("/account/profile");
+    expect((await b.send(`${HOST}/check-mail`)).to).toBe("/account/profile");
+    const waiting = await get("/account/profile");
+    for (const part of ["We sent a link and a code to <strong>new@company.com</strong>", 'data-waiting="address"', "Confirm new email", "Send again", ">Save email</button>"]) expect(waiting).toContain(part);
+    const wrong = await press("/account/email/code", { code: "1" });
+    expect(wrong.text).toContain('id="code-note" aria-live="polite">');
+    expect(wrong.text).toContain("Confirm new email");
+    expect((await press("/resend", {})).to).toBe("/account/profile");
+    const again = await get("/account/profile");
+    expect(again).toContain('data-done="Sent" data-usual="Send again">Sent</button>');
+    expect(again).toContain("Only the newest mail works.");
+    await press("/account/email/code", { code: (await w.mail("new@company.com")).code });
+    const saved = await get("/account/profile");
+    expect(saved).toContain('value="new@company.com"');
+    expect(saved).toContain('data-done="Email saved">Email saved</button>');
+    expect(saved).not.toContain("Confirm new email");
+  });
+
+  test("a bad or doubtful address is said under the field in Profile", async () => {
+    const { press } = await signedIn();
+    const bad = await press("/account/email", { email: "not-an-address" });
+    expect(bad.text).toContain('id="email-note" aria-live="polite">Is this an email address?');
+    expect(bad.text).toContain('data-saved="rita@company.com"');
+    const typo = await press("/account/email", { email: "rita@gmial.com" });
+    expect(typo.text).toContain("Continue anyway");
+    expect(typo.text).toContain('value="rita@gmial.com"');
+    expect(typo.text).not.toContain("<h1 class=\"heading\">Change email");
+  });
+
+  test("Devices: Sign out, a space, then all devices and another account", async () => {
+    const { get } = await signedIn();
+    const page = await get("/account/devices");
+    const at = [">Sign out</button>", 'class="stack apart"', ">Sign out on all devices</button>", ">Use another account</button>"].map((part) => page.indexOf(part));
+    expect(at.every((i) => i > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+  });
+});

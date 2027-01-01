@@ -303,14 +303,14 @@ describe("the pages", () => {
   test("change the address with the code, then undo it on the login's page", async () => {
     const w = await world(), b = browser(w.sites);
     await w.confirmed(b);
-    const page = await b.send(`${HOST}/account/email`);
+    const page = await b.send(`${HOST}/account/profile`);
     expect(page.text).toContain("Back to account");
-    const sent = await b.post(`${HOST}/account/email`, { ...form(page.text), email: NEW }, `${HOST}/account/email`);
-    expect(sent.to).toBe("/check-mail");
-    const check = await b.send(`${HOST}/check-mail`);
+    const sent = await b.post(`${HOST}/account/email`, { ...form(page.text), email: NEW }, `${HOST}/account/profile`);
+    expect(sent.to).toBe("/account/profile");
+    const check = await b.send(`${HOST}/account/profile`);
     expect(check.text).toContain("Your address stays rita@company.com");
     expect(check.text).toContain("good for 7 days");
-    const done = await b.post(`${HOST}/account/email/code`, { code: (await w.mail(NEW)).code }, `${HOST}/check-mail`);
+    const done = await b.post(`${HOST}/account/email/code`, { code: (await w.mail(NEW)).code }, `${HOST}/account/profile`);
     expect(done.to).toBe("/account/profile");
     expect((await b.send(`${HOST}/account`)).text).toContain(NEW);
 
@@ -330,10 +330,12 @@ describe("the pages", () => {
   test("the mailed link to a new address changes it in the browser that asked", async () => {
     const w = await world(), b = browser(w.sites);
     await w.confirmed(b);
-    const page = await b.send(`${HOST}/account/email`);
-    await b.post(`${HOST}/account/email`, { ...form(page.text), email: NEW }, `${HOST}/account/email`);
+    const page = await b.send(`${HOST}/account/profile`);
+    await b.post(`${HOST}/account/email`, { ...form(page.text), email: NEW }, `${HOST}/account/profile`);
     expect(await openLink(b, (await w.mail(NEW)).link)).toEqual({ next: "/account/profile" });
-    expect((await b.send(`${HOST}/account`)).text).toContain("Your email is changed.");
+    const after = (await b.send(`${HOST}/account`)).text;
+    expect(after).toContain('data-done="Email saved"');
+    expect(after).not.toContain("Confirm new email");
   });
 
   test("close and keep it", async () => {
@@ -362,9 +364,9 @@ describe("the pages", () => {
   test("the same on a web app's own server", async () => {
     const w = await world(), b = browser(w.sites);
     await w.confirmed(b, PHOTOS);
-    const page = await b.send(`${PHOTOS}/account/email`);
-    await b.post(`${PHOTOS}/account/email`, { ...form(page.text), email: NEW }, `${PHOTOS}/account/email`);
-    const done = await b.post(`${PHOTOS}/account/email/code`, { code: (await w.mail(NEW)).code }, `${PHOTOS}/check-mail`);
+    const page = await b.send(`${PHOTOS}/account/profile`);
+    await b.post(`${PHOTOS}/account/email`, { ...form(page.text), email: NEW }, `${PHOTOS}/account/profile`);
+    const done = await b.post(`${PHOTOS}/account/email/code`, { code: (await w.mail(NEW)).code }, `${PHOTOS}/account/profile`);
     expect(done.to).toBe("/account/profile");
     expect((await b.send(`${PHOTOS}/account`)).text).toContain(NEW);
     const ask = await b.send(`${PHOTOS}/account/close`);
@@ -386,8 +388,8 @@ describe("review of phase 4", () => {
         b.visit(new URL((await b.post(`${site}${path}`, { ...form((await b.send(`${site}${from}`)).text), ...fields }, `${site}${from}`)).to!, site).href);
       const saved = await act("/account/password", { password: "a harbour full of small boats" }, "/account/ways");
       expect(saved.url).toBe(`${site}/account/ways`);
-      expect(saved.text).toContain("Password saved.");
-      expect((await act("/account/password", { password: "a harbour full of small boats" }, "/account")).text).toContain("Password saved.");
+      expect(saved.text).toContain('data-done="Password saved"');
+      expect((await act("/account/password", { password: "a harbour full of small boats" }, "/account")).text).toContain('data-done="Password saved"');
     });
 
   test("a deleted account leaves no session row behind (R-ACC-6)", async () => {
@@ -408,8 +410,8 @@ describe("review of phase 4", () => {
   test("the tab that asked for a new address finishes when another tab confirmed it (R-MAIL-2)", async () => {
     const w = await world(), b = browser(w.sites);
     await w.confirmed(b);
-    const page = await b.send(`${HOST}/account/email`);
-    await b.post(`${HOST}/account/email`, { ...form(page.text), email: NEW }, `${HOST}/account/email`);
+    const page = await b.send(`${HOST}/account/profile`);
+    await b.post(`${HOST}/account/email`, { ...form(page.text), email: NEW }, `${HOST}/account/profile`);
     expect((await b.send(`${HOST}/waiting?for=address`)).text).toBe("wait");
     await openLink(b, (await w.mail(NEW)).link);
     expect((await b.send(`${HOST}/waiting?for=address`)).text).toBe("done");
