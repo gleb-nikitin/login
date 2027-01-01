@@ -175,9 +175,11 @@ public struct AccountView: View {
             email = savedEmail
             guard case .done(let done) = await model.session.client.call("/api/ways") else { return }
             hints = Hints(done["hints"])
-            let ids = done["ways"].list.compactMap { $0["id"].text }
+            let ids: [String] = done["ways"].list.compactMap { $0["id"].text }
             // In an app from Apple's store Google and Facebook never stand without Apple (rule 4.8).
-            offered = shownIds(ids, hidden: options.hidden).filter { $0 == "apple" || (ids.contains("apple") && ($0 == "google" || $0 == "facebook")) }
+            // Kept in small steps: as one expression the compiler gives up on its types.
+            let providers: Set<String> = ids.contains("apple") ? ["apple", "google", "facebook"] : ["apple"]
+            offered = shownIds(ids, hidden: options.hidden).filter { providers.contains($0) }
         }
     }
 
