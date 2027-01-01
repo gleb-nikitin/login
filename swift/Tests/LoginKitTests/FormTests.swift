@@ -821,3 +821,121 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         #expect(Hints().password("abc") == nil)
     }
 }
+
+@MainActor @Test func aRestoreIsSaidAfterItSignsOut() async {
+    let login = Played(), store = MemoryStore()
+    let session = session(login, store)
+    login.on("/api/refresh", ["no": "restored", "say": "Redo what you changed."])
+    store.write("refresh", "ses_1.a")
+    store.write("person", "{\"user\":\"usr_1\",\"session\":\"ses_1\"}")
+    await session.refresh()
+    #expect(await session.person == nil)
+    #expect(await session.signedOutNotice == "Redo what you changed.")
+    #expect(store.read("left") == "Redo what you changed.")
+}
+
+@MainActor @Test func anOfferOfASignInIsShown() async {
+    for (offer, says) in [("new_password", "Choose a new password in your account."),
+                          ("second_step_off", "You came in by email. Turn the second step off, or set the app up again.")] {
+        let login = Played()
+        let session = session(login, MemoryStore())
+        login.on("/api/sign-in/password", signedIn(offer: offer))
+        let flow = SignInFlow(session)
+        await flow.submit(email: "rita@company.example", password: "x")
+        #expect(flow.step == .signedIn && flow.notice == says)
+        #expect(await session.offered == says)
+        let model = AccountModel(session)
+        await model.load()
+        #expect(model.offered == says)
+        login.on("/api/account/password", account())
+        await model.setPassword("another long password")
+        #expect(await session.offered == nil)
+    }
+}
+
+@MainActor @Test func whetherAChangeOfAddressCanBeUndoneIsReadable() async {
+    let login = Played()
+    let session = session(login, MemoryStore())
+    await session.adopt(signedIn()["done"]["session"])
+    let model = AccountModel(session)
+    for undo in [false, true] {
+        login.on("/api/account/email", ["ask": "code", "undo": .bool(undo)])
+        await model.changeEmail("new@company.example")
+        #expect(model.undo == undo)
+        #expect(model.undoSays != nil)
+    }
+    login.on("/api/account/email/code", account())
+    await model.enter(code: "1")
+    #expect(model.undo == nil)
+}
+
+@MainActor @Test func pressingItWasSomeoneElseTwiceEndsOnTheNewPassword() async {
+    let login = Played()
+    let session = session(login, MemoryStore())
+    login.on("/api/sign-in/code", ["ask": "code", "signIn": "sig_1"])
+    login.on("/api/code", ["ask": "whose", "signIn": "sig_1"])
+    let flow = SignInFlow(session)
+    await flow.submit(email: "rita@company.example", password: "x")
+    login.on("/api/sign-in/password", ["ask": "whose", "signIn": "sig_1"])
+    await flow.submit(email: "rita@company.example", password: "x")
+    #expect(flow.step == .whose(email: "rita@company.example"))
+    // The login takes the first and refuses a second, as it does once the step has moved on.
+    let taken = Counter()
+    login.when("/api/sign-in/whose") { _ in
+        taken.next() == 1 ? ["ask": "new_password", "signIn": "sig_1"] : ["no": "link_over", "say": "That link is over."]
+    }
+    async let first: Void = flow.whose(mine: false)
+    async let second: Void = flow.whose(mine: false)
+    _ = await (first, second)
+    #expect(flow.step == .newPassword(reset: false))
+    #expect(login.calls("/api/sign-in/whose").count == 1)
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    func next() -> Int { lock.withLock { n += 1; return n } }
+}
+
+private final class Found: @unchecked Sendable {
+    private let lock = NSLock()
+    private var all: [String?] = []
+    func add(_ offer: String?) { lock.withLock { all.append(offer) } }
+    var seen: [String?] { lock.withLock { all } }
+}
+
+@MainActor @Test func theOfferIsThereWhenTheAppHearsOfThePerson() async {
+    for offer in ["new_password", "second_step_off"] {
+        let login = Played(), found = Found()
+        let session = session(login, MemoryStore())
+        // Asked at once, as the app is told: what a screen made for the person would read.
+        await session.onChange { who in
+            guard who != nil else { return }
+            session.assumeIsolated { found.add($0.offered) }
+        }
+        login.on("/api/sign-in/password", signedIn(offer: offer))
+        await SignInFlow(session).submit(email: "rita@company.example", password: "x")
+        #expect(found.seen.first ?? nil != nil)
+    }
+}
+
+@MainActor @Test func aPressThatRunsAfterTheAnswerIsNotSent() async {
+    let login = Played()
+    let session = session(login, MemoryStore())
+    login.on("/api/sign-in/password", ["ask": "whose", "signIn": "sig_1"])
+    login.on("/api/sign-in/whose", ["ask": "new_password", "signIn": "sig_1"])
+    let flow = SignInFlow(session)
+    await flow.submit(email: "rita@company.example", password: "x")
+    await flow.whose(mine: false)
+    login.on("/api/sign-in/whose", ["no": "link_over", "say": "That link is over."])
+    await flow.whose(mine: false)
+    #expect(flow.step == .newPassword(reset: false))
+    #expect(login.calls("/api/sign-in/whose").count == 1)
+    // "I don't remember it", asked for the earlier password, is still sent.
+    let other = SignInFlow(session)
+    login.on("/api/sign-in/password", ["ask": "earlier_way", "signIn": "sig_2"])
+    await other.submit(email: "rita@company.example", password: "x")
+    login.on("/api/sign-in/whose", ["ask": "new_password", "signIn": "sig_2"])
+    await other.whose(mine: false)
+    #expect(other.step == .newPassword(reset: false))
+}

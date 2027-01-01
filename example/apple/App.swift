@@ -39,6 +39,8 @@ private let options = LoginOptions(returnURL: URL(string: "company-example://log
 private struct Home: View {
     var person: Person
     @State private var linkSaid: String?
+    /// Such as a new password, after coming in by the authenticator app.
+    @State private var offered: String?
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
         NavigationStack {
@@ -53,6 +55,7 @@ private struct Home: View {
                     Button("Sign out") { Task { _ = await login.session.signOut() } }
                 }
                 if let linkSaid { Text(linkSaid) }
+                if let offered { Text(offered) }
                 NavigationLink("Your account") {
                     AccountView(session: login.session, options: options, webApps: [WebApp(title: "Photos", app: "photos")])
                 }
@@ -66,6 +69,7 @@ private struct Home: View {
         .preferredColorScheme(.light)
         // A mailed link opened while somebody is signed in; the sign-in form handles its own.
         .onOpenURL { url in Task { linkSaid = await login.session.said(link: url) } }
+        .task { offered = await login.session.offered }
         // Back in front: a sign-in not yet checked is checked now.
         .onChange(of: scenePhase) { if scenePhase == .active && !person.checked { Task { await login.session.refresh() } } }
     }

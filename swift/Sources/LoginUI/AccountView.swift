@@ -262,7 +262,7 @@ public struct AccountView: View {
     private func part(_ area: Area, _ a: AccountInfo) -> some View {
         card {
             Text(area.rawValue).font(.title3.bold()).accessibilityAddTraits(.isHeader)
-            if let said = model.said ?? signedOut { Text(said) }
+            if let said = model.said ?? signedOut ?? model.offered { Text(said) }
             // What stands at its own field is not said twice.
             if let refusal = model.refusal, model.codeSays == nil, model.sendSays == nil, !atField(refusal, area) { Note(text: refusal.say) }
             switch area {
@@ -330,6 +330,7 @@ public struct AccountView: View {
                 act { await model.changeEmail(email, accept: model.warnings.isEmpty ? [] : ["doubtful_email"]) }
             }
             if model.awaiting == .newEmail {
+                if let says = model.undoSays { Text(says).font(.footnote).foregroundStyle(Look.soft) }
                 CodeField(text: $code, note: model.codeSays)
                 Secondary(title: "Change email") { send { await model.enter(code: code) } }
             }

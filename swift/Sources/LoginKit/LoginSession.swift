@@ -51,6 +51,10 @@ public actor LoginSession {
     /// A new account is in at once, but the app is not told while the form still waits for its code.
     private var held = false
 
+    /// What the login offered on this sign-in, as a sentence for the account screen or the app's own. nil once done.
+    public private(set) var offered: String?
+    func offer(_ sentence: String?) { offered = sentence }
+
     /// The sentences of a sign-out the login has not confirmed (R-SES-7).
     static let thisAppFollows = "Signed out of this app only. The other apps follow when we are connected again."
     static let thisAppOnly = "Signed out of this app only."
@@ -142,6 +146,7 @@ public actor LoginSession {
     public func forget() {
         held = false
         checked = false
+        offered = nil
         access = nil
         accessUntil = .distantPast
         store.write("refresh", nil)
@@ -176,6 +181,11 @@ public actor LoginSession {
         case .done(let done):
             return await adopt(done["session"])
         case .no(let refusal) where ["signed_out", "restored", "blocked"].contains(refusal.code):
+            // After a restore the user has something to redo: the form says so (R-RST-2). Kept before the app is told.
+            if refusal.code == "restored" {
+                store.write("left", refusal.say)
+                left = refusal.say
+            }
             forget()
             return false
         default:

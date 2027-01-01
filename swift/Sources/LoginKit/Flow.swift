@@ -80,6 +80,8 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
     private var opened = false
     /// Counts "Back", the side switch and links that worked: a reply to a call made before the last of them is dropped.
     private var turn = 0
+    /// The call of this turn that is under way: a second press waits for nothing and is not sent.
+    private var sending: Int?
     /// Sent with a sign-up: where it came from, as the app knows it.
     public var source: [String: String] = [:]
 
@@ -345,7 +347,11 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
     }
 
     public func createAccount() async { await send("/api/sign-in/create", [("signIn", signed)]) }
-    public func whose(mine: Bool) async { await send("/api/sign-in/whose", [("signIn", signed), ("mine", .bool(mine))]) }
+    /// A second press may run after the first was answered: it is sent only while the step still asks.
+    public func whose(mine: Bool) async {
+        if case .whose = step {} else if step != .earlierWay || mine { return }
+        await send("/api/sign-in/whose", [("signIn", signed), ("mine", .bool(mine))])
+    }
     public func earlier(password: String) async { await send("/api/sign-in/password", [("signIn", signed), ("password", .string(password))]) }
     public func secondStep(code: String) async { await send("/api/sign-in/second-step", [("signIn", signed), ("code", .string(code))]) }
     public func keep(_ yes: Bool) async {
@@ -458,6 +464,10 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
     }
 
     private func send(_ path: String, _ body: [(String, JSON?)]) async {
+        let mine = turn
+        guard sending != mine else { return }
+        sending = mine
+        defer { if sending == mine { sending = nil } }
         guard let answer = await run(path, .object(body)) else { return }
         await finish(answer, path)
     }
@@ -527,6 +537,15 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
 
     private func signedIn(_ answer: JSON) async {
         let confirm = answer["offer"].text == "confirm_email"
+        // Came in by mail or by the app alone: what the web pages say then is said here too (R-IN-2, R-BACK-3).
+        let offer: String? = switch answer["offer"].text {
+        case "second_step_off": "You came in by email. Turn the second step off, or set the app up again."
+        case "new_password": answer["way"].text == "authenticator" ? "You came in with your authenticator app. Choose a new password."
+            : answer["said"].text ?? "Choose a new password in your account."
+        default: nil
+        }
+        // Before the app is told of the person, so that it finds the offer there.
+        await session.offer(offer)
         guard await session.adopt(answer, waiting: confirm) else {
             reset()
             refusal = .init(code: "not_saved", say: "This device couldn’t save your sign-in. Try again.")
@@ -534,7 +553,7 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         }
         signIn = nil
         accept = []
-        notice = answer["said"].text
+        notice = offer ?? answer["said"].text
         if confirm {
             purpose = "confirm"
             step = .code(email: answer["email_unconfirmed"].text ?? typed, why: "confirm")

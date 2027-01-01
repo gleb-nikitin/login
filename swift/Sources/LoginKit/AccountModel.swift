@@ -56,7 +56,14 @@ public struct AccountInfo: Sendable, Equatable {
     /// A fresh proof is asked for: the sign-in under way and the ways this account has. The change waits.
     public private(set) var proof: (signIn: String, ways: [String])?
     /// A code went to the address: the next thing typed confirms it.
-    public private(set) var awaiting: Awaited?
+    public private(set) var awaiting: Awaited? { didSet { if awaiting != .newEmail { undo = nil } } }
+    /// While a new address waits for its code: whether the change can be undone from the old one (R-ACC-2).
+    public private(set) var undo: Bool?
+    public var undoSays: String? {
+        undo.map { $0 ? "The old address will get an “Undo this change” link, good for 7 days." : "The old address will only get a notice. There is no undo." }
+    }
+    /// What the login offered when they signed in, until it is done.
+    public private(set) var offered: String?
     public private(set) var authenticator: (secret: String, uri: String, qr: String)?
     public private(set) var closedUntil: Date?
     public private(set) var busy = false { didSet { onChange?() } }
@@ -113,6 +120,7 @@ public struct AccountInfo: Sendable, Equatable {
             follows = true
             await session.onLinked { [weak self] in await self?.reload() }
         }
+        offered = await session.offered
         await run("/api/account")
     }
     /// A mailed link confirmed or changed the address while the screen was up.
@@ -129,7 +137,10 @@ public struct AccountInfo: Sendable, Equatable {
     }
     public func changeEmail(_ email: String, accept: [String] = []) async {
         await run("/api/account/email", .object([("email", .string(email)), ("accept", accept.isEmpty ? nil : .array(accept.map(JSON.string)))]), asking: { await self.changeEmail(email, accept: accept) }, then: {
-            if case .ask = self.last { self.awaiting = .newEmail } else { await self.load() }
+            if case .ask(_, let body) = self.last {
+                self.awaiting = .newEmail
+                self.undo = body["undo"].flag
+            } else { await self.load() }
         })
     }
     public func enter(code: String) async {
@@ -139,14 +150,19 @@ public struct AccountInfo: Sendable, Equatable {
     }
     public func setPassword(_ password: String, accept: [String] = []) async {
         await run("/api/account/password", .object([("password", .string(password)), ("accept", accept.isEmpty ? nil : .array(accept.map(JSON.string)))]),
-                  asking: { await self.setPassword(password, accept: accept) }, then: load)
+                  asking: { await self.setPassword(password, accept: accept) }, then: done)
+    }
+    /// A change that is what was offered: nothing more to offer.
+    private func done() async {
+        if case .done = last { await session.offer(nil) }
+        await load()
     }
     public func removePasskey(_ id: String) async { await run("/api/account/passkey/remove", ["id": .string(id)], asking: { await self.removePasskey(id) }, then: load) }
     public func startAuthenticator() async { await run("/api/account/authenticator/start", asking: { await self.startAuthenticator() }) }
     public func confirmAuthenticator(_ code: String) async {
-        await run("/api/account/authenticator/confirm", ["code": .string(code)], asking: { await self.confirmAuthenticator(code) }, then: { self.authenticator = nil; await self.load() })
+        await run("/api/account/authenticator/confirm", ["code": .string(code)], asking: { await self.confirmAuthenticator(code) }, then: { self.authenticator = nil; await self.done() })
     }
-    public func secondStep(_ on: Bool) async { await run("/api/account/authenticator/second-step", ["on": .bool(on)], asking: { await self.secondStep(on) }, then: load) }
+    public func secondStep(_ on: Bool) async { await run("/api/account/authenticator/second-step", ["on": .bool(on)], asking: { await self.secondStep(on) }, then: done) }
     public func removeAuthenticator() async { await run("/api/account/authenticator/remove", asking: { await self.removeAuthenticator() }, then: load) }
     public func removeProvider(_ name: String) async { await run("/api/account/provider/remove", ["provider": .string(name)], asking: { await self.removeProvider(name) }, then: load) }
     public func endDevice(_ id: String) async { await run("/api/account/devices/end", ["session": .string(id)], asking: { await self.endDevice(id) }, then: load) }
