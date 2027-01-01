@@ -284,7 +284,8 @@ if (link) {
       // Turned away for now: the token is only in this page's memory, so the next try is offered here.
       link.innerHTML = `<p class="notice" role="alert"></p><button type="button" class="button main">Try again</button>`;
       link.querySelector("p").textContent = answer.say;
-      link.querySelector("button").onclick = (e) => { working(e.currentTarget); hand(tap); };
+      const again = link.querySelector("button");
+      again.onclick = () => { working(again); hand(tap); };
     })
     .catch(lost);
   hand();
@@ -300,7 +301,8 @@ if (shown) {
     // The whole page: nothing of the earlier account stays on it or can be pressed.
     const page = document.querySelector("main");
     page.innerHTML = `<div class="card"><p class="notice" role="alert">${"You switched accounts. Reload this page."}</p><button class="button main">${"Reload"}</button></div>`;
-    page.querySelector("button").onclick = (e) => { working(e.currentTarget); location.reload(); };
+    const reload = page.querySelector("button");
+    reload.onclick = () => { working(reload); location.reload(); };
   });
 }
 
@@ -330,15 +332,15 @@ if (hashed) {
 // sends nothing. Without scripts the next page says what happened.
 const pressed = new Map();
 // A screen reader hears what a button says of its press.
-const voice = document.body.appendChild(Object.assign(document.createElement("span"), { className: "unseen" }));
-voice.setAttribute("role", "status");
-function heard(text) { voice.textContent = text; }
+const voice = document.body?.appendChild(Object.assign(document.createElement("span"), { className: "unseen" }));
+voice?.setAttribute("role", "status");
+function heard(text) { if (voice) voice.textContent = text; }
 function working(button, say) {
   if (pressed.has(button)) return;
   pressed.set(button, button.innerHTML);
   button.classList.add("busy");
   button.setAttribute("aria-busy", "true");
-  if (say !== "") button.textContent = `${say ?? doing(button.innerText.trim())}…`;
+  if (say !== "") button.textContent = `${say ?? doing((button.innerText ?? button.textContent).trim())}…`;
   if (say !== "") heard(button.textContent);
 }
 function doing(label) {
@@ -382,9 +384,9 @@ addEventListener("click", (e) => {
 // What the last press did is said on its button, after a moment of "Saving…". The press itself was sent at once: the
 // wait is only this page's, counted from the press, so leaving early loses nothing.
 function answered() {
-  const [at, y] = (sessionStorage.getItem("pressed-at") ?? "").split(" ").map(Number);
   const buttons = document.querySelectorAll("button[data-done]");
   if (!buttons.length) return;
+  const [at, y] = (sessionStorage.getItem("pressed-at") ?? "").split(" ").map(Number);
   sessionStorage.removeItem("pressed-at");
   const left = at ? Math.min(2000, Math.max(0, at + 2000 - Date.now())) : 0;
   // The page stands where it was pressed, so the button is in sight.

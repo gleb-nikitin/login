@@ -547,7 +547,7 @@ describe("every act has a name and a move has a brake (review F21, F23)", () => 
     expect(page).toContain("This account moves to another address on ");
     expect((await rita.post(`${HOST}/account/move/stop`, await fields(rita), `${HOST}/account`)).to).toBe("/prove");
     await rita.post(`${HOST}/prove`, { password: PASSWORD, ...(await fields(rita)) }, `${HOST}/prove`);
-    expect((await rita.post(`${HOST}/account/move/stop`, await fields(rita), `${HOST}/account`)).to).toBe("/account");
+    expect((await rita.post(`${HOST}/account/move/stop`, await fields(rita), `${HOST}/account`)).to).toBe("/account/profile");
     const after = (await rita.send(`${HOST}/account`)).text;
     expect(after).toContain("The move is stopped.");
     expect(after).not.toContain("This account moves to another address");
