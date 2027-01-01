@@ -79,15 +79,9 @@ public struct LoginView: View {
         .task { await flow.open(.signIn) }
         // Back in front: a sign-out that could not reach the login goes now.
         .onChange(of: scenePhase) { if scenePhase == .active { act { await session.sendPending() } } }
-        // "Check your mail" while in front: at once on each return, then every 3 seconds until the mail is over.
-        .task(id: flow.listens && scenePhase == .active) {
-            guard scenePhase == .active else { return }
-            while flow.listens && !Task.isCancelled {
-                // A task of its own: the answer that leaves this screen cancels the loop, not the sign-in it brings.
-                await Task { await flow.check() }.value
-                if Date() > flow.mailedUntil { break }
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-            }
+        // "Check your mail" while in front: at once on each return, then every 3 seconds, and anew for each new mail.
+        .task(id: flow.listens && scenePhase == .active ? flow.mailedUntil : nil) {
+            if scenePhase == .active { await flow.listen() }
         }
         .onOpenURL { url in Task { await flow.open(link: url) } }
         .onChange(of: email) { flow.edited("email", email) }

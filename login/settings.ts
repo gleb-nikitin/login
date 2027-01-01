@@ -37,8 +37,11 @@ export type Limits = typeof defaults;
 
 export type Platform = "ios" | "macos" | "android" | "windows" | "linux";
 
-/** One of the company's apps (R-APP-5). `name` is what the app sends as X-App. */
-export type App =
+/**
+ * One of the company's apps (R-APP-5). `name` is what the app sends as X-App. `title` is what people call it, on the page
+ * of a mailed link that asks whether to sign it in; without one, `name` stands there.
+ */
+export type App = { title?: string } & (
   /** The pages the host itself serves. */
   | { name: string; kind: "host"; address: string; key?: string; returns?: string[] }
   /** A web app on another server: it asks the login with its own key. */
@@ -48,7 +51,7 @@ export type App =
    * ten-character team id of an iPhone or Mac app, the SHA-256 fingerprints of an Android app's certificates
    * ("AB:CD:…"). With both, the company's domain names the app, for passkeys and mailed links.
    */
-  | { name: string; kind: Platform; returns?: string[]; id?: string; signer?: string | string[] };
+  | { name: string; kind: Platform; returns?: string[]; id?: string; signer?: string | string[] });
 
 /** What the company was given at each provider. A provider with something missing has no button (R-IN-6). */
 export type ProviderSettings = {
@@ -141,7 +144,7 @@ export type Checked = Required<Omit<Settings, "limits" | "backupFolder" | "mails
 const known = {
   settings: ["company", "contact", "domain", "moreDomains", "loginHost", "proxy", "folder", "secretFile", "backupFolder",
     "backupMinutes", "apps", "providers", "stylesheet", "signUp", "mailsADay", "trustedNetworks", "limits", "logDays", "logRows", "sourceLabels"],
-  app: ["name", "kind", "address", "key", "returns", "allUsers", "id", "signer"],
+  app: ["name", "title", "kind", "address", "key", "returns", "allUsers", "id", "signer"],
   kinds: ["host", "web", "ios", "macos", "android", "windows", "linux"],
   providers: { google: ["clientId", "secret", "apps"], apple: ["teamId", "keyId", "key", "serviceId", "apps"], facebook: ["appId", "secret"] },
   hooks: ["sendMail", "backups", "maySignUp", "words", "mail", "newAccount"],
@@ -211,6 +214,8 @@ export function check(settings: Settings, hooks: Hooks): Checked {
     if (!/^[a-z0-9-]{1,32}$/.test(app.name ?? "")) throw new Wrong("apps.name", "must be 1 to 32 small letters, digits or dashes");
     if (names.has(app.name)) throw new Wrong(at, "is named twice");
     names.add(app.name);
+    if (app.title !== undefined && (typeof app.title !== "string" || !app.title.trim() || app.title.length > 40 || /\p{C}/u.test(app.title)))
+      throw new Wrong(`${at}.title`, "must be 1 to 40 characters on one line");
     if (app.kind === "host" || app.kind === "web") {
       webAddress(`${at}.address`, app.address);
       // Return addresses of a web app are pages of a web app; an installed app may also use a scheme of its own.

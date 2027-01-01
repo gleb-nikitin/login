@@ -65,6 +65,8 @@ type Given = {
   polls?: boolean;
   /** A tap on that page proved the mail, and the app has not gone on yet. */
   tapped?: boolean;
+  /** The app was told what the tap led to: asked once more, it lost that answer and starts again. */
+  told?: boolean;
 };
 export type Outside = { provider: Provider; native: boolean; code?: string; theirs?: string };
 export type Intent = "sign-in" | "sign-up" | "reset" | "prove" | "connect";
@@ -100,14 +102,14 @@ function cleanSource(core: Core, source: accounts.Source = {}): accounts.Source 
 // --- what asked --------------------------------------------------------------
 
 const SYSTEMS: Record<string, string> = { ios: "iPhone", android: "Android", macos: "Mac", windows: "Windows", linux: "Linux" };
-/** "Company on iPhone", or for a web page its browser: "Chrome on Mac". From the settings and the fixed names of labelOf alone. */
-function asking(core: Core, caller: Caller): { name: string; system: string } {
-  const own = SYSTEMS[caller.app.kind];
+/** "Login Preview on iPhone", or for a web page its browser: "Notes in Chrome on Mac". From the settings and the fixed names of labelOf alone. */
+function asking(caller: Caller): { name: string; system: string } {
+  const own = SYSTEMS[caller.app.kind], app = caller.app.title ?? caller.app.name;
   if (own) {
     const system = caller.app.kind === "ios" && /iPad/.test(caller.label) ? "iPad" : own;
-    return { name: `${core.settings.company} on ${system}`, system };
+    return { name: `${app} on ${system}`, system };
   }
-  return { name: caller.label, system: caller.label.split(" on ")[1] ?? "" };
+  return { name: `${app} in ${caller.label}`, system: caller.label.split(" on ")[1] ?? "" };
 }
 
 // --- the row -----------------------------------------------------------------
@@ -115,7 +117,7 @@ function asking(core: Core, caller: Caller): { name: string; system: string } {
 export function begin(core: Core, caller: Caller, s: Start): Under {
   const { db, keys } = core;
   const id = db.newId("sin"), secret = `${id}.${randomToken()}`, source = cleanSource(core, s.source);
-  const given: Given = { from: asking(core, caller) };
+  const given: Given = { from: asking(caller) };
   db.run(`INSERT INTO sign_ins (id, secret_digest, app, version, intent, session_id, device_id, network_digest, account_id, email_enc,
             way, given, utm_source, utm_medium, utm_campaign, utm_term, utm_content, referrer, created_at, expires_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -320,6 +322,7 @@ export function fromPass(core: Core, caller: Caller, source: Session, browser: s
 /** One mailed code and link for a sign-in under way. The same work for a known and an unknown address (R-IN-3). */
 function sendCode(core: Core, caller: Caller, u: Under, email: string, purpose: Purpose, why?: "common"): void {
   const provider = u.given.tie?.provider;
+  delete u.given.told;
   const made = core.mails.create({ purpose, email, app: caller.app.name, device: caller.device, signIn: u.row.id });
   core.outbox.queue({
     letter: "code", to: email, action: made.id, expiresAt: core.db.now() + core.limits.of.mailLife[purpose],
@@ -414,12 +417,25 @@ export const holding = (core: Core, caller: Caller, secret: string): string | un
   return u ? `sign-in ${u.row.id}` : undefined;
 };
 
-/** Whether the app that asked for this mail has heard of a tap on its link elsewhere (R-MAIL-2). Nothing is spent here. */
-export async function check(core: Core, caller: Caller, body: { signIn: string }): Promise<Answer> {
+/**
+ * Whether the app that asked for this mail has heard of a tap on its link elsewhere (R-MAIL-2). `back`: the user left
+ * the screen, so this sign-in is given up and its mail opens nothing: a page still open on it cannot sign anybody in.
+ */
+export async function check(core: Core, caller: Caller, body: { signIn: string; back?: boolean }): Promise<Answer> {
   const theirs = (u: Under | null): u is Under => !!u && (u.row.intent !== "prove" || caller.session?.id === u.row.session_id);
+  const over = () => no("link_over", sentences.check_over);
+  if (body.back) return core.db.tx(() => {
+    const u = find(core, caller, body.signIn);
+    if (theirs(u)) {
+      finish(core, u, "refused");
+      core.mails.voidSignIn(u.row.id);
+    }
+    return { done: {} };
+  });
   const before = find(core, caller, body.signIn);
-  if (!theirs(before)) return refusal("link_over");
+  if (!theirs(before)) return over();
   const wait: Answer = { ask: "wait", signIn: body.signIn };
+  if (before.given.told) return over();
   if (!before.given.tapped) {
     // Written once: from now on the link's page may offer the tap.
     if (!before.given.polls) {
@@ -434,11 +450,12 @@ export async function check(core: Core, caller: Caller, body: { signIn: string }
     const u = find(core, caller, body.signIn);
     if (!theirs(u) || !u.given.tapped) return wait;
     const address = emailOf(core, u.row);
-    if (!address) return refusal("link_over");
+    if (!address) return over();
     u.row.account_id ??= accounts.byEmail(core.db, address)?.id ?? null;
     u.may = may;
     // Taken once, whatever comes of it: a refusal that keeps the sign-in open is not tried again every 3 seconds.
     delete u.given.tapped;
+    u.given.told = true;
     keep(core, u, u.row.ask);
     return proceed(core, caller, u);
   });
@@ -449,7 +466,8 @@ function tappable(core: Core, action: { signIn: string | null; session: string |
   if (!action.signIn || action.session) return null;
   const row = core.db.get<Row>("SELECT * FROM sign_ins WHERE id = ? AND ended_at IS NULL AND expires_at > ?", action.signIn, core.db.now());
   const given = row && (JSON.parse(row.given) as Given);
-  return row && given!.polls && row.intent !== "prove" ? { row, secret: "", given: given! } : null;
+  // A sign-in begun before this release says nothing of what asked: its link shows the code, as it did.
+  return row && given!.polls && given!.from && row.intent !== "prove" ? { row, secret: "", given: given! } : null;
 }
 
 /** Whether the app's next question signs it in, with no step left to answer there. */

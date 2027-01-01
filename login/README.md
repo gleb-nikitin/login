@@ -72,7 +72,7 @@ export default {
   secretFile: "/etc/company/login.secret",
   backupFolder: "/mnt/backups/login",                // on another machine; or give the hook `backups`
   apps: [
-    { name: "notes", kind: "host", address: "https://app.company.com" },
+    { name: "notes", title: "Company Notes", kind: "host", address: "https://app.company.com" },   // title: what people call it
     { name: "photos", kind: "web", address: "https://photos.company.com", key: process.env.PHOTOS_KEY },
     { name: "files", kind: "linux", returns: ["http://127.0.0.1:4703/mail-link"] },
   ],
@@ -406,8 +406,9 @@ Name each released iPhone, Mac or Android app in the settings with what the syst
 
 `login.handle` then answers `/.well-known/apple-app-site-association` and `assetlinks.json` on your domain and on the hosts
 of those `https` return addresses. For a name your server does not serve, `bun login/command.ts domain-files <folder>` writes
-them into a new folder: publish them there, as JSON and without a redirect, in place of all the ones before. Opened without the app, such a return address shows the code to type, where your server serves its host; on a host it does
-not serve, make that path a page that says to type the code from the mail.
+them into a new folder: publish them there, as JSON and without a redirect, in place of all the ones before. Opened without the app, such a return address is the link's page, where your server serves its host: it offers "Sign in
+on …" while the app is waiting, and shows the code otherwise. On a host it does not serve, make that path a page that
+says to type the code from the mail.
 On a third host that your server does serve, the exact path `/mail-link` answers 404: use a distinct path there, such as
 `/phone/mail-link`. In the app, add your domain as an associated domain
 (`webcredentials:company.com`, `applinks:…`) or in its asset statements. An Android app shows a passkey only once named so.
@@ -418,9 +419,16 @@ Not yet tried on a phone.
 A form built on the calls does what the kit and the web pages do (R-MAIL-2). While the screen with the code field shows,
 call `/api/sign-in/check` with the `signIn` secret: at once, every 3 seconds while the app or tab is in front, and once on
 each return to the front, until the mail expires (10 minutes; 30 for a new password). `{ask: "wait"}` means nothing yet.
-Anything else is the next step, handled as after a typed code; `link_over` means the sign-in is over. From your first
-call, the link opened in another browser names your app and offers "Sign in on …"; without it that page only shows the
-code. The code field works all along.
+Anything else is the next step, handled as after a typed code. `link_over` means the sign-in is over, or that the answer
+was lost: stop asking, show its words and let them start again (unless you are sending a typed code right then). After
+`unreachable` or `limit`, ask again. From your first call, the link opened in another browser names your app and offers
+"Sign in on …"; without it that page only shows the code. The code field works all along.
+
+When the user presses "Back" there, call it once with `back: true`: the sign-in is given up, and a page already open on
+its mail can no longer say that anybody is signed in. Only for "Back", not when the form is merely opened again.
+
+The page names the app by its `title` in the settings, or else its `name`: `{ name: "phone", kind: "ios",
+title: "Login Preview" }` reads "Login Preview on iPhone"; a web app reads "Login Preview in Chrome on Mac".
 
 ## Closing and the address
 

@@ -157,7 +157,7 @@ if (waiting) {
   const until = Date.now() + Number(waiting.dataset.minutes || 10) * 60_000;
   // A sign-in also hears of a tap on the link's page in another browser: by POST, since that answer may sign in (R-MAIL-2).
   const step = waiting.dataset.waiting === "step";
-  let asking = false;
+  let asking = false, left = false;
   const ask = async () => {
     if (Date.now() > until) return clearInterval(timer);
     if (document.hidden || asking) return;
@@ -165,6 +165,13 @@ if (waiting) {
     const answer = await fetch(`/waiting?for=${waiting.dataset.waiting}`, step ? { method: "POST", body: new URLSearchParams({ form: waiting.dataset.form }) } : undefined)
       .then((r) => (r.ok ? r.text() : "")).catch(() => "");
     asking = false;
+    // A code sent meanwhile has its own answer.
+    if (left) return;
+    // The sign-in is over: said here, where "Back" is.
+    if (answer.startsWith("over\n")) {
+      waiting.textContent = answer.slice(5);
+      return clearInterval(timer);
+    }
     // "done": go on; an address: the next step of this sign-in.
     const next = answer === "done" ? (waiting.dataset.waiting === "address" ? "/account/profile" : "/continue") : answer.startsWith("/") ? answer : "";
     if (!next) return;
@@ -175,6 +182,7 @@ if (waiting) {
   // At once: from its first question on, the link's page offers the tap.
   if (step) ask();
   document.addEventListener("visibilitychange", ask);
+  document.addEventListener("submit", () => { left = true; clearInterval(timer); });
 }
 
 // A mailed link: the token stands behind the "#", leaves the address bar at once and goes in by a request of this page (R-MAIL-3).

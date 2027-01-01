@@ -990,7 +990,7 @@
     "tags": [
      "Get in"
     ],
-    "summary": "Whether the mail of this sign-in has been proved by a tap on its link elsewhere. An app on \"Check your mail\" asks every 3 seconds while it is in front and once on each return to the front, until the mail expires. {ask: wait} until then; after it, the next step, as after a typed code.",
+    "summary": "Whether the mail of this sign-in has been proved by a tap on its link elsewhere. An app on \"Check your mail\" asks every 3 seconds while it is in front and once on each return to the front, until the mail expires. {ask: wait} until then; after it, the next step, as after a typed code. link_over: the sign-in is over, or that answer was lost; stop and start again. back: true, once, when the user leaves the screen by Back: the sign-in is given up and its mail opens nothing.",
     "x-rules": [
      "R-MAIL-2",
      "R-LIM-11"
@@ -1005,6 +1005,10 @@
          "signIn": {
           "type": "string",
           "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+         },
+         "back": {
+          "type": "boolean",
+          "description": "The user pressed Back: give this sign-in up."
          }
         },
         "additionalProperties": false,
@@ -1023,24 +1027,42 @@
         "schema": {
          "oneOf": [
           {
-           "type": "object",
-           "properties": {
-            "done": {
+           "oneOf": [
+            {
              "type": "object",
              "properties": {
-              "session": {
-               "$ref": "#/components/schemas/Session"
+              "done": {
+               "type": "object",
+               "properties": {
+                "session": {
+                 "$ref": "#/components/schemas/Session"
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "session"
+               ]
               }
              },
              "additionalProperties": false,
              "required": [
-              "session"
+              "done"
+             ]
+            },
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {},
+               "additionalProperties": false
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
              ]
             }
-           },
-           "additionalProperties": false,
-           "required": [
-            "done"
            ]
           },
           {
@@ -7184,7 +7206,7 @@
       "properties": {
        "from": {
         "type": "string",
-        "description": "What asked, such as \"Company on iPhone\"."
+        "description": "What asked, such as \"Login Preview on iPhone\": the app's title or name, and the system."
        },
        "system": {
         "type": "string",

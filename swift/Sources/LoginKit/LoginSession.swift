@@ -26,6 +26,8 @@ struct Waiting: Codable, Equatable {
     var way: String
     /// When the login forgets the sign-in: 30 minutes after it began.
     var until: Date
+    /// Until when its mail works. An app of an earlier release kept none.
+    var mail: Date? = nil
 }
 
 public actor LoginSession {

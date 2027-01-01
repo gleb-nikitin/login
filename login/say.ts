@@ -12,6 +12,7 @@ export const sentences = {
   wrong_code: "That code isn’t right.",
   link_over: "This code no longer works. Send a new one.",
   code_over: "This code expired.",
+  check_over: "That sign-in is over. Start again.",
   pass_over: "That link is over. Open the app again.",
   codes_stopped: "Open the mailed link here.",
   codes_stopped_link: "Open this mail on the device where you are signing in.",

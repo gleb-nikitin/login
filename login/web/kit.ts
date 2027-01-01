@@ -25,6 +25,8 @@ export type Port = {
   network(req: Request, server?: Server<unknown>): string | null;
   /** R-LIM-11, the host's own pages only: 0, or for how long this network is turned away. A server's calls are counted by the login. */
   take?(network: string, name: string, account?: string): number;
+  /** Under what the questions of a sign-in under way are counted; nothing for a made-up secret. */
+  holding?(signIn: string): string | undefined;
   /** A page that failed: what and where, never what was sent. Only the host can write it down. */
   fault?(name: string, kind: string, place?: string): void;
   call(path: string, body: object, person: Person, held: Held | null): Promise<{ answer: Answer; device?: string }>;
@@ -150,7 +152,7 @@ class Flood extends Error {
 }
 
 const PAGES = new Set([
-  "/sign-in", "/sign-up", "/create-account", "/forgot", "/check-mail", "/code", "/resend", "/waiting", "/continue", "/create", "/whose",
+  "/sign-in", "/sign-up", "/create-account", "/forgot", "/check-mail", "/code", "/resend", "/back", "/waiting", "/continue", "/create", "/whose",
   "/earlier", "/provider-return", "/add-email", "/account/provider", "/new-password", "/mail-link", "/account", "/account/profile", "/account/ways", "/account/devices", "/account/security", "/account/name", "/account/confirm", "/account/confirm/code", "/account/password",
   "/account/devices/end", "/account/email", "/account/email/code", "/account/secure", "/account/close", "/account/move/stop", "/keep", "/account/authenticator", "/account/passkey", "/passkey", "/second-step", "/authenticator", "/prove", "/sign-out", "/operator", "/operator/user", "/operator/new", "/operator/statistics", "/operator/status", "/login-pass", "/login-join", "/login-trip", "/login-config",
 ]);
@@ -262,12 +264,14 @@ export function webPages(port: Port) {
         if (gone) put(COOKIE.gone, pack({ say: gone }), 30 * 24 * 60 * minute);
       }
     }
-    // Whoever is signed in is counted by their account, whatever the page (R-LIM-11).
+    const step = unpack<Step>(jar[COOKIE.step]) ?? {};
+    // Whoever is signed in is counted by their account, whatever the page; a waiting screen's questions by its sign-in,
+    // so that they use up no network's calls (R-LIM-11).
     if (port.take) {
-      const ms = port.take(network, `${req.method === "POST" ? "form" : "page"} ${path}`, held?.user);
+      const waits = !get && path === "/waiting" && step.signIn ? port.holding?.(step.signIn) : undefined;
+      const ms = port.take(network, `${req.method === "POST" ? "form" : "page"} ${path}`, held?.user ?? waits);
       if (ms) throw new Flood(Math.ceil(ms / 1000));
     }
-    const step = unpack<Step>(jar[COOKIE.step]) ?? {};
     const keepStep = (s: Step) => put(COOKIE.step, pack(s), 30 * minute);
     const note = unpack<{ say: string }>(jar[COOKIE.note])?.say;
     const say = (text: string) => put(COOKIE.note, pack({ say: text }), 5 * minute);
@@ -551,13 +555,23 @@ export function webPages(port: Port) {
       if (done || get || kind !== "step" || !step.signIn) return plain(done ? "done" : "wait");
       const answer = await call("/api/sign-in/check", { signIn: step.signIn });
       if ("no" in answer) {
-        if (answer.no === "link_over" || answer.no === "limit") return plain("wait");
+        // Out of reach or busy for now: the screen stays and asks again.
+        if (["unreachable", "limit", "invalid"].includes(answer.no)) return plain("wait");
+        // Over, or its answer was lost: the screen stops asking and says so. Nothing changes: another tab may be further.
+        if (answer.no === "link_over") return plain(`over\n${answer.say}`);
         say(answer.say);
         drop(COOKIE.step);
         return plain("/sign-in");
       }
       if ("ask" in answer && answer.ask === "wait") return plain("wait");
       return plain(await lead(answer, step) ?? "wait");
+    }
+    if (path === "/back") {
+      if (get) return go("/check-mail");
+      if (step.signIn) await call("/api/sign-in/check", { signIn: step.signIn, back: true });
+      drop(COOKIE.step);
+      const to = step.purpose === "sign-up" ? "/sign-up" : step.purpose === "reset" ? "/forgot" : "/sign-in";
+      return go(step.next ? `${to}?next=${encodeURIComponent(step.next)}` : to);
     }
     if (path === "/continue") {
       drop(COOKIE.step);

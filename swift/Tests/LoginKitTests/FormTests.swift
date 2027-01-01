@@ -518,8 +518,37 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
     }
 
     @Test func backGivesTheWaitingSignInUp() async {
-        let (_, store, flow) = await restarted(after: { $0.reset() })
+        let (login, store, flow) = await restarted()
+        flow.reset()
+        await flow.leaving?.value
         #expect(flow.step == .form && store.read("waiting") == nil)
+        #expect(login.calls("/api/sign-in/check").last?.body["signIn"].text == "sig_1.secret")
+        #expect(login.calls("/api/sign-in/check").last?.body["back"] == true)
+    }
+
+    @Test func aLostAnswerEndsTheWaitingWithWords() async {
+        let (login, store, flow) = await restarted()
+        login.on("/api/sign-in/check", ["no": "link_over", "say": "That sign-in is over. Start again."])
+        await flow.check()
+        #expect(flow.step == .form && flow.refusal?.say == "That sign-in is over. Start again." && store.read("waiting") == nil)
+    }
+
+    @Test func aRestartKeepsTheMailsOwnTimeAndListeningEndsWithIt() async throws {
+        let (login, store, flow) = await restarted()
+        let mail = try #require(session(login, store).waiting?.mail)
+        #expect(flow.mailedUntil == mail && mail.timeIntervalSinceNow <= 10 * 60)
+        var kept = try #require(session(login, store).waiting)
+        kept.mail = Date().addingTimeInterval(-1)
+        session(login, store).wait(kept)
+        let late = SignInFlow(session(login, store))
+        await late.open(.signIn)
+        await late.listen(every: 0)
+        #expect(login.calls("/api/sign-in/check").isEmpty)
+        // A new mail is listened for again.
+        await late.resend()
+        login.on("/api/sign-in/check", signedIn())
+        await late.listen(every: 0)
+        #expect(late.step == .signedIn)
     }
 
     @Test func aWaitingSignInIsDroppedOnceItIsOver() async throws {

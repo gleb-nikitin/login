@@ -195,8 +195,15 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         changed()
     }
 
-    /// Gives up the sign-in under way, such as on "Back".
+    /// The telling of the login that a sign-in was given up, while it is on its way.
+    private(set) var leaving: Task<Void, Never>?
+
+    /// Gives up the sign-in under way, such as on "Back": its mail opens nothing from here on (R-MAIL-2).
     public func reset() {
+        if let signed {
+            let client = session.client
+            leaving = Task { _ = await client.call("/api/sign-in/check", .object(["signIn": signed, "back": true])) }
+        }
         session.wait(nil)
         clear()
     }
@@ -265,10 +272,24 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         return false
     }
 
+    private var checking = false
+
+    /// While the code screen shows and its mail works: asks at once, then after each pause. Run again on each return to
+    /// the front and for each new mail (`mailedUntil`).
+    public func listen(every seconds: Double = 3) async {
+        while listens && !Task.isCancelled && Date() < mailedUntil {
+            // A task of its own: the answer that leaves this screen cancels the loop, not the sign-in it brings.
+            await Task { await check() }.value
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+        }
+    }
+
     /// Asks once. Until there is an answer to act on, nothing on the screen changes: what is typed stays, and so does
     /// what the login said about it.
     public func check() async {
-        guard listens, !busy, let signed else { return }
+        guard listens, !busy, !checking, let signed else { return }
+        checking = true
+        defer { checking = false }
         let asked = turn
         let answer = await session.client.call("/api/sign-in/check", .object(["signIn": signed]))
         guard asked == turn, listens else { return }
@@ -277,7 +298,14 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         if case .ask("wait", _) = answer {} else if case .no = answer {} else { turn += 1 }
         switch answer {
         case .ask("wait", _): return
-        case .no(let no) where ["link_over", "limit", "unreachable"].contains(no.code): return
+        case .no(let no) where ["limit", "unreachable", "invalid"].contains(no.code): return
+        case .no(let no) where no.code == "link_over":
+            // A typed code under way has its own answer. Else this one is over, or what it led to was lost: start again.
+            if busy { return }
+            session.wait(nil)
+            clear()
+            refusal = no
+            return
         case .no(let no): refusal = no
         default: refusal = nil; warnings = []
         }
@@ -477,7 +505,7 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         let kept = session.waiting
         let until = kept?.signIn == signIn ? kept?.until : nil
         session.wait(Waiting(signIn: signIn, email: email, why: why, purpose: purpose, side: side.rawValue, way: way.rawValue,
-                             until: until ?? Date().addingTimeInterval(30 * 60)))
+                             until: until ?? Date().addingTimeInterval(30 * 60), mail: mailedUntil))
     }
 
     private func resume() {
@@ -488,7 +516,7 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         side = Side(rawValue: kept.side) ?? side
         way = WayIn(rawValue: kept.way) ?? way
         step = .code(email: kept.email, why: kept.why)
-        mailedUntil = kept.until
+        mailedUntil = kept.mail ?? kept.until
     }
 
     private func signedIn(_ answer: JSON) async {

@@ -139,7 +139,8 @@ export type CheckMail = Form & {
 export function checkMail(look: Look, o: CheckMail) {
   const { purpose } = o, to = `<strong>${esc(o.email)}</strong>`;
   const from = purpose === "new-address" ? back("/account/profile", "account") : purpose === "confirm" || purpose === "prove" ? back((purpose === "prove" && o.from) || "/account", "account")
-    : purpose === "sign-up" ? back("/sign-up", "sign up") : purpose === "reset" ? back("/forgot", "forgot password") : back("/sign-in", "sign in");
+    // Before anybody is in, "Back" is a press: it gives this sign-in up, so that its mail signs nobody in (R-MAIL-2).
+    : form(o, "/back", `<button class="button back"><span aria-hidden="true">‹</span> Back to ${purpose === "sign-up" ? "sign up" : purpose === "reset" ? "forgot password" : "sign in"}</button>`);
   const told = {
     common: `Many people use this password, so on a new device we also ask for a code. We sent it to ${to}, with a link. They work for 10 minutes.`,
     reset: `If there is an account for ${to}, we sent it a link and a code to choose a new password. They work for 30 minutes.`,
