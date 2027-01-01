@@ -548,6 +548,29 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         #expect(next.step == .code(email: "new@company.example", why: nil))
     }
 
+    @Test func anOlderWindowThatEndsOrGoesOnKeepsTheNewerWaitingSignIn() async {
+        for over in [true, false] {
+            let login = Played(), store = MemoryStore()
+            login.when("/api/sign-in/code") { body in
+                let own = body["email"].text == "old@company.example" ? "sig_old.secret" : "sig_new.secret"
+                return ["ask": "code", "signIn": .string(own), "email": body["email"]]
+            }
+            login.on("/api/sign-in/check", ["no": "link_over", "say": "That sign-in is over. Start again."])
+            login.on("/api/code", ["ask": "second_step", "signIn": "sig_old.secret"])
+            let shared = session(login, store)
+            let older = SignInFlow(shared), newer = SignInFlow(shared)
+            for (flow, email) in [(older, "old@company.example"), (newer, "new@company.example")] {
+                await flow.open(.signIn)
+                flow.way = .mail
+                await flow.submit(email: email, password: "")
+            }
+            #expect(shared.waiting?.signIn == "sig_new.secret")
+            if over { await older.check() } else { await older.enter(code: "12345678") }
+            #expect(older.step == (over ? .form : .secondStep))
+            #expect(shared.waiting?.signIn == "sig_new.secret")
+        }
+    }
+
     @Test func aLostAnswerEndsTheWaitingWithWords() async {
         let (login, store, flow) = await restarted()
         login.on("/api/sign-in/check", ["no": "link_over", "say": "That sign-in is over. Start again."])

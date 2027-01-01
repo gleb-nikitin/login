@@ -204,9 +204,14 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
             let client = session.client
             leaving = Task { _ = await client.call("/api/sign-in/check", .object(["signIn": signed, "back": true])) }
         }
-        // Another window of the app may have saved a newer step since: that one stays.
-        if session.waiting?.signIn == signIn { session.wait(nil) }
+        forgetWaiting()
         clear()
+    }
+
+    /// Drops the saved step of this form's own sign-in. Another window of the app may have saved a newer one since: that
+    /// one stays.
+    private func forgetWaiting() {
+        if session.waiting?.signIn == signIn { session.wait(nil) }
     }
 
     private func clear() {
@@ -303,7 +308,7 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         case .no(let no) where no.code == "link_over":
             // A typed code under way has its own answer. Else this one is over, or what it led to was lost: start again.
             if busy { return }
-            session.wait(nil)
+            forgetWaiting()
             clear()
             refusal = no
             return
@@ -494,14 +499,14 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         // Past the code, there is nothing left to come back to.
         switch step {
         case .form, .closed, .code, .showCode: break
-        default: session.wait(nil)
+        default: forgetWaiting()
         }
         changed()
     }
 
     /// The confirmation of a new account is not kept: that account is in already.
     private func keepWaiting(_ email: String, _ why: String?) {
-        guard let signIn, why != "confirm" else { return session.wait(nil) }
+        guard let signIn, why != "confirm" else { return forgetWaiting() }
         // Sent again, the mail does not make the sign-in live longer.
         let kept = session.waiting
         let until = kept?.signIn == signIn ? kept?.until : nil
