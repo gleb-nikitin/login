@@ -48,7 +48,7 @@ export function mailLink(core: Core, calls: ReturnType<typeof api>, log: Log, an
     const panel = said ? view.linkTapped(said, home)
       : "ask" in answer && answer.ask === "show_code"
       ? answer.tap ? view.linkTap(answer.tap, home)
-        : view.linkCode(answer.code!, back ? { name: app.name, address: `${back}#${token}` } : undefined, home)
+        : view.linkCode(answer.code!, back ? { name: app.title ?? app.name, address: `${back}#${token}` } : undefined, home)
       : view.linkSaid("no" in answer ? answer.say : "Open this mail on the device where you are signing in.", home);
     return Response.json({ panel }, { headers });
   };

@@ -177,7 +177,7 @@ export async function world(options: { home?: string; more?: boolean; onChange?:
     apps: [
       { name: "notes", kind: "host", address: HOST },
       { name: "photos", kind: "web", address: PHOTOS, key },
-      { name: "files", kind: "linux", returns: [`${FILES}/mail-link`] },
+      { name: "files", title: "Company Files", kind: "linux", returns: [`${FILES}/mail-link`] },
       ...(options.more ? [{ name: "gallery", kind: "web" as const, address: GALLERY, key: keys.gallery }, { name: "shop", kind: "web" as const, address: SHOP, key: keys.shop }] : []),
     ],
     providers: options.providers?.settings,

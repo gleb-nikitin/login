@@ -273,6 +273,8 @@ describe("in an app on the user's computer", () => {
     await mailReader.send(address);
     const shown = JSON.parse((await mailReader.send(address, { form: { token } })).text) as { panel: string };
     expect(shown.panel).toContain(`href="${FILES}/mail-link#${token}"`);
+    // The button says what people call the app, not its name in the settings.
+    expect(shown.panel).toContain(">Open Company Files</a>");
     // Back leads to where the users sign in, not to the operators' page of the login's host.
     expect(shown.panel).toContain(`href="${HOST}/sign-in"`);
     // The new address is not confirmed yet, so the mailbox's owner is asked whose the account is (R-NEW-3).
