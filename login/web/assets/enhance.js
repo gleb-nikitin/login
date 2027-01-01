@@ -161,17 +161,21 @@ if (signUp) {
 }
 
 // A field that shows what is saved: its button rests as "… saved" until the value differs (or rests as it is, with
-// nothing saved). Without scripts the button is always there to press. A value that was refused is not a saved one.
+// nothing saved), and the form sends nothing, whether by Enter or any button. Without scripts the button is always
+// there to press, and says what a press does.
 for (const input of document.querySelectorAll("input[data-saved]")) {
-  const button = input.form.querySelector("button.save");
+  const button = input.form.querySelector("button.save, button.kept");
   if (!button) continue;
-  const saved = input.hasAttribute("aria-invalid") ? null : input.dataset.saved.trim();
+  const saved = input.dataset.saved.trim(), usual = button.innerHTML;
+  const unchanged = () => input.value.trim() === saved && !input.hasAttribute("aria-invalid");
   const judge = () => {
     if (button.dataset.pause) return;
-    const rest = input.value.trim() === saved;
+    const rest = unchanged();
     button.disabled = rest;
-    button.textContent = rest && (saved || button.dataset.done) ? button.dataset.word : button.dataset.usual;
+    if (rest && (saved || button.dataset.done)) button.textContent = button.dataset.word;
+    else button.innerHTML = usual;
   };
+  input.form.addEventListener("submit", (e) => { if (unchanged()) e.preventDefault(); });
   input.addEventListener("input", judge);
   button.addEventListener("rested", judge);
   addEventListener("pageshow", judge);
@@ -270,10 +274,13 @@ if (link) {
   history.replaceState(null, "", location.pathname);
   const lost = () => (link.textContent = "Something went wrong. Open the link from your mail again.");
   // `tap`: the press of "Sign in on ...", which signs in the app that asked (R-MAIL-2). Opening the page never does.
-  const hand = (tap) => fetch(location.pathname, { method: "POST", body: new URLSearchParams({ form: link.dataset.link, token, ...(tap ? { tap: "1" } : {}) }) })
+  // One request at a time: a second one would find the link spent and say so over the sign-in that worked.
+  let asking = false;
+  const hand = (tap) => !asking && (asking = true) && fetch(location.pathname, { method: "POST", body: new URLSearchParams({ form: link.dataset.link, token, ...(tap ? { tap: "1" } : {}) }) })
     .then((r) => r.json())
     .then((answer) => {
       if (answer.next) return location.replace(answer.next);
+      asking = false;
       if (answer.panel) {
         link.className = "stack";
         link.innerHTML = answer.panel;
@@ -318,7 +325,13 @@ document.querySelector("[data-again]")?.addEventListener("click", (e) => {
 for (const button of document.querySelectorAll("button[data-copy]")) {
   if (!navigator.clipboard) continue;
   button.hidden = false;
-  button.onclick = () => navigator.clipboard.writeText(button.dataset.copy).then(() => (button.textContent = "Copied"), () => (button.textContent = "Not copied"));
+  const usual = button.textContent;
+  const say = (word) => {
+    button.textContent = word;
+    button.disabled = true;
+    setTimeout(() => { button.textContent = usual; button.disabled = false; }, 2000);
+  };
+  button.onclick = () => navigator.clipboard.writeText(button.dataset.copy).then(() => say("Copied"), () => say("Not copied"));
 }
 
 // The token of "Undo this change" stands behind the "#": it leaves the address bar and goes into the form.
@@ -400,9 +413,10 @@ function answered() {
       button.removeAttribute("aria-busy");
       button.textContent = done;
       heard(done);
-      // A save rests; any other button gets its own words back.
-      if (button.classList.contains("save")) button.dispatchEvent(new Event("rested"));
-      else setTimeout(() => { if (button.textContent === done) button.textContent = usual; }, 2000);
+      // A save rests. Any other button cannot be pressed while it says what happened, then gets its own words back.
+      if (button.classList.contains("save")) return button.dispatchEvent(new Event("rested"));
+      button.disabled = true;
+      setTimeout(() => { button.textContent = usual; button.disabled = false; }, 2000);
     };
     if (!left) { show(); continue; }
     button.dataset.pause = "1";

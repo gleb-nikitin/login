@@ -103,7 +103,8 @@ public struct AccountInfo: Sendable, Equatable {
     /// A field was typed in: what was said about its earlier text goes. An emptied field keeps it, as the screen empties
     /// passwords and codes itself.
     public func edited(_ field: String, _ text: String) {
-        guard !text.isEmpty else { return }
+        // The screen never empties the address itself: emptied, it was the person.
+        guard !text.isEmpty || field == "email" else { return }
         edits[field, default: 0] += 1
         if field == "password" && passwordSaved {
             passwordSaved = false
@@ -292,7 +293,7 @@ public struct AccountInfo: Sendable, Equatable {
 
     private func run(_ path: String, _ body: JSON = [:], at place: String = "", asking: (@MainActor () async -> Void)? = nil, then: @MainActor () async -> Void = {}) async {
         at = place
-        passwordSaved = false
+        if place == "password" { passwordSaved = false }
         refusal = nil
         sendSays = nil
         codeSays = nil

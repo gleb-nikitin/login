@@ -237,6 +237,8 @@ struct Press<Content: View>: View {
                 if working != nil && working != title && !still { ProgressView().controlSize(.small).accessibilityHidden(true) }
             }
         }
+        // Words about what happened are not an offer to do it: no press until the button says what it does again.
+        .disabled(answer != nil)
     }
 }
 

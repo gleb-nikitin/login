@@ -28,18 +28,23 @@ function element(tag = "div"): any {
 const settled = () => Bun.sleep(5);
 
 /** Runs one of the pages' scripts against the elements it finds and the answers its requests get. */
-async function script(name: "sso" | "enhance", found: Record<string, any>, url: string, answers: object[]) {
+async function script(name: "sso" | "enhance", found: Record<string, any>, url: string, answers: object[],
+  { all = {} as Record<string, any[]> } = {}) {
+  const store = new Map<string, string>();
   const at = new URL(url), went: string[] = [], asked: string[] = [];
   const location = { pathname: at.pathname, search: at.search, hash: at.hash, replace: (to: string) => went.push(to), assign: (to: string) => went.push(to), reload: () => went.push("reload") };
-  const document = { querySelector: (s: string) => found[s] ?? null, querySelectorAll: () => [], createElement: element, documentElement: element() };
+  const document = { querySelector: (s: string) => found[s] ?? null, querySelectorAll: (s: string) => all[s] ?? [], createElement: element, documentElement: element() };
+  const heard: Record<string, ((event: any) => void)[]> = {};
+  const session = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
   const fetch = async (_: string, init: { body: URLSearchParams }) => {
     asked.push(String(init.body));
     return { json: async () => answers.shift() };
   };
   const source = await Bun.file(join(import.meta.dir, "..", "web", "assets", `${name}.js`)).text();
-  new Function("document", "location", "history", "fetch", "addEventListener", source)(document, location, { replaceState: () => (location.hash = "") }, fetch, () => {});
+  const listen = (type: string, run: (event: any) => void) => (heard[type] ??= []).push(run);
+  new Function("document", "location", "history", "fetch", "addEventListener", "sessionStorage", source)(document, location, { replaceState: () => (location.hash = "") }, fetch, listen, session);
   await settled();
-  return { went, asked };
+  return { went, asked, fire: (type: string, event: object) => heard[type]?.forEach((run) => run(event)) };
 }
 const retry = (place: any) => place.children.find((c: any) => c.tag === "button");
 
@@ -119,5 +124,67 @@ describe("turned away for now", () => {
     const body = await refused.json() as object, contract = api.components.schemas.No;
     expect(Object.keys(body).filter((k) => !(k in contract.properties))).toEqual([]);
     expect(body).toMatchObject({ no: "limit", flood: true });
+  });
+});
+
+describe("one press, and what a button says of it", () => {
+  test("\"Sign in on iPhone\" pressed twice asks once", async () => {
+    const place = element(), button = element("button");
+    place.dataset.link = "form-token";
+    place.querySelector = () => button;
+    const page = await script("enhance", { "[data-link]": place }, `${HOST}/mail-link#token`, [{ panel: "<button data-tap></button>" }, { panel: "<p></p>" }]);
+    button.onclick();
+    button.onclick();
+    await settled();
+    expect(page.asked).toHaveLength(2);
+    expect(page.asked[1]).toContain("tap=1");
+  });
+
+  /** A field with what is saved in it and its form's button, as the account page holds them. */
+  function saved(name: string, value: string) {
+    const b = element("button"), listeners: Record<string, ((event: any) => void)[]> = {};
+    let markup = `Save ${name}`;
+    Object.defineProperty(b, "innerHTML", { get: () => markup, set: (v: string) => (markup = v) });
+    Object.defineProperty(b, "textContent", { get: () => markup, set: (v: string) => (markup = v) });
+    b.dataset = { word: `${name} saved` };
+    let submit: (event: any) => void = () => {};
+    const form = { querySelector: () => b, addEventListener: (_: string, run: (event: any) => void) => (submit = run) };
+    const input: any = {
+      name, value, dataset: { saved: value }, form, invalid: false,
+      hasAttribute: (a: string) => a === "aria-invalid" && input.invalid,
+      addEventListener: (type: string, run: (event: any) => void) => (listeners[type] ??= []).push(run),
+      dispatchEvent: (e: Event) => listeners[e.type]?.forEach((run) => run(e)),
+      type: (text: string) => { input.value = text; input.invalid = false; input.dispatchEvent(new Event("input")); },
+    };
+    return { input, b, submit: (event: object) => submit(event) };
+  }
+
+  test("an address put back rests again, after a refusal and after a warning", async () => {
+    const email = saved("email", "rita@company.com");
+    // The page as a refused or doubted address leaves it: the field holds what was typed, and says so.
+    email.input.value = "rita@gmial.com";
+    email.input.invalid = true;
+    email.b.innerHTML = "<span>Continue anyway</span>";
+    await script("enhance", {}, `${HOST}/account/profile`, [], { all: { "input[data-saved]": [email.input] } });
+    expect(email.b.disabled).toBe(false);
+    email.input.type("rita@company.com");
+    expect([email.b.disabled, email.b.textContent]).toEqual([true, "email saved"]);
+    email.input.type("");
+    expect([email.b.disabled, email.b.innerHTML]).toEqual([false, "<span>Continue anyway</span>"]);
+  });
+
+  test("an unchanged value is not sent, by Enter or any button; a changed one is", async () => {
+    const email = saved("email", "rita@company.com");
+    await script("enhance", {}, `${HOST}/account/profile`, [], { all: { "input[data-saved]": [email.input] } });
+    const held = () => {
+      let prevented = false;
+      email.submit({ preventDefault: () => (prevented = true) });
+      return prevented;
+    };
+    expect(held()).toBe(true);
+    email.input.type("rita@gmial.com");
+    expect(held()).toBe(false);
+    email.input.type(" rita@company.com ");
+    expect(held()).toBe(true);
   });
 });

@@ -179,8 +179,8 @@ ${purpose === "common" ? `<a class="button" href="/sign-in?way=link">Use another
 
 const sendAgain = (f: Form, n?: Note) => {
   const here = n?.at === "resend" ? n : undefined;
-  // It says "Sent" for a moment and is ready to send once more.
-  return form(f, "/resend", `<button class="button"${here?.done ? ` data-done="${esc(here.done)}" data-usual="Send again"` : ""}>${esc(here?.done ?? "Send again")}</button>`)
+  // With scripts it says "Sent" for a moment, then is ready to send once more.
+  return form(f, "/resend", `<button class="button"${here?.done ? ` data-done="${esc(here.done)}" data-usual="Send again"` : ""}>Send again</button>`)
     + (here?.bad ? wrong(here.say) : here?.say ? `<p class="quiet" role="status">${esc(here.say)}</p>` : "");
 };
 
@@ -352,14 +352,11 @@ export function account(look: Look, o: AccountPage) {
   };
   /** A button that saves: it rests as `word` while its field holds what is saved, and says it right after the save. */
   const save = (at: string, usual: string, word: string) =>
-    `<button class="button save" data-word="${word}" data-usual="${usual}"${n?.at === at && n.done ? ` data-done="${word}"` : ""}>${n?.at === at && n.done ? word : usual}</button>`;
-  /** A button that stays after its press: it says what happened, then its own words again. */
-  const answered = (at: string, usual: string) =>
-    n?.at === at && n.done ? { attrs: ` data-done="${esc(n.done)}" data-usual="${esc(usual)}"`, words: esc(n.done) } : { attrs: "", words: esc(usual) };
-  const button = (at: string, usual: string, name = usual) => {
-    const b = answered(at, usual);
-    return `<button class="button"${b.attrs}${name === usual ? "" : ` aria-label="${esc(name)}"`}>${b.words}</button>${said(at)}`;
-  };
+    `<button class="button save" data-word="${word}" data-usual="${usual}"${n?.at === at && n.done ? ` data-done="${word}"` : ""}>${usual}</button>`;
+  /** A button that stays after its press. The page holds its own words; the script shows what happened for a moment. */
+  const answered = (at: string, usual: string) => (n?.at === at && n.done ? ` data-done="${esc(n.done)}" data-usual="${esc(usual)}"` : "");
+  const button = (at: string, usual: string, name = usual) =>
+    `<button class="button"${answered(at, usual)}${name === usual ? "" : ` aria-label="${esc(name)}"`}>${esc(usual)}</button>${said(at)}`;
   // Under the address it is about.
   const pending = () => (!a.email && a.email_unconfirmed
     ? `<div class="stack"><p class="notice">Confirm your email. Until you do, whoever owns that mailbox can take this account.</p>${form(o, "/account/confirm", `${as}<button class="button">Send the confirmation mail</button>`)}</div>`
@@ -383,7 +380,7 @@ ${sendAgain(o, n?.at === "resend" ? (placed = true, n) : undefined)}</div>`;
     profile: () => `<section class="stack" aria-label="Name">${form(o, "/account/name", `${as}${field({ name: "name", label: "Name", value: a.name ?? "", autocomplete: "name", focus: !!o.nameError, maxlength: 64, note: esc(o.nameError ?? ""), invalid: !!o.nameError, saved: a.name ?? "" })}${save("name", "Save name", "Name saved")}`)}</section>
 <section class="stack" aria-label="Email">${form(o, "/account/email", `${as}${o.emailWarning ? hidden("warned", o.typed ?? "") : ""}${emailField(o.typed ?? email, { autocomplete: "email", saved: email, focus: !!o.emailError || !!o.emailWarning, invalid: !!o.emailError, note: o.emailWarning ? emailNote(o.emailWarning) : esc(o.emailError ?? "") })}
 ${o.emailWarning
-    ? `<button class="button kept" name="accept" value="${esc(o.emailWarning.id)}" data-kept="${esc(o.typed ?? "")}"><span class="anyway">Continue anyway</span><span class="usual">Save email</span></button>`
+    ? `<button class="button kept" name="accept" value="${esc(o.emailWarning.id)}" data-kept="${esc(o.typed ?? "")}" data-word="Email saved"><span class="anyway">Continue anyway</span><span class="usual">Save email</span></button>`
     : save("email", "Save email", "Email saved")}`)}
 ${waiting()}${pending()}</section>`,
     ways: () => `<section class="stack" aria-label="Password">
@@ -394,7 +391,7 @@ ${o.warning
     : save("password", a.password ? "Change password" : "Set password", "Password saved")}`)}</section>
 ${o.passkeys || a.passkeys.length ? `<section class="stack" aria-label="Passkeys"><h3 class="heading">Passkeys</h3>
 ${a.passkeys.length ? `<ul class="plain">${keys()}</ul>` : '<p class="quiet">Sign in with your fingerprint, face or screen lock.</p>'}${said("passkeys")}
-${o.passkeys ? passkeyButton(o, "add", answered("passkey", "Add a passkey").words, "", a.user, "", answered("passkey", "Add a passkey").attrs) + passkeySaid : ""}</section>` : ""}
+${o.passkeys ? passkeyButton(o, "add", "Add a passkey", "", a.user, "", answered("passkey", "Add a passkey")) + passkeySaid : ""}</section>` : ""}
 <section class="stack" aria-label="Authenticator app"><h3 class="heading">Authenticator app</h3>${said("app")}${a.authenticator.on
     ? `<p>${a.authenticator.second_step ? "On. A sign-in with your password also asks for its code." : "On. It gets you back in if you lose the other ways."}</p>
 ${form(o, "/account/authenticator", `${as}${hidden("do", "second-step")}${a.authenticator.second_step ? "" : hidden("on", "1")}${button("app:second-step", a.authenticator.second_step ? "Turn the second step off" : "Turn the second step on")}`)}

@@ -2,6 +2,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import * as authenticator from "../authenticator";
 import { command } from "../command";
 import { rememberSource } from "../web";
 import { openStore } from "../web/store";
@@ -278,6 +279,21 @@ describe("on a second server", () => {
 });
 
 describe("in an app on the user's computer", () => {
+  test("an iPhone app's button on the login's page reads \"Open iPhone\"", async () => {
+    const w = await world({ apps: [{ name: "iphone", title: "Company Login", kind: "ios", returns: ["companyapp://mail-link"] }] });
+    const call = await w.login.handle(new Request(`${LOGIN}/api/sign-in/code`, {
+      method: "POST", body: JSON.stringify({ email: "rita@company.com" }),
+      headers: { "content-type": "application/json", "x-version": "1", "x-app": "iphone", "x-forwarded-for": "203.0.113.9" },
+    }));
+    expect(call!.status).toBe(200);
+    await w.login.tick();
+    const [address, token] = (await w.mail()).link.split("#") as [string, string];
+    const reader = browser(w.sites);
+    await reader.send(address);
+    const shown = JSON.parse((await reader.send(address, { form: { token } })).text) as { panel: string };
+    expect(shown.panel).toContain(`href="companyapp://mail-link#${token}">Open iPhone</a>`);
+  });
+
   test("the same forms, tokens of its own, and the button on the login's page opens the app (R-MAIL-2)", async () => {
     const w = await world(), app = browser(w.sites), mailReader = browser(w.sites);
     await w.signUp(browser(w.sites));
@@ -656,11 +672,22 @@ describe("what a press is answered with", () => {
     ] as const) {
       expect((await press(path, fields, section)).to).toBeDefined();
       const page = await get(section);
-      expect(page).toContain(`data-done="${words}">${words}</button>`);
+      // The page holds what a press does; only the script shows what happened, on a button that takes no press.
+      expect(page).toContain(`data-done="${words}">${words.startsWith("Name") ? "Save name" : "Change password"}</button>`);
       expect(page).not.toContain('class="notice" role="status"');
       // Said once: the next look at the page is at rest.
       expect(await get(section)).not.toContain("data-done");
     }
+  });
+
+  test("a button never carries a past word over what its press does, such as turning the second step off (R-IN-2)", async () => {
+    const { w, get, press } = await signedIn();
+    await press("/account/authenticator", { do: "start" }, "/account/ways").then(async (page) => {
+      const value = (name: string) => page.text.match(new RegExp(`name="${name}" value="([^"]+)"`))![1]!.replaceAll("&amp;", "&");
+      await press("/account/authenticator", { do: "confirm", secret: value("secret"), uri: value("uri"), code: authenticator.totp(value("secret"), authenticator.stepOf(w.clock.now())) }, "/account/ways");
+    });
+    await press("/account/authenticator", { do: "second-step", on: "1" }, "/account/ways");
+    expect(await get("/account/ways")).toContain('data-done="Second step on" data-usual="Turn the second step off">Turn the second step off</button>');
   });
 
   test("a new address waits in Profile, under the field, with its code and what is wrong with it", async () => {
@@ -674,12 +701,12 @@ describe("what a press is answered with", () => {
     expect(wrong.text).toContain("Confirm new email");
     expect((await press("/resend", {})).to).toBe("/account/profile");
     const again = await get("/account/profile");
-    expect(again).toContain('data-done="Sent" data-usual="Send again">Sent</button>');
+    expect(again).toContain('data-done="Sent" data-usual="Send again">Send again</button>');
     expect(again).toContain("Only the newest mail works.");
     await press("/account/email/code", { code: (await w.mail("new@company.com")).code });
     const saved = await get("/account/profile");
     expect(saved).toContain('value="new@company.com"');
-    expect(saved).toContain('data-done="Email saved">Email saved</button>');
+    expect(saved).toContain('data-done="Email saved">Save email</button>');
     expect(saved).not.toContain("Confirm new email");
   });
 

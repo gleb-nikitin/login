@@ -1,6 +1,7 @@
 // The login's own page for a mailed link that opened no app: the code to type, and a button that opens the app (R-MAIL-2).
 import type { Server } from "bun";
 import { labelOf, type api } from "../api";
+import { openName } from "../sign-in";
 import { readBody } from "../front";
 import { door } from "./door";
 import type { Caller, Core } from "../core";
@@ -48,7 +49,7 @@ export function mailLink(core: Core, calls: ReturnType<typeof api>, log: Log, an
     const panel = said ? view.linkTapped(said, home)
       : "ask" in answer && answer.ask === "show_code"
       ? answer.tap ? view.linkTap(answer.tap, home)
-        : view.linkCode(answer.code!, back ? { name: app.title ?? app.name, address: `${back}#${token}` } : undefined, home)
+        : view.linkCode(answer.code!, back ? { name: openName(app, caller.label), address: `${back}#${token}` } : undefined, home)
       : view.linkSaid("no" in answer ? answer.say : "Open this mail on the device where you are signing in.", home);
     return Response.json({ panel }, { headers });
   };

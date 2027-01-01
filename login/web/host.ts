@@ -2,6 +2,7 @@
 import type { Server } from "bun";
 import * as accounts from "../accounts";
 import { labelOf, type api } from "../api";
+import { openName } from "../sign-in";
 import { addressOf } from "../front";
 import { loginOrigin } from "../letters";
 import type { Caller, Core } from "../core";
@@ -69,7 +70,7 @@ export function hostPort(core: Core, calls: ReturnType<typeof api>, log: Log, ap
     openLink(token) {
       const named = core.settings.apps.find((a) => a.name === core.mails.peek(token)?.app);
       const back = named && !("address" in named) ? named.returns?.[0] : undefined;
-      return back ? { name: named!.title ?? named!.name, address: `${back}#${token}` } : undefined;
+      return back ? { name: openName(named!), address: `${back}#${token}` } : undefined;
     },
 
     async signOut(held, _cookie, everywhere, person) {

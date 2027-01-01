@@ -110,6 +110,9 @@ function asking(caller: Caller): { name: string; system: string } | undefined {
   const system = caller.app.kind === "ios" && /iPad/.test(caller.label) ? "iPad" : own;
   return { name: `${caller.app.title ?? caller.app.name} on ${system}`, system };
 }
+/** What the login page's button opens: a phone app is "iPhone" to its user ("Open iPhone"), any other goes by its title. */
+export const openName = (app: Caller["app"], label = "") =>
+  app.kind === "ios" ? (/iPad/.test(label) ? "iPad" : SYSTEMS.ios!) : app.title ?? app.name;
 
 // --- the row -----------------------------------------------------------------
 

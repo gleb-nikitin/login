@@ -1076,3 +1076,30 @@ private final class Found: @unchecked Sendable {
     await flow.resend()
     #expect(flow.sent == nil && flow.refusal?.say == "Too many tries.")
 }
+
+@MainActor @Test func anEmptiedAddressTakesItsWarningAway() async {
+    let login = Played()
+    let session = session(login, MemoryStore())
+    await session.adopt(signedIn()["done"]["session"])
+    let model = AccountModel(session)
+    login.on("/api/account", account())
+    login.on("/api/account/email", ["ask": "accept", "warnings": .array([.object(["id": "doubtful_email", "field": "email", "say": "Did you mean gmail.com?"])])])
+    await model.changeEmail("rita@gmial.com")
+    #expect(!model.warnings.isEmpty)
+    model.edited("email", "")
+    #expect(model.warnings.isEmpty)
+}
+
+@MainActor @Test func aRefusalElsewhereLeavesThePasswordSaved() async {
+    let login = Played()
+    let session = session(login, MemoryStore())
+    await session.adopt(signedIn()["done"]["session"])
+    let model = AccountModel(session)
+    login.on("/api/account", account())
+    login.on("/api/account/password", ["done": .object([:])])
+    await model.setPassword("a long enough password")
+    #expect(model.passwordSaved)
+    login.on("/api/account/authenticator/start", ["no": "limit", "say": "Too many tries."])
+    await model.startAuthenticator()
+    #expect(model.refusal != nil && model.passwordSaved)
+}

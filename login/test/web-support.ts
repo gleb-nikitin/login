@@ -162,7 +162,7 @@ export function browser(sites: Record<string, Handle>, kind: { drops?: boolean }
   return { send, post, jar, asks, joined, visit };
 }
 
-export async function world(options: { home?: string; more?: boolean; onChange?: (change: { kind: string; user: string }) => void; providers?: ReturnType<typeof standIn>; limits?: Settings["limits"] } = { home: "/" }) {
+export async function world(options: { home?: string; more?: boolean; onChange?: (change: { kind: string; user: string }) => void; providers?: ReturnType<typeof standIn>; limits?: Settings["limits"]; apps?: Settings["apps"] } = { home: "/" }) {
   const dir = mkdtempSync(join(tmpdir(), "login-web-"));
   let at = Date.UTC(2026, 0, 1);
   const clock = { now: () => at, wait: (ms: number) => void (at += ms) };
@@ -178,6 +178,7 @@ export async function world(options: { home?: string; more?: boolean; onChange?:
       { name: "notes", kind: "host", address: HOST },
       { name: "photos", kind: "web", address: PHOTOS, key },
       { name: "files", title: "Company Files", kind: "linux", returns: [`${FILES}/mail-link`] },
+      ...(options.apps ?? []),
       ...(options.more ? [{ name: "gallery", kind: "web" as const, address: GALLERY, key: keys.gallery }, { name: "shop", kind: "web" as const, address: SHOP, key: keys.shop }] : []),
     ],
     providers: options.providers?.settings,
