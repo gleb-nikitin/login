@@ -1,5 +1,5 @@
 {
- "version": "1.10.0",
+ "version": "1.10.1",
  "releases": "https://github.com/gleb-nikitin/login/releases",
  "advisories": "https://github.com/gleb-nikitin/login/security/advisories",
  "files": {
@@ -15,7 +15,7 @@
   "Sources/LoginKit/JSON.swift": "88c01e8f45321d215ae6d762efff49a7ca81f4c72715794124ee4cee9f95a553",
   "Sources/LoginKit/LoginSession.swift": "a132844a32859463da908260a5e808ebaa4ef60d332292934147a6e3567b80d4",
   "Sources/LoginKit/Store.swift": "cc94965e60f90b1fcaa791c553f604f19b256d20f84fc1c2d45c978578ddd776",
-  "Sources/LoginUI/AccountView.swift": "111c866089ec7c206af11a138797463c152a6ad4f8b3a40548e923643797a4a7",
+  "Sources/LoginUI/AccountView.swift": "4ac22f23fce7a79944c783f532341b49acb6489329d4427d3175b3182cf5e30d",
   "Sources/LoginUI/Fields.swift": "fd26cfe87fec035b89b693bcc7c511603248f0d52c3bc54348d2b07d6d2f62b2",
   "Sources/LoginUI/LoginView.swift": "be083fb52f37e07258d6424a1eb46101b1cdb5caf861c281fcf68dadfe33ac81",
   "Sources/LoginUI/Logos.xcassets/Contents.json": "10e3b5dc202f1cd9fad1f688c8fc9fe9e9669bf3f8295e67d216b10fd99b6f49",
