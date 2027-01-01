@@ -613,14 +613,17 @@ export async function signUp(
  * password would be warned of. It starts and keeps nothing.
  */
 export async function signUpCheck(core: Core, caller: Caller, body: { email?: string; password?: string }): Promise<Answer> {
-  if (body.email !== undefined && canReceive(body.email) && !tooLong(body.email)) {
+  // What is too long is said here as the press would say it.
+  if (body.email !== undefined && tooLong(body.email)) return no("invalid", sentences.email_long, { field: "email" });
+  if (body.password && !passwords.fits(body.password)) return no("invalid", sentences.password_long, { field: "password" });
+  if (body.email !== undefined && canReceive(body.email)) {
     if (!(await signUpOpen(core, body.email))) return refusal("closed_signup");
     // It says whether the address has an account, so it is counted as a sign-up attempt is (R-LIM-5).
     const slow = core.limits.newAccount(from(core, caller, undefined));
     if (slow) return limited(slow);
     if (accounts.byEmail(core.db, body.email)) return refusal("taken", "email");
   }
-  if (body.password && passwords.fits(body.password)) {
+  if (body.password) {
     const found = warnings(undefined, body.password);
     if (found.length) return { ask: "accept", warnings: found };
   }

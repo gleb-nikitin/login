@@ -346,6 +346,46 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         #expect(flow.early("password") == nil && flow.refusal == nil)
     }
 
+    @Test func anEmptiedFieldDropsItsWordAndACorrectedAddressKeepsThePassword() async {
+        let login = Played()
+        let flow = SignInFlow(session(login, MemoryStore()))
+        login.on("/api/ways", ["done": .object(["signUp": true, "ways": .array([])])])
+        await flow.open(.signUp)
+        login.on("/api/sign-up/check", ["no": "taken", "say": "This email has an account.", "field": "email"])
+        flow.edited("email", "rita@company.example")
+        await flow.leave("email", "rita@company.example")
+        flow.edited("email", "")
+        #expect(flow.early("email") == nil && !flow.addressTaken)
+        // The same text again is asked about again.
+        flow.edited("email", "rita@company.example")
+        await flow.leave("email", "rita@company.example")
+        #expect(flow.addressTaken && login.calls("/api/sign-up/check").count == 2)
+        login.on("/api/sign-up/check", ["no": "invalid", "say": "Use 256 characters or fewer.", "field": "password"])
+        await flow.leave("password", "long")
+        #expect(flow.early("password") == "Use 256 characters or fewer.")
+        flow.edited("password", "")
+        #expect(flow.early("password") == nil)
+        // A press that was refused, its refusal already typed away: both fields stay.
+        login.on("/api/sign-up", ["no": "taken", "say": "This email has an account.", "field": "email"])
+        await flow.submit(email: "rita@company.example", password: "a long enough phrase")
+        flow.edited("email", "rit@company.example")
+        #expect(flow.refusal == nil && flow.holdsPassword)
+    }
+
+    @Test func leavingAFieldAsThePressJudgedItAsksNothing() async {
+        let login = Played()
+        let flow = SignInFlow(session(login, MemoryStore()))
+        login.on("/api/ways", ["done": .object(["signUp": true, "ways": .array([])])])
+        await flow.open(.signUp)
+        flow.edited("email", "rita@company.example")
+        flow.edited("password", "123")
+        login.on("/api/sign-up", ["ask": "accept", "warnings": .array([.object(["id": "short_password", "field": "password", "say": "Short."])])])
+        await flow.submit(email: "rita@company.example", password: "123")
+        await flow.leave("email", "rita@company.example")
+        await flow.leave("password", "123")
+        #expect(login.calls("/api/sign-up/check").isEmpty)
+    }
+
     @Test func aLostKeyStoreWriteDoesNotLoseTheWarningOfSignOutEverywhere() async {
         let login = Played()
         let session = session(login, Lossy("left"))

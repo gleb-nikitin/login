@@ -27,6 +27,8 @@ const providerButton = (id: string, verb: string, cls = "") =>
   `<button class="button${cls}" name="provider" value="${esc(id)}" formnovalidate><img class="mark" src="${ASSETS}${esc(id)}.svg" alt=""><span><small>${verb}</small> ${titles[id]}</span></button>`;
 
 export type Entry = Form & {
+  /** This showing of the form, so that a second send of it is known. */
+  once?: string;
   /** The query both sides keep, so a link's tags and `next` survive the switch. */
   query: string;
   /** Where the sign-up came from, sent back with the form. */
@@ -44,6 +46,8 @@ export type Entry = Form & {
   taken?: boolean;
   /** The page may sign itself in, if the browser already is at the login. */
   ask?: boolean;
+  /** What was typed on the sign-up form, handed to this one. */
+  carried?: boolean;
 };
 
 const tabs = (up: boolean, query: string) => {
@@ -81,7 +85,7 @@ function entry(look: Look, up: boolean, o: Entry) {
   const source = Object.entries(o.source).map(([k, v]) => hidden(k, v)).join("");
   const body = `<h1 class="unseen">${up ? "Sign up" : "Sign in"}</h1>${o.ask ? "<span data-ask hidden></span>" : ""}
 ${status(o.notice)}
-${form(o, up ? "/sign-up" : "/sign-in", `${source}${onEmail ? hidden("warned", o.email ?? "") : ""}
+${form(o, up ? "/sign-up" : "/sign-in", `${source}${o.once ? hidden("once", o.once) : ""}${up ? hidden("taken", o.taken ? o.email ?? "" : "") : ""}${onEmail ? hidden("warned", o.email ?? "") : ""}
 <fieldset aria-label="Ways"><div class="ways">${ways}${o.passkey ? passkeyButton(o, "new", `${icons.passkey}<span><small>${verb}</small> Passkey</span>`, " way apart", "", "passkey-pane") : ""}${(o.providers ?? []).map((p, i) => providerButton(p, verb, i ? " way" : " way apart")).join("")}</div></fieldset>
 <div class="chosen">
 <div data-for="password link">${emailField(o.email ?? "", {
@@ -96,7 +100,7 @@ ${form(o, up ? "/sign-up" : "/sign-in", `${source}${onEmail ? hidden("warned", o
 <p class="quiet" data-for="link">We email you a link and a code.<br>No password needed.</p>
 ${buttons}
 ${o.passkey ? `<div class="stack" id="passkey-pane" data-for="passkey"><p class="quiet">Your device asks for your passkey.</p>${passkeySaid}<button type="button" class="button main" data-retry hidden>Try again</button></div>` : ""}
-</div>`, ` class="picker" data-way="${way}"`)}`;
+</div>`, ` class="picker" data-way="${way}"${o.ask && o.email ? " data-came" : ""}${o.carried ? " data-carried" : ""}`)}`;
   const help = up || look.solo ? "" : `<div class="help"><a class="button" href="/forgot">Forgot password?</a></div>`;
   return page(look, up ? "Sign up" : "Sign in", body, { wide: true, before: look.solo ? "" : tabs(up, o.query), after: help, inside: true, entry: true });
 }

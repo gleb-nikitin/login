@@ -97,7 +97,8 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
     public var showsSides: Bool { step == .form || step == .closed }
     /// A warning waits for "Continue anyway", which sends the same password again. Otherwise the form's fields that hold
     /// a password or a code are emptied after every press (R-APP-6).
-    public var holdsPassword: Bool { !warnings.isEmpty || (side == .signUp && step == .form && refusal != nil) }
+    /// The sign-up form keeps both as long as a press did not lead on, also when its refusal was already typed away.
+    public var holdsPassword: Bool { !warnings.isEmpty || (side == .signUp && step == .form) }
 
     /// The sentence for under a field of the sign-up form, from when it was left.
     public func early(_ field: String) -> String? { side == .signUp && step == .form ? left[field]?.say : nil }
@@ -119,7 +120,7 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         // The field or the screen has moved on since.
         guard asked == turn, edit == edits[field, default: 0] else { return }
         switch answer {
-        case .no(let no) where no.code == "taken" || no.code == "closed_signup": left[field] = (no.say, no.code == "taken")
+        case .no(let no) where no.code == "taken" || no.code == "closed_signup" || (no.code == "invalid" && no.field == field): left[field] = (no.say, no.code == "taken")
         case .ask("accept", let body):
             guard let say = body["warnings"].list.first?["say"].text else { return }
             left[field] = (say, false)
@@ -214,9 +215,10 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
     }
 
     /// A field was typed in: what the login said about its earlier text goes, and with it what "Continue anyway" accepted.
-    /// An emptied field keeps it: the screens empty passwords and codes themselves after a press.
+    /// An emptied password or code keeps it, as the screens empty those themselves after a press. An emptied address, or
+    /// password of the sign-up form, was emptied by the person: that form keeps its fields after a press.
     public func edited(_ field: String, _ text: String) {
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty || field == "email" || (field == "password" && side == .signUp && step == .form) else { return }
         edits[field, default: 0] += 1
         drop(field)
     }
@@ -268,6 +270,8 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
 
     public func submit(email: String, password: String) async {
         typed = email
+        // The press judges these texts: leaving a field unchanged asks nothing more.
+        for field in ["email", "password"] { askedAt[field] = edits[field, default: 0] }
         switch (side, way) {
         case (.signUp, .password):
             // Without a password the login signs up by an emailed code. An app that hid the emailed way must not make an

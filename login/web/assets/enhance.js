@@ -93,7 +93,8 @@ hinted.then((hints) => {
 // typed stays as it is. No answer, no words.
 const signUp = document.querySelector('form[action^="/sign-up"]');
 if (signUp) {
-  const asked = new WeakMap();
+  // The fields whose present text the login has judged already, and how often each was typed in.
+  const asked = new WeakSet(), edits = new WeakMap();
   /** "Sign in" under a taken address: the sign-in form, with what was typed. */
   const carry = () => {
     const go = document.createElement("button");
@@ -101,6 +102,8 @@ if (signUp) {
     go.value = "1";
     go.formNoValidate = true;
     go.formAction = signUp.getAttribute("action").replace("/sign-up", "/sign-in");
+    // This page is not to show them again either.
+    signUp.dataset.carried = "";
     go.hidden = true;
     signUp.append(go);
     signUp.requestSubmit(go);
@@ -108,18 +111,25 @@ if (signUp) {
   };
   for (const input of signUp.querySelectorAll('input[data-email], input[data-hint]')) {
     const name = input.name, note = document.getElementById(`${input.id}-note`);
+    input.addEventListener("input", () => {
+      asked.delete(input);
+      edits.set(input, (edits.get(input) ?? 0) + 1);
+    });
     const ask = async () => {
       const value = name === "email" ? input.value.trim() : input.value;
-      if (!value || asked.get(input) === value || (name === "password" && signUp.dataset.way === "link")) return;
-      asked.set(input, value);
+      if (!value || asked.has(input) || (name === "password" && signUp.dataset.way === "link")) return;
+      asked.add(input);
+      const typed = edits.get(input);
       const answer = await fetch("/sign-up/check", { method: "POST", body: new URLSearchParams({ form: signUp.elements.form.value, [name]: value }) })
         .then((r) => (r.ok ? r.json() : null)).catch(() => null);
       if (!answer) return asked.delete(input);
       // The field has moved on since.
-      if ((name === "email" ? input.value.trim() : input.value) !== value || !answer.say) return;
+      if (edits.get(input) !== typed || !answer.say) return;
       note.textContent = answer.say;
       if (!answer.signIn) return;
       input.dataset.about = value;
+      // A press that is answered with a warning about the password shows these words again, without asking again.
+      signUp.elements.taken.value = value;
       const go = document.createElement("button");
       go.type = "button";
       go.className = "as-link";
@@ -128,8 +138,10 @@ if (signUp) {
       note.append(" ", go);
     };
     input.addEventListener("blur", ask);
-    // An address already there, as on the page that warns of the password, is asked about at once.
-    if (name === "email" && !note.textContent) ask();
+    // An address that came with the page's link is asked about at once. One the page shows again was judged by the press
+    // before, and is not asked about until it changes.
+    if (name === "email" && signUp.hasAttribute("data-came")) ask();
+    else if (input.value) asked.add(input);
   }
 }
 
@@ -179,6 +191,15 @@ addEventListener("click", (e) => {
   input.value = use.dataset.use;
   input.dispatchEvent(new Event("input"));
   input.focus();
+});
+
+// A page that is left keeps no password, and one that was handed what was typed keeps neither field: "Back" would bring
+// them back, after a sign-out too.
+addEventListener("pagehide", () => {
+  for (const input of document.querySelectorAll('input[name="password"], form[data-carried] input[name="email"]')) {
+    input.value = "";
+    input.removeAttribute("value");
+  }
 });
 
 // The picked way is shown selected; the radio itself is then not needed on screen.

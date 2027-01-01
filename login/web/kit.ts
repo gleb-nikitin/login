@@ -60,7 +60,7 @@ export type Port = {
   openLink?: (token: string) => { name: string; address: string } | undefined;
 };
 
-const COOKIE = { gone: "__Host-login-gone", trip: "__Host-login-trip", asked: "__Host-login-asked", session: "__Host-login", device: "__Host-login-device", form: "__Host-login-form", step: "__Host-login-step", note: "__Host-login-note", kept: "__Host-login-kept", confirm: "__Host-login-confirm", source: "__Host-login-source" };
+const COOKIE = { gone: "__Host-login-gone", trip: "__Host-login-trip", asked: "__Host-login-asked", session: "__Host-login", device: "__Host-login-device", form: "__Host-login-form", step: "__Host-login-step", note: "__Host-login-note", kept: "__Host-login-kept", spent: "__Host-login-spent", confirm: "__Host-login-confirm", source: "__Host-login-source" };
 const minute = 60, year = 365 * 24 * 60 * minute;
 
 /** What a sign-in under way needs from one page to the next. Kept by the browser that began it. */
@@ -471,7 +471,7 @@ export function webPages(port: Port) {
       // Named only when the form is shown, so that views are counted apart from a submit's lookups.
       const ways = await call("/api/ways", side ? { side } : {});
       return {
-        token: formToken, query: query(), source: sourceFrom(params), passkey: offersPasskey(ways), providers: offersProviders(ways),
+        token: formToken, once: randomBytes(9).toString("base64url"), query: query(), source: sourceFrom(params), passkey: offersPasskey(ways), providers: offersProviders(ways),
         signUp: "done" in ways ? ways.done.signUp !== false : true,
       };
     };
@@ -483,7 +483,7 @@ export function webPages(port: Port) {
       const email = val("email").trim(), password = val("password");
       const answer = await call("/api/sign-up/check", email ? { email } : { password });
       if ("ask" in answer) return json({ say: (answer.warnings as Warning[])[0]!.say });
-      const said = "no" in answer && (answer.no === "taken" || answer.no === "closed_signup") ? answer : undefined;
+      const said = "no" in answer && (answer.no === "taken" || answer.no === "closed_signup" || answer.no === "invalid") ? answer : undefined;
       return json(said ? { say: said.say, signIn: said.no === "taken" } : {});
     }
 
@@ -510,7 +510,15 @@ export function webPages(port: Port) {
       const way = val("way") === "link" ? "link" : "password";
       const email = (val("use") || val("email")).trim(), password = val("password");
       const source = sourceFrom(data), base = await entryBase(data);
-      const again = async (more: Partial<view.Entry>, status = 422) => html(show(look, { ...base, way, email, password, ...more }), status);
+      // A page that shows a password again spends the form that asked for it. A browser may send that form once more, on
+      // "Back" after a sign-out: nothing typed comes back then, and nothing is tried.
+      const spent = (jar[COOKIE.spent] ?? "").split(".").filter(Boolean), once = val("once");
+      if (once && spent.includes(once)) return html(show(look, { ...base, way }), 200);
+      const again = async (more: Partial<view.Entry>, status = 422) => {
+        const entry = { ...base, way, email, password, ...more };
+        if (once && entry.password) put(COOKIE.spent, [once, ...spent].slice(0, 12).join("."), 24 * 60 * minute);
+        return html(show(look, entry), status);
+      };
       if (val("provider")) {
         const next = safeNext(url.searchParams.get("next")) ?? (step.signIn ? undefined : step.next);
         return (await leave(val("provider"), { next }, "/api/provider/start", { source })) ?? again({ emailError: "That isn’t available right now." });
@@ -518,7 +526,7 @@ export function webPages(port: Port) {
       if (val("use")) return again({}, 200);
       if (val("choose")) return again({ password: "" }, 200);
       // "Sign in" under a taken address on the sign-up form: the sign-in form with what was typed, and nothing tried yet.
-      if (val("carry")) return again({}, 200);
+      if (val("carry")) return again({ carried: true }, 200);
       if (!email) return again({ emailError: "Enter your email address." });
       // A page asked for with a mail that is out belongs to that address: another one does not inherit it.
       const after = safeNext(url.searchParams.get("next")) ?? (!step.signIn || step.email === email ? step.next : undefined);
@@ -536,7 +544,8 @@ export function webPages(port: Port) {
       const to = await lead(answer, at);
       if (to) return go(to);
       const warnings = warningsOf(answer);
-      if (warnings) return again({ warnings }, 200);
+      // The page that warns of the password still says what leaving the address said: it had the account then.
+      if (warnings) return again({ warnings, ...(up && val("taken") === email ? { emailError: sentences.taken, taken: true } : {}) }, 200);
       const no = refusalOf(answer);
       return again({
         ...(no?.field === "password" ? { passwordError: no.say, password: no.no === "wrong" ? "" : password } : { emailError: no?.say, taken: no?.no === "taken" }),

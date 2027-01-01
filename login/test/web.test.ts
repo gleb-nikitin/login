@@ -45,12 +45,25 @@ describe("in the host", () => {
     expect(await ask({ email: "new@company.com" })).toEqual({});
     expect(await ask({ password: "ltybcrj1992" })).toEqual({ say: "Easy to guess." });
     expect(await ask({ password: "quiet river by the old mill" })).toEqual({});
+    // Too long is said on leaving the field, as the press would say it.
+    expect(await ask({ password: "x".repeat(257) })).toEqual({ say: "Use 256 characters or fewer.", signIn: false });
+    expect(await ask({ email: `${"a".repeat(250)}@company.com` })).toEqual({ say: "That address is too long.", signIn: false });
     expect((await c.post(`${HOST}/sign-up/check`, { email: "a@company.com" }, `${HOST}/sign-up`, { origin: "https://elsewhere.example" })).status).toBe(403);
     const refused = await c.post(`${HOST}/sign-up`, { way: "password", email: "rita@company.com", password: PASSWORD });
     expect(refused.text).toContain(`value="${PASSWORD}"`);
     expect(refused.text).toMatch(/This email has an account\. <button[^>]*name="carry"[^>]*formaction="\/sign-in"/);
     const carried = await c.post(`${HOST}/sign-in`, { way: "password", email: "rita@company.com", password: PASSWORD, carry: "1" });
     expect(carried.status).toBe(200);
+    // The page says it was handed what was typed: its script keeps neither field when it is left.
+    expect(carried.text).toContain("data-carried");
+    // The same form sent once more, as "Back" does after a sign-out: nothing typed comes back and nothing is tried.
+    const once = refused.text.match(/name="once" value="([^"]+)"/)![1]!;
+    const send = () => c.post(`${HOST}/sign-in`, { way: "password", email: "rita@company.com", password: PASSWORD, carry: "1", once }, `${HOST}/sign-up`);
+    expect((await send()).text).toContain(`value="${PASSWORD}"`);
+    const resent = await send();
+    expect(resent.status).toBe(200);
+    expect(resent.text).not.toContain(PASSWORD);
+    expect(resent.text).not.toContain("rita@company.com");
     expect(carried.text).toContain(`value="rita@company.com"`);
     expect(carried.text).toContain(`value="${PASSWORD}"`);
     expect(carried.text).toContain(`action="/sign-in"`);
