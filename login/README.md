@@ -479,7 +479,7 @@ import holds the database until the last line is in (some 100 seconds for 300,00
 | `id` | kept as it is; no spaces or commas |
 | `email?`, `confirmed?` | the address, and whether it was proved |
 | `name?` | up to 64 characters |
-| `password?` | an Argon2id string `$argon2id$v=19$m=65536,t=3,p=1$…`; of another kind, leave it out: the user comes in by mailed code |
+| `password?` | an Argon2id string `$argon2id$v=19$m=65536,t=3,p=1$…`; of another kind, leave it out: the user comes in by mailed code. An imported one on the common list asks for no mailed code on new devices until the user sets a new one here |
 | `blocked?` | true or left out |
 | `source?` | `made` (milliseconds), `app`, `way`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `referrer` |
 | `sessions?` | those still running: `id`, `app`, `signed_in`, `used?`, `way?`, `label?` |

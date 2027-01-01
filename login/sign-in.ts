@@ -559,8 +559,10 @@ export async function password(
   return core.db.tx(() => {
     // Read again: the password may have changed while it was being checked (R-SEC-5).
     if (passwords.of(core.db, account!.id)?.hash !== kept!.hash) return no("wrong", sentences.wrong_password, { field: "password" });
-    const common = passwords.isCommon(body.password);
-    if (kept!.common === null) passwords.set(core.db, account!.id, kept!.hash, common);
+    // One brought in by an import is never asked for a code until it is set anew here (R-IN-2).
+    let common = passwords.isCommon(body.password);
+    if (kept!.common === null) passwords.set(core.db, account!.id, kept!.hash, common ? passwords.IMPORTED : false);
+    if (kept!.common === null || kept!.common === passwords.IMPORTED) common = false;
     u ??= begin(core, caller, { intent: "sign-in", way: "password", account: account!.id, source: body.source });
     u.given.password = true;
     u.given.common = common;

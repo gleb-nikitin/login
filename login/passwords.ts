@@ -82,11 +82,16 @@ export async function check(kept: string | undefined, typed: string, who: Asker)
 
 export const of = (db: Db, account: string) =>
   db.get<{ hash: string; common: number | null }>("SELECT hash, common FROM passwords WHERE account_id = ?", account);
-/** Inside the caller's transaction. `common` is unknown (null) only for a hash brought in by an import. */
-export function set(db: Db, account: string, hashed: string, isCommonOne: boolean | null): void {
+/** A common password that came by an import: still no second way in (R-BACK-2), but asked for no mailed code (R-IN-2). */
+export const IMPORTED = 2;
+/**
+ * Inside the caller's transaction. `common` is unknown (null) only for a hash brought in by an import, until it is first
+ * typed here; one that turns out common is then IMPORTED.
+ */
+export function set(db: Db, account: string, hashed: string, isCommonOne: boolean | null | typeof IMPORTED): void {
   db.run(`INSERT INTO passwords (account_id, hash, common, set_at) VALUES (?, ?, ?, ?)
           ON CONFLICT (account_id) DO UPDATE SET hash = excluded.hash, common = excluded.common, set_at = excluded.set_at`,
-    account, hashed, isCommonOne === null ? null : +isCommonOne, db.now());
+    account, hashed, isCommonOne === null ? null : Number(isCommonOne), db.now());
 }
 export const remove = (db: Db, account: string): void => void db.run("DELETE FROM passwords WHERE account_id = ?", account);
 /** R-RST-3. */

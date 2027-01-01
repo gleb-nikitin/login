@@ -44,7 +44,7 @@ export function view(core: Core, caller: Caller): Answer {
   const ties = accounts.ties(core.db, a.id);
   // A provider that answers for the mailbox is the same way as the mailbox (R-BACK-2).
   const apart = ties.filter((t) => !(t.vouched && t.email && a.email && accounts.normalEmail(t.email) === accounts.normalEmail(a.email)));
-  const only = (!kept || kept.common === 1) && !app && !keys.length;
+  const only = (!kept || !!kept.common) && !app && !keys.length;
   const oneWay = !only ? null
     : confirmed && !apart.length ? "If you lose this mailbox, you lose this account."
     : !confirmed && ties.length === 1 ? `If you lose your ${title[ties[0]!.provider as Name]} account, you lose this account.` : null;
