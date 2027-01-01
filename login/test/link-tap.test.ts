@@ -100,7 +100,7 @@ describe("a link tapped elsewhere", () => {
     const w = await world(), a = await w.waiting();
     await w.link(a.token, true);
     expect((await w.h.call("/api/sign-in/check", { signIn: `${a.signIn}x` })).no).toBe("link_over");
-    expect((await w.h.call("/api/sign-in/check", { signIn: a.signIn }, { app: "web", key: "w".repeat(40), client: "198.51.100.9" })).no).toBe("link_over");
+    expect((await w.h.call("/api/sign-in/check", { signIn: a.signIn }, { app: "web", key: "w".repeat(40), client: "198.51.100.9" })).no).toBe("refused");
     expect((await a.check()).ask).toBe("create");
   });
 
@@ -115,46 +115,40 @@ describe("a link tapped elsewhere", () => {
   });
 });
 
-describe("a web page that waits", () => {
+describe("a sign-in asked from a web page", () => {
   closesAfterEach();
   const email = "rita@company.com";
-  const asked = async (site: string, settings: Record<string, unknown> = {}) => {
-    const w = await sites(settings), b = browser(w.sites), other = browser(w.sites);
-    expect((await b.post(`${site}/sign-in`, { email, way: "link" })).to).toBe("/check-mail");
-    const waiting = () => b.post(`${site}/waiting?for=step`, {}, `${site}/check-mail`);
-    expect((await waiting()).text).toBe("wait");
-    return { w, b, other, waiting };
-  };
 
-  test("Back gives the sign-in up; opening the form in another tab does not", async () => {
-    const { w, b, other, waiting } = await asked(HOST);
-    const { link } = await w.mail(), [address, token] = link.split("#");
-    await b.send(`${HOST}/sign-in`);
-    expect((await openLink(other, link)).panel).toContain("data-tap");
-    expect((await waiting()).text).toBe("wait");
-    expect((await b.post(`${HOST}/back`, {}, `${HOST}/check-mail`)).to).toBe("/sign-in");
-    const pressed = JSON.parse((await other.post(address!, { token: token!, tap: "1" })).text);
-    expect(pressed.panel ?? pressed.say).not.toContain("signed in");
-    expect((await b.send(`${HOST}/check-mail`)).to).toBe("/sign-in");
-  });
+  for (const [name, site] of [["the host", HOST], ["a second web app", PHOTOS]] as const)
+    test(`${name}: its link opened elsewhere shows the code, with no button and no claim`, async () => {
+      const w = await sites(), b = browser(w.sites), other = browser(w.sites);
+      expect((await b.post(`${site}/sign-in`, { email, way: "link" })).to).toBe("/check-mail");
+      expect((await b.send(`${site}/waiting?for=step`)).text).toBe("wait");
+      const { link, code } = await w.mail(), [address, token] = link.split("#") as [string, string];
+      const panel = (await openLink(other, link)).panel!;
+      expect(panel).toContain(code.slice(0, 4));
+      expect(panel).not.toContain("data-tap");
+      const pressed = JSON.parse((await other.post(address, { token, tap: "1" })).text);
+      expect(pressed.panel).not.toContain("signed in");
+      expect((await b.post(`${site}/code`, { code }, `${site}/check-mail`)).to).not.toBe("/sign-in");
+    });
 
-  test("a second web app out of reach for a moment keeps its screen", async () => {
-    const { w, b, waiting } = await asked(PHOTOS);
-    w.cut(true);
-    expect((await waiting()).text).toBe("wait");
-    w.cut(false);
-    expect((await b.send(`${PHOTOS}/check-mail`)).status).toBe(200);
-  });
-
-  test("a sign-in that is over stops the waiting with words", async () => {
-    const { w, waiting } = await asked(HOST);
-    w.clock.wait(31 * minute);
-    expect((await waiting()).text).toBe("over\nThat sign-in is over. Start again.");
-  });
-
-  test("the host's waiting screen uses up no network's calls", async () => {
-    const { w, waiting } = await asked(HOST, { limits: { networkRequestsPerMinute: 20 } });
-    // 20 a minute in all: the page's own first question and one every 3 seconds.
-    for (let n = 1; n < 20; n++, w.clock.wait(3000)) expect((await waiting()).status).toBe(200);
+  test("no call gets it a button: a web app or host that asks is refused", async () => {
+    const h = await host();
+    try {
+      for (const [app, key, to] of [["web", "w".repeat(40), "a"], ["notes", h.key, "b"]] as const) {
+        const more = { app, key, client: "198.51.100.9" };
+        const asked = await h.call("/api/sign-in/code", { email: `${to}@company.com`, purpose: "sign-in" }, more);
+        expect(asked.ask).toBe("code");
+        expect((await h.call("/api/sign-in/check", { signIn: asked.signIn }, more)).no).toBe("refused");
+        await h.login.tick();
+        const opened = await h.call("/api/link", { token: h.mails.findLast((m) => m.to === `${to}@company.com`)!.text.match(/#(\S+)/)![1]! }, { device: "browser" });
+        expect(opened).toMatchObject({ ask: "show_code" });
+        expect(opened.tap).toBeUndefined();
+      }
+    } finally {
+      await h.login.stop();
+      h.remove();
+    }
   });
 });

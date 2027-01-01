@@ -35,7 +35,6 @@ export function hostPort(core: Core, calls: ReturnType<typeof api>, log: Log, ap
       if (ms) log.refused(app.name, name);
       return ms;
     },
-    holding: (secret) => signIn.holding(core, { app } as Caller, secret),
     fault: (name, kind, place) => log.record({ app: app.name, name, result: "500", ms: 0, requestId: core.db.newId("req"), fault: kind, place }),
 
     web: look.alone ? undefined : {

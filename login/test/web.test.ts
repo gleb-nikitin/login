@@ -104,46 +104,6 @@ describe("in the host", () => {
     expect((await openLink(other, link)).panel).toContain("This code no longer works.");
   });
 
-  test("once the asking browser waits, a link opened elsewhere names it and one tap signs it in (R-MAIL-2)", async () => {
-    const w = await world(), asked = browser(w.sites), other = browser(w.sites);
-    await w.confirmed(asked);
-    await asked.post(`${HOST}/sign-out`, { as: (w.login.who(w.request(HOST, asked)) as { user: string }).user }, `${HOST}/account`);
-    await asked.post(`${HOST}/sign-in`, { way: "link", email: "rita@company.com" });
-    const waiting = () => asked.post(`${HOST}/waiting?for=step`, {}, `${HOST}/check-mail`);
-    expect((await waiting()).text).toBe("wait");
-    const { link, code } = await w.mail();
-    w.clock.wait(2 * minute);
-
-    // Opening spends nothing and signs nobody in.
-    const [address, token] = link.split("#") as [string, string];
-    const panel = (await openLink(other, link)).panel!;
-    expect(panel).toContain("Chrome on Linux");
-    expect(panel).toContain("2 minutes ago");
-    expect(panel).toContain("Sign in on Linux</button>");
-    expect(panel).not.toContain(code.slice(0, 4));
-    expect((await waiting()).text).toBe("wait");
-    // A look alone never changes: the question that does is a POST with the page's token.
-    expect((await asked.send(`${HOST}/waiting?for=step`)).text).toBe("wait");
-
-    const tapped = JSON.parse((await other.post(address, { token, tap: "1" })).text) as { panel: string };
-    expect(tapped.panel).toContain("You’re signed in on Linux. You can go back to the tab where you started.");
-    expect(w.login.who(w.request(HOST, other))).toEqual({ signedOut: true });
-    expect((await waiting()).text).toStartWith("/");
-    expect(w.login.who(w.request(HOST, asked))).toMatchObject({ email: "rita@company.com" });
-    expect((await openLink(other, link)).panel).toContain("This code no longer works.");
-  });
-
-  test("a tap for a forgotten password leaves the new password to the asking browser (R-MAIL-2)", async () => {
-    const w = await world(), asked = browser(w.sites), other = browser(w.sites);
-    await w.confirmed(browser(w.sites));
-    await asked.post(`${HOST}/forgot`, { email: "rita@company.com" });
-    await asked.post(`${HOST}/waiting?for=step`, {}, `${HOST}/check-mail`);
-    const { link } = await w.mail(), [address, token] = link.split("#") as [string, string];
-    const tapped = JSON.parse((await other.post(address, { token, tap: "1" })).text) as { panel: string };
-    expect(tapped.panel).toContain("Done. Go back to the tab where you started on Linux to finish signing in.");
-    expect((await asked.post(`${HOST}/waiting?for=step`, {}, `${HOST}/check-mail`)).text).toBe("/new-password");
-  });
-
   test("an account nobody confirmed asks the mailbox's owner whose it is (R-NEW-3)", async () => {
     const w = await world(), stranger = browser(w.sites), owner = browser(w.sites);
     await w.signUp(stranger);

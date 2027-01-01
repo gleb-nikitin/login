@@ -990,7 +990,7 @@
     "tags": [
      "Get in"
     ],
-    "summary": "Whether the mail of this sign-in has been proved by a tap on its link elsewhere. An app on \"Check your mail\" asks every 3 seconds while it is in front and once on each return to the front, until the mail expires. {ask: wait} until then; after it, the next step, as after a typed code. link_over: the sign-in is over, or that answer was lost; stop and start again. back: true, once, when the user leaves the screen by Back: the sign-in is given up and its mail opens nothing.",
+    "summary": "For installed apps; a web app or host is refused. Whether the mail of this sign-in has been proved by a tap on its link elsewhere. An app on \"Check your mail\" asks every 3 seconds while it is in front and once on each return to the front, until the mail expires. {ask: wait} until then; after it, the next step, as after a typed code. link_over: the sign-in is over, or that answer was lost; stop and start again. back: true, once, when the user leaves the screen by Back: the sign-in is given up and its mail opens nothing.",
     "x-rules": [
      "R-MAIL-2",
      "R-LIM-11"

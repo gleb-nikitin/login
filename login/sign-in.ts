@@ -101,15 +101,14 @@ function cleanSource(core: Core, source: accounts.Source = {}): accounts.Source 
 
 // --- what asked --------------------------------------------------------------
 
+/** The kinds of app installed on a device, by what a person calls the device. Only their sign-ins end by a tap (R-MAIL-2). */
 const SYSTEMS: Record<string, string> = { ios: "iPhone", android: "Android", macos: "Mac", windows: "Windows", linux: "Linux" };
-/** "Login Preview on iPhone", or for a web page its browser: "Notes in Chrome on Mac". From the settings and the fixed names of labelOf alone. */
-function asking(caller: Caller): { name: string; system: string } {
-  const own = SYSTEMS[caller.app.kind], app = caller.app.title ?? caller.app.name;
-  if (own) {
-    const system = caller.app.kind === "ios" && /iPad/.test(caller.label) ? "iPad" : own;
-    return { name: `${app} on ${system}`, system };
-  }
-  return { name: `${app} in ${caller.label}`, system: caller.label.split(" on ")[1] ?? "" };
+/** "Login Preview on iPhone", from the settings. Nothing for a web page: its link elsewhere shows the code. */
+function asking(caller: Caller): { name: string; system: string } | undefined {
+  const own = SYSTEMS[caller.app.kind];
+  if (!own) return undefined;
+  const system = caller.app.kind === "ios" && /iPad/.test(caller.label) ? "iPad" : own;
+  return { name: `${caller.app.title ?? caller.app.name} on ${system}`, system };
 }
 
 // --- the row -----------------------------------------------------------------
@@ -420,9 +419,11 @@ export const holding = (core: Core, caller: Caller, secret: string): string | un
 /**
  * Whether the app that asked for this mail has heard of a tap on its link elsewhere (R-MAIL-2). `back`: the user left
  * the screen, so this sign-in is given up and its mail opens nothing: a page still open on it cannot sign anybody in.
+ * For installed apps alone: a web app or host is refused, so that no sign-in of a web page is ever offered to a tap.
  */
 export async function check(core: Core, caller: Caller, body: { signIn: string; back?: boolean }): Promise<Answer> {
   const theirs = (u: Under | null): u is Under => !!u && (u.row.intent !== "prove" || caller.session?.id === u.row.session_id);
+  if (!SYSTEMS[caller.app.kind]) return refusal("refused");
   const over = () => no("link_over", sentences.check_over);
   if (body.back) return core.db.tx(() => {
     const u = find(core, caller, body.signIn);
@@ -508,7 +509,8 @@ export async function openLink(core: Core, caller: Caller, body: { token: string
       asker.given.mail = true;
       asker.given.tapped = true;
       keep(core, asker, asker.row.ask);
-      return { done: { said: tappedSays(core, signedIn, asker, system) } };
+      // "Signed in" only where nothing is left to do in the app.
+      return { done: { said: signedIn ? `You’re signed in on ${system}. You can go back to the app.` : `Done. Go back to the app on ${system} to finish signing in.` } };
     }
     if (asker) {
       const { from } = asker.given;
@@ -522,14 +524,6 @@ export async function openLink(core: Core, caller: Caller, body: { token: string
     }
     return elsewhere;
   });
-}
-
-/** What the page says after the tap: "signed in" only where nothing is left to do in the app. */
-function tappedSays(core: Core, signedIn: boolean, asker: Under, system: string): string {
-  // By the app that asked, not the one whose page was pressed.
-  const web = ["web", "host"].includes(core.settings.apps.find((a) => a.name === asker.row.app)?.kind ?? ""), on = system ? ` on ${system}` : "";
-  const back = web ? "the tab where you started" : "the app";
-  return signedIn ? `You’re signed in${on}. You can go back to ${back}.` : `Done. Go back to ${back}${on} to finish signing in.`;
 }
 
 // --- password ----------------------------------------------------------------

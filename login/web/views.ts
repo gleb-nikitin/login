@@ -139,8 +139,7 @@ export type CheckMail = Form & {
 export function checkMail(look: Look, o: CheckMail) {
   const { purpose } = o, to = `<strong>${esc(o.email)}</strong>`;
   const from = purpose === "new-address" ? back("/account/profile", "account") : purpose === "confirm" || purpose === "prove" ? back((purpose === "prove" && o.from) || "/account", "account")
-    // Before anybody is in, "Back" is a press: it gives this sign-in up, so that its mail signs nobody in (R-MAIL-2).
-    : form(o, "/back", `<button class="button back"><span aria-hidden="true">‹</span> Back to ${purpose === "sign-up" ? "sign up" : purpose === "reset" ? "forgot password" : "sign in"}</button>`);
+    : purpose === "sign-up" ? back("/sign-up", "sign up") : purpose === "reset" ? back("/forgot", "forgot password") : back("/sign-in", "sign in");
   const told = {
     common: `Many people use this password, so on a new device we also ask for a code. We sent it to ${to}, with a link. They work for 10 minutes.`,
     reset: `If there is an account for ${to}, we sent it a link and a code to choose a new password. They work for 30 minutes.`,
@@ -156,7 +155,7 @@ export function checkMail(look: Look, o: CheckMail) {
 <p>${told}</p>
 ${purpose === "new-address" && o.old ? `<p class="quiet">${o.undo ? "The old address will get an “Undo this change” link, good for 7 days." : "The old address will only get a notice. There is no undo."}</p>` : ""}
 ${status(o.said)}
-<p class="quiet" data-waiting="${purpose === "confirm" ? "confirm" : purpose === "new-address" ? "address" : "step"}" data-form="${esc(o.token)}" data-minutes="${purpose === "confirm" ? 1440 : purpose === "reset" ? 30 : 10}" role="status">Waiting for your click, or type the code.</p>
+<p class="quiet" data-waiting="${purpose === "confirm" ? "confirm" : purpose === "new-address" ? "address" : "step"}" data-minutes="${purpose === "confirm" ? 1440 : purpose === "reset" ? 30 : 10}" role="status">Waiting for your click, or type the code.</p>
 ${form(o, purpose === "confirm" ? "/account/confirm/code" : purpose === "new-address" ? "/account/email/code" : "/code", `${field({ name: "code", label: "Code", autocomplete: "one-time-code", focus: true, code: true, invalid: !!o.error, note: esc(o.error ?? "") })}
 <button class="button main">${purpose === "new-address" ? "Change email" : purpose === "confirm" ? "Confirm email" : purpose === "sign-up" ? "Create account" : purpose === "reset" || purpose === "prove" ? "Continue" : "Sign in"}</button>`)}
 ${form(o, "/resend", `<button class="button">Send again</button>`)}
