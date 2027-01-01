@@ -487,10 +487,15 @@ export async function openLink(core: Core, caller: Caller, body: { token: string
     const web = caller.app.kind === "web" || caller.app.kind === "host";
     const elsewhere = { ask: "show_code", code: action.code } as const;
     if (action.session) {
-      // Confirming or changing an address was asked for inside a session, and only that session finishes it.
-      if (caller.session?.id !== action.session) return elsewhere;
+      // Confirming or changing an address was asked for inside a session, and only that session finishes it. One that a
+      // server sent is also finished by whoever signed in to that account themselves: a mailbox owner's click alone, or
+      // in a session that a pass opened, confirms nothing.
+      const s = caller.session;
+      const byServer = action.purpose === "confirm" && !!action.device?.startsWith(BY_SERVER);
+      if (s?.id !== action.session && !(byServer && s?.account === action.account && s.provedAt !== null))
+        return byServer ? { ...elsewhere, email: action.email } : elsewhere;
       core.mails.useLink(body.token);
-      if (action.purpose === "new-address") return changeAddress(core, caller.session, action.email);
+      if (action.purpose === "new-address") return changeAddress(core, caller.session!, action.email);
       accounts.confirm(core.db, action.account!);
       return { done: {} };
     }
@@ -602,8 +607,15 @@ export async function signUp(
   });
 }
 
-function sendConfirm(core: Core, caller: Caller, account: string, email: string, session: string): void {
-  const made = core.mails.create({ purpose: "confirm", email, app: caller.app.name, device: caller.device, account, session });
+/**
+ * Marks the device of a confirmation that a server asked for: no screen waits for its code, so its link is also finished
+ * by its user's own sign-in, wherever it is opened (R-MAIL-2).
+ */
+const BY_SERVER = "server:";
+
+function sendConfirm(core: Core, caller: Caller, account: string, email: string, session: string, byServer = false): void {
+  const device = byServer ? BY_SERVER + caller.device : caller.device;
+  const made = core.mails.create({ purpose: "confirm", email, app: caller.app.name, device, account, session });
   core.outbox.queue({
     letter: "code", to: email, action: made.id, expiresAt: core.db.now() + core.limits.of.mailLife.confirm,
     data: { token: made.token, code: made.code, purpose: "confirm", app: caller.app.name },
@@ -830,13 +842,13 @@ export async function prove(core: Core, caller: Caller): Promise<Answer> {
   });
 }
 
-export async function confirmAddress(core: Core, caller: Caller): Promise<Answer> {
+export async function confirmAddress(core: Core, caller: Caller, byServer = false): Promise<Answer> {
   const account = accounts.get(core.db, caller.session!.account)!;
   if (!account.email || account.confirmedAt !== null) return { done: {} };
   const slow = mayMail(core, caller, account.email);
   if (slow) return slow;
   return core.db.tx(() => {
-    sendConfirm(core, caller, account.id, account.email!, caller.session!.id);
+    sendConfirm(core, caller, account.id, account.email!, caller.session!.id, byServer);
     return { ask: "code" };
   });
 }

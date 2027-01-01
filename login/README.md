@@ -315,10 +315,16 @@ The calls, on every host name your server gets (the rest of `/api/` stays yours)
 `/api/account/provider/remove` `/api/account/devices/end` `/api/account/move/stop` `/api/account/secure`
 `/api/account/close` `/api/web/browser/ask` `/api/web/browser/set` `/api/web/trip` `/api/web/trip/open`
 `/api/web/trip/trade` `/api/web/pass` `/api/web/pass/take` `/api/web/pass/answer` `/api/web/pass/trade`
-`/api/server/changes` `/api/server/end`
+`/api/server/changes` `/api/server/end` `/api/server/confirm`
 
 On the login's own host name: `/mail-link`, `/undo`, `/setup`, `/provider/return/…`, and the operator pages with the sign-in
 they need.
+
+**An app that signs in through your own server** keeps no token of the login, so its "send the confirmation again" goes
+through that server: `/api/server/confirm` with the app's `x-app`, `x-app-key`, `x-client-address` and `{ user, session }`,
+a live session of that app (as `who` gave it). It answers `{ done: { sent: true } }`, or `sent: false` with `say` where
+there is nothing to confirm, and counts like the user's own asking. The mail's link opens your app's `/mail-link` page,
+where the user signs in to that account and it is confirmed; no code has to be typed anywhere.
 
 **Tags.** UTM tags on the sign-up address are saved with the account. To keep the tags of a landing page until a later sign-up,
 call `rememberSource(req)` (from `./login`) on it and set the cookie it returns. Nothing is stored for a visitor otherwise.

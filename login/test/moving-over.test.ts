@@ -5,6 +5,7 @@ import { command } from "../command";
 import * as passwords from "../passwords";
 import { check } from "../settings";
 import { asker, host } from "./support";
+import { browser, closesAfterEach, HOST, LOGIN, openLink, PASSWORD, PHOTOS, world } from "./web-support";
 
 const COMMON = "password123";
 const EMAIL = "rita@company.com";
@@ -50,5 +51,141 @@ describe("a common password brought in by an import (R-IN-2)", () => {
     expect(changed.done.session).toBeDefined();
     expect(await signIn(h, "new", "203.0.113.3")).toMatchObject({ ask: "code", why: "common_password" });
     await h.end();
+  });
+});
+
+describe("a server sends the confirmation mail for its user (R-NEW-1, R-MAIL-2)", () => {
+  closesAfterEach();
+
+  /** Rita, signed up through the host's own server, which holds the pair and no token; her first mail is long gone. */
+  async function rita() {
+    const h = await host();
+    const server = { app: "notes", key: h.key, client: "198.51.100.20" };
+    const made = await h.call("/api/sign-up", { email: EMAIL, password: PASSWORD }, server);
+    const { user, session } = made.done.session as { user: string; session: string };
+    await h.login.tick();
+    h.mails.length = 0;
+    const send = () => h.call("/api/server/confirm", { user, session }, server);
+    const confirmed = () => h.login.live({ user, session }) as { email?: string; emailUnconfirmed?: string };
+    const sites = { [HOST]: h.login.handle, [LOGIN]: h.login.handle };
+    const mailed = async () => {
+      h.at.now += 60_000;
+      expect(await send()).toEqual({ done: { sent: true } });
+      await h.login.tick();
+      return h.mails.at(-1)!.text.match(/(https:\/\/\S+#\S+)/)![1]!;
+    };
+    const end = async () => {
+      await h.login.stop();
+      h.remove();
+    };
+    return { h, server, user, session, send, confirmed, sites, mailed, end };
+  }
+  const signIn = (b: ReturnType<typeof browser>, email = EMAIL, site = HOST) => b.post(`${site}/sign-in`, { email, way: "password", password: PASSWORD });
+
+  test("one mail for an unconfirmed address, none for a confirmed one, and only with the key and a live pair of the app", async () => {
+    const r = await rita(), { h, user, session } = r;
+    expect((await h.call("/api/server/confirm", { user, session }, { app: "notes", client: "198.51.100.20" })).no).toBe("refused");
+    expect((await h.call("/api/server/confirm", { user, session }, { app: "phone", client: "198.51.100.20" })).no).toBe("refused");
+    // Another server's key reaches no session of this app, and a pair that does not belong together is none.
+    expect((await h.call("/api/server/confirm", { user, session }, { app: "web", key: "w".repeat(40), client: "198.51.100.20" })).no).toBe("signed_out");
+    expect((await h.call("/api/server/confirm", { user: "usr_other", session }, r.server)).no).toBe("signed_out");
+    await h.login.tick();
+    expect(h.mails).toEqual([]);
+    const link = await r.mailed();
+    expect(h.mails.map((m) => m.to)).toEqual([EMAIL]);
+    expect(link).toStartWith(`${HOST}/mail-link#`);
+    await openLink(browser(r.sites), link);
+    expect(r.confirmed().emailUnconfirmed).toBe(EMAIL);
+    const b = browser(r.sites);
+    await openLink(b, link);
+    await signIn(b);
+    expect(r.confirmed().email).toBe(EMAIL);
+    h.mails.length = 0;
+    expect(await r.send()).toEqual({ done: { sent: false, say: "This email is confirmed already." } });
+    await h.login.tick();
+    expect(h.mails.filter((m) => m.text.includes("Code:"))).toEqual([]);
+    await h.call("/api/sign-out", { session }, { app: "notes", key: h.key });
+    expect((await r.send()).no).toBe("signed_out");
+    await r.end();
+  });
+
+  test("the mails count against the same limits as the user's own asking", async () => {
+    const r = await rita();
+    let last: Record<string, any> = {};
+    for (let n = 0; n < 30 && last.no === undefined; n++) last = await r.send();
+    expect(last.no).toBe("limit");
+    await r.end();
+  });
+
+  test("the link where nobody is signed in leads to a confirmed address after that account's sign-in, not before", async () => {
+    const r = await rita(), b = browser(r.sites), link = await r.mailed();
+    const { panel } = await openLink(b, link);
+    expect(panel).toContain("Sign in to confirm");
+    expect(panel).toContain(`/sign-in?email=${encodeURIComponent(EMAIL)}`);
+    expect(r.confirmed().emailUnconfirmed).toBe(EMAIL);
+    const answer = await signIn(b);
+    expect(answer.to).toBe("/account/profile");
+    expect(r.confirmed().email).toBe(EMAIL);
+    expect((await b.send(`${HOST}/account/profile`)).text).toContain("Your email is confirmed.");
+    await r.end();
+  });
+
+  test("another account's sign-in confirms nothing", async () => {
+    const r = await rita(), b = browser(r.sites), link = await r.mailed();
+    await b.post(`${HOST}/sign-up`, { way: "password", email: "tom@company.com", password: PASSWORD });
+    const { panel } = await openLink(b, link);
+    expect(panel).toContain("Another account is signed in here");
+    expect(r.confirmed().emailUnconfirmed).toBe(EMAIL);
+    await r.end();
+  });
+
+  test("a session that a pass opened confirms nothing until its user shows it's them", async () => {
+    const r = await rita(), b = browser(r.sites), link = await r.mailed();
+    // As somebody who made the account with another's address would send it to them: a link that signs their browser in.
+    const own = await r.h.call("/api/sign-in/password", { email: EMAIL, password: PASSWORD });
+    const pass = await r.h.call("/api/web/pass", { app: "notes" }, { token: own.done.session.access });
+    await b.visit(pass.done.url);
+    const { panel } = await openLink(b, link);
+    expect(panel).toContain("/prove?next=");
+    expect(r.confirmed().emailUnconfirmed).toBe(EMAIL);
+    await b.post(`${HOST}/prove`, { way: "password", password: PASSWORD });
+    expect(r.confirmed().email).toBe(EMAIL);
+    await r.end();
+  });
+
+  test("a browser where its user signed in themselves confirms at once", async () => {
+    const r = await rita(), b = browser(r.sites), link = await r.mailed();
+    await signIn(b);
+    await openLink(b, link);
+    expect(r.confirmed().email).toBe(EMAIL);
+    await r.end();
+  });
+
+  test("a confirmation the user's own app asked for is still finished only where it was asked", async () => {
+    const r = await rita(), b = browser(r.sites);
+    const own = await r.h.call("/api/sign-in/password", { email: EMAIL, password: PASSWORD });
+    await r.h.call("/api/account/confirm", {}, { token: own.done.session.access });
+    await r.h.login.tick();
+    await signIn(b);
+    const { panel } = await openLink(b, r.h.mails.at(-1)!.text.match(/(https:\/\/\S+#\S+)/)![1]!);
+    expect(panel).toContain("Type this code where you started");
+    expect(r.confirmed().emailUnconfirmed).toBe(EMAIL);
+    await r.end();
+  });
+
+  test("a second web app's link is finished by the sign-in on its own pages", async () => {
+    const w = await world();
+    const headers = { "content-type": "application/json", "x-app": "photos", "x-app-key": w.key, "x-client-address": "198.51.100.20", "x-forwarded-for": "192.0.2.10", "x-version": "1" };
+    const call = async (path: string, body: object) =>
+      (await (await w.login.handle(new Request(`${LOGIN}${path}`, { method: "POST", headers, body: JSON.stringify(body) })))!.json()) as any;
+    const { user, session } = (await call("/api/sign-up", { email: EMAIL, password: PASSWORD })).done.session;
+    await w.mail();
+    w.clock.wait(60_000);
+    expect(await call("/api/server/confirm", { user, session })).toEqual({ done: { sent: true } });
+    const { link } = await w.mail();
+    const b = browser(w.sites);
+    expect((await openLink(b, link)).panel).toContain("Sign in to confirm");
+    expect((await signIn(b, EMAIL, PHOTOS)).to).toBe("/account/profile");
+    expect(w.login.live({ user, session })).toMatchObject({ email: EMAIL });
   });
 });

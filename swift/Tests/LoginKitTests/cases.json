@@ -4027,6 +4027,71 @@
    ]
   },
   {
+   "id": "server-confirm",
+   "rules": [
+    "R-NEW-1",
+    "R-APP-5"
+   ],
+   "name": "A server sends the confirmation mail for a user it holds a live session of, and none once the address is confirmed.",
+   "given": {
+    "apps": [
+     "web"
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-up",
+     "body": {
+      "email": "new@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*"
+       }
+      }
+     },
+     "save": {
+      "user": "done.session.user",
+      "session": "done.session.session"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/server/confirm",
+     "body": {
+      "user": "{user}",
+      "session": "{session}"
+     },
+     "answer": {
+      "done": {
+       "sent": true
+      }
+     },
+     "key": "web"
+    },
+    {
+     "mails": {
+      "to": "new@example.com",
+      "count": 2
+     }
+    },
+    {
+     "call": "/api/server/confirm",
+     "body": {
+      "user": "usr_other",
+      "session": "{session}"
+     },
+     "answer": {
+      "no": "signed_out",
+      "say": "*"
+     },
+     "key": "web"
+    }
+   ]
+  },
+  {
    "id": "changes-rebuild",
    "rules": [
     "R-APP-3",

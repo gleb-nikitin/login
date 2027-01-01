@@ -6604,6 +6604,102 @@
      }
     ]
    }
+  },
+  "/api/server/confirm": {
+   "post": {
+    "tags": [
+     "A server elsewhere"
+    ],
+    "summary": "Sends the confirmation mail for a user the server holds a live session of, one of its own app: for an app that signs in through its server. The mail's link, opened in a browser, asks for that account's sign-in and then confirms. Like any call that sends mail it takes X-Client-Address.",
+    "x-rules": [
+     "R-NEW-1",
+     "R-MAIL-2",
+     "R-APP-5"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "user": {
+          "type": "string"
+         },
+         "session": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "user",
+         "session"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "sent": {
+               "type": "boolean",
+               "description": "false: nothing to confirm; `say` says why."
+              },
+              "say": {
+               "type": "string"
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "sent"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "signed_out",
+     "update_app"
+    ],
+    "security": [
+     {
+      "appKey": []
+     }
+    ]
+   }
   }
  },
  "components": {
@@ -7243,7 +7339,7 @@
      },
      "email": {
       "type": "string",
-      "description": "With ask: email, an address to fill in, if the provider sent one. With ask: code and why: provider, the address the mail went to."
+      "description": "With ask: email, an address to fill in, if the provider sent one. With ask: code and why: provider, the address the mail went to. With ask: show_code of a confirmation a server sent (/api/server/confirm): the address whose account, signed in, finishes it here."
      }
     },
     "additionalProperties": false,

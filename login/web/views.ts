@@ -251,6 +251,12 @@ export const linkTap = (tap: { from: string; system: string; minutes: number }, 
   `${back(`${home}/sign-in`, "sign in")}${title("Did you just ask to sign in?")}<p><strong>${esc(tap.from)}</strong>, ${tap.minutes < 1 ? "just now" : tap.minutes === 1 ? "1 minute ago" : `${tap.minutes} minutes ago`}</p>
 <button type="button" class="button main" data-tap>Sign in${tap.system ? ` on ${esc(tap.system)}` : ""}</button><p class="quiet">Not you? Close this page.</p>`;
 
+/** A confirmation that a server sent, opened where its user is not signed in: `to` leads there; none where another account is. */
+export const linkSignIn = (email: string, to: string | null) =>
+  `${back("/sign-in", "sign in")}${title("Sign in to confirm your email")}<p><strong>${esc(email)}</strong></p>${to
+    ? `<a class="button main" href="${esc(to)}">Sign in to confirm</a>`
+    : `<p>Another account is signed in here. Sign out, then open the link in the mail again.</p><a class="button main" href="/account">Open your account</a>`}`;
+
 export const linkTapped = (said: string, home = "") => `${back(`${home}/sign-in`, "sign in")}${title(said)}`;
 
 export const linkSaid = (say: string, home = "") => `${title(say)}<a class="button main" href="${esc(home)}/sign-in">Sign in</a><a class="button" href="${esc(home)}/sign-up">Sign up</a>`;

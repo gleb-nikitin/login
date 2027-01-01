@@ -60,7 +60,7 @@ export type Port = {
   openLink?: (token: string) => { name: string; address: string } | undefined;
 };
 
-const COOKIE = { gone: "__Host-login-gone", trip: "__Host-login-trip", asked: "__Host-login-asked", session: "__Host-login", device: "__Host-login-device", form: "__Host-login-form", step: "__Host-login-step", note: "__Host-login-note", kept: "__Host-login-kept", source: "__Host-login-source" };
+const COOKIE = { gone: "__Host-login-gone", trip: "__Host-login-trip", asked: "__Host-login-asked", session: "__Host-login", device: "__Host-login-device", form: "__Host-login-form", step: "__Host-login-step", note: "__Host-login-note", kept: "__Host-login-kept", confirm: "__Host-login-confirm", source: "__Host-login-source" };
 const minute = 60, year = 365 * 24 * 60 * minute;
 
 /** What a sign-in under way needs from one page to the next. Kept by the browser that began it. */
@@ -287,15 +287,32 @@ export function webPages(port: Port) {
     // --- what an answer leads to ---
     const home = () => step.next ?? port.home;
     /** The session an answer carries goes into the cookie; whoever was signed in here before is replaced (R-SES-8). */
-    const signedIn = async (session: Signed) => {
+    /**
+     * The link of a confirmation that waited for this sign-in (R-MAIL-2). Asked with the new session; whether it did is
+     * the login's to say, and another account's sign-in leaves it waiting.
+     */
+    const confirmNow = async (as: Held): Promise<boolean> => {
+      const token = unpack<{ token: string }>(jar[COOKIE.confirm])?.token;
+      if (!token) return false;
+      const answer = await call("/api/link", { token }, as);
+      if ("ask" in answer) return false;
+      drop(COOKIE.confirm);
+      if ("done" in answer) say("Your email is confirmed.");
+      return "done" in answer;
+    };
+    const signedIn = async (session: Signed): Promise<boolean> => {
       if (jar[COOKIE.gone]) drop(COOKIE.gone);
       // Another account that was open goes, in this whole browser; the same one only swaps its session here (R-SES-8).
       if (cookie && held && held.session !== session.session) {
         if (web && held.user === session.user) await web.endOwn(held);
         else await port.signOut(held, cookie, false, person);
       }
-      put(COOKIE.session, await port.keep(session, person), 180 * 24 * 60 * minute);
+      const kept = await port.keep(session, person);
+      put(COOKIE.session, kept, 180 * 24 * 60 * minute);
       drop(COOKIE.step);
+      if (!jar[COOKIE.confirm]) return false;
+      const now = await port.held(kept);
+      return "user" in now && confirmNow(now);
     };
     /** After a sign-in by form the login is told which account this browser has, then on to the page. */
     const arrive = (next: string) => (web ? `/login-join?next=${encodeURIComponent(next)}` : next);
@@ -309,7 +326,7 @@ export function webPages(port: Port) {
           return "/account/ways";
         }
         if (done.session) {
-          await signedIn(done.session);
+          const confirmed = await signedIn(done.session);
           // In by mail with the second step on, or back with the app alone: the account screen, and what to do there.
           const hint = done.session.offer === "second_step_off" ? "You came in by email. Turn the second step off, or set the app up again."
             : done.session.offer === "new_password" && done.session.way === "authenticator" ? "You came in with your authenticator app. Choose a new password." : "";
@@ -317,6 +334,7 @@ export function webPages(port: Port) {
             say(hint);
             return arrive("/account/ways");
           }
+          if (confirmed) return arrive("/account/profile");
           if (done.session.offer === "confirm_email") {
             keepStep({ purpose: "confirm", email: done.session.email_unconfirmed ?? at.email, next: at.next });
             return arrive("/check-mail");
@@ -328,6 +346,7 @@ export function webPages(port: Port) {
           return arrive(at.next ?? port.home);
         }
         drop(COOKIE.step);
+        if (done.proved && held && await confirmNow(held)) return "/account/profile";
         if (done.proved && (!at.next || sectionOf(at.next))) say("Confirmed. Make your change now.");
         return done.proved ? at.next ?? "/account" : null;
       }
@@ -669,6 +688,14 @@ export function webPages(port: Port) {
       const token = val("token");
       const answer = await call("/api/link", { token, ...(step.signIn ? { signIn: step.signIn } : {}), ...(val("tap") ? { tap: true } : {}) });
       const reply = (body: { next: string } | { panel: string }) => respond(JSON.stringify(body), 200, { ...headersOf("no-referrer"), "content-type": "application/json" });
+      if ("ask" in answer && answer.ask === "show_code" && answer.email) {
+        // Kept for the sign-in that follows, which finishes it.
+        put(COOKIE.confirm, pack({ token }), 30 * minute);
+        const address = answer.email.toLowerCase();
+        const here = held && [held.email, held.emailUnconfirmed].some((e) => e?.trim().toLowerCase() === address);
+        const to = held ? (here ? "/prove?next=%2Faccount%2Fprofile" : null) : `/sign-in?email=${encodeURIComponent(answer.email)}`;
+        return reply({ panel: view.linkSignIn(answer.email, to) });
+      }
       if ("ask" in answer && answer.ask === "show_code") return reply({ panel: answer.tap ? view.linkTap(answer.tap) : view.linkCode(answer.code!, port.openLink?.(token)) });
       const said = "done" in answer ? (answer.done as { said?: string }).said : undefined;
       if (said) return reply({ panel: view.linkTapped(said) });

@@ -3,7 +3,8 @@ import * as accounts from "./accounts";
 import * as changes from "./changes";
 import { opensOperator, strongNow } from "./operator";
 import type { Caller, Core } from "./core";
-import { refusal, type Answer } from "./say";
+import { refusal, sentences, type Answer } from "./say";
+import * as signIn from "./sign-in";
 
 /** "Sign out" here or everywhere. Sending it again changes nothing, and a repeat ends nothing newer (R-SES-7). */
 export function signOut(core: Core, caller: Caller, body: { refresh?: string; session?: string; everywhere?: boolean; ago?: number }, withKey: boolean): Answer {
@@ -107,4 +108,18 @@ export function end(core: Core, caller: Caller, body: { sessions: string[] }): A
     for (const id of body.sessions) if (core.sessions.find(id)?.app === caller.app.name) core.sessions.end(id, "ended-by-app");
     return { done: {} };
   });
+}
+
+/**
+ * A server's "send the confirmation again" for a user it holds a live session of, its own app's: for apps that sign in
+ * through their server and keep no token of the login (R-NEW-1). The mail counts as any the user asks for.
+ */
+export async function confirm(core: Core, caller: Caller, body: { user: string; session: string }): Promise<Answer> {
+  const s = core.sessions.live(body.user, body.session);
+  if (!s || s.app !== caller.app.name) return refusal("signed_out");
+  const a = accounts.get(core.db, s.account)!;
+  if (!a.email) return { done: { sent: false, say: sentences.no_address } };
+  if (a.confirmedAt !== null) return { done: { sent: false, say: sentences.confirmed_already } };
+  const answer = await signIn.confirmAddress(core, { ...caller, session: s, device: s.device ?? caller.device }, true);
+  return "ask" in answer ? { done: { sent: true } } : answer;
 }
