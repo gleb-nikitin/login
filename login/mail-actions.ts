@@ -7,18 +7,18 @@ import type { Limits } from "./settings";
 export type Purpose = keyof Limits["mailLife"];
 export type Action = {
   id: string; purpose: Purpose; email: string; app: string;
-  account: string | null; signIn: string | null; session: string | null; device: string | null;
+  account: string | null; signIn: string | null; session: string | null; device: string | null; sentAt: number;
 };
 export type New = { purpose: Purpose; email: string; app: string; device?: string; account?: string; signIn?: string; session?: string };
 export type MailActions = ReturnType<typeof mailActions>;
 
 type Row = {
   id: string; purpose: Purpose; email_norm: string; app: string; account_id: string | null; sign_in_id: string | null;
-  session_id: string | null; device_id: string | null; code_digest: string; tries: number;
+  session_id: string | null; device_id: string | null; code_digest: string; tries: number; created_at: number;
 };
 const action = (r: Row): Action => ({
   id: r.id, purpose: r.purpose, email: r.email_norm, app: r.app,
-  account: r.account_id, signIn: r.sign_in_id, session: r.session_id, device: r.device_id,
+  account: r.account_id, signIn: r.sign_in_id, session: r.session_id, device: r.device_id, sentAt: r.created_at,
 });
 const open = "spent_at IS NULL AND void_at IS NULL AND expires_at > ? AND tries < ?";
 

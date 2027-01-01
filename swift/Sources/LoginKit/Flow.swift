@@ -69,6 +69,8 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
     private var purpose: String?
     private var typed = ""
     private var beforeShown: Step = .form
+    /// Until when the mail of the code screen works: the app asks about its link until then.
+    public private(set) var mailedUntil = Date.distantPast
     /// A mailed link is being taken in: the form's opening leaves what it shows alone.
     private var linking = false
     /// The form has been opened. Before that, a link may already have put it on a step.
@@ -246,6 +248,28 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         await send("/api/code", [("signIn", signed), ("code", .string(code))])
     }
 
+    /// On "Check your mail" the link may be tapped in another browser: the login is asked whether it was (R-MAIL-2).
+    public var listens: Bool {
+        if case .code(_, let why) = step { return why != "confirm" && signIn != nil }
+        return false
+    }
+
+    /// Asks once. Until there is an answer to act on, nothing on the screen changes: what is typed stays, and so does
+    /// what the login said about it.
+    public func check() async {
+        guard listens, !busy, let signed else { return }
+        let asked = turn
+        let answer = await session.client.call("/api/sign-in/check", .object(["signIn": signed]))
+        guard asked == turn, listens else { return }
+        switch answer {
+        case .ask("wait", _): return
+        case .no(let no) where ["link_over", "limit", "unreachable"].contains(no.code): return
+        case .no(let no): refusal = no
+        default: refusal = nil; warnings = []
+        }
+        await finish(answer, "/api/sign-in/check")
+    }
+
     public func resend() async {
         if purpose == "confirm" { await confirming("/api/account/confirm") }
         else { await send("/api/sign-in/code", [("signIn", signed)]) }
@@ -404,6 +428,8 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
             case "code":
                 let why = body["why"].text ?? (purpose == "reset" || purpose == "confirm" ? purpose : nil)
                 step = .code(email: body["email"].text ?? typed, why: why)
+                // The mail works this long, a new password's longer.
+                mailedUntil = Date().addingTimeInterval(why == "reset" ? 30 * 60 : 10 * 60)
             case "create": step = .create(email: typed)
             case "whose": step = .whose(email: typed)
             case "earlier_way": step = .earlierWay
@@ -447,6 +473,7 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         side = Side(rawValue: kept.side) ?? side
         way = WayIn(rawValue: kept.way) ?? way
         step = .code(email: kept.email, why: kept.why)
+        mailedUntil = kept.until
     }
 
     private func signedIn(_ answer: JSON) async {

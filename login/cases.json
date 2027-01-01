@@ -824,6 +824,146 @@
    ]
   },
   {
+   "id": "mail-link-tap",
+   "rules": [
+    "R-MAIL-2",
+    "R-LIM-11"
+   ],
+   "name": "A link opened elsewhere names the app that waits, and one tap signs it in. Opening it does not.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/code",
+     "body": {
+      "email": "rita@example.com",
+      "purpose": "sign-in"
+     },
+     "answer": {
+      "ask": "code",
+      "signIn": "*"
+     },
+     "form": {
+      "shows": "code"
+     },
+     "save": {
+      "signIn": "signIn"
+     }
+    },
+    {
+     "call": "/api/link",
+     "body": {
+      "token": "{link:rita@example.com}"
+     },
+     "answer": {
+      "ask": "show_code",
+      "code": "*"
+     },
+     "device": "browser"
+    },
+    {
+     "call": "/api/link",
+     "body": {
+      "token": "{link:rita@example.com}",
+      "tap": true
+     },
+     "answer": {
+      "no": "link_over",
+      "say": "*"
+     },
+     "device": "browser"
+    },
+    {
+     "call": "/api/sign-in/check",
+     "body": {
+      "signIn": "{signIn}"
+     },
+     "answer": {
+      "ask": "wait"
+     }
+    },
+    {
+     "call": "/api/link",
+     "body": {
+      "token": "{link:rita@example.com}"
+     },
+     "answer": {
+      "ask": "show_code",
+      "tap": {
+       "from": "*",
+       "system": "iPhone",
+       "minutes": 0
+      }
+     },
+     "device": "browser"
+    },
+    {
+     "call": "/api/sign-in/check",
+     "body": {
+      "signIn": "{signIn}"
+     },
+     "answer": {
+      "ask": "wait"
+     }
+    },
+    {
+     "call": "/api/link",
+     "body": {
+      "token": "{link:rita@example.com}",
+      "tap": true
+     },
+     "answer": {
+      "done": {
+       "said": "*"
+      }
+     },
+     "device": "browser"
+    },
+    {
+     "call": "/api/sign-in/check",
+     "body": {
+      "signIn": "{signIn}"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     }
+    },
+    {
+     "call": "/api/link",
+     "body": {
+      "token": "{link:rita@example.com}"
+     },
+     "answer": {
+      "no": "link_over",
+      "say": "*"
+     },
+     "device": "browser"
+    },
+    {
+     "call": "/api/sign-in/check",
+     "body": {
+      "signIn": "{signIn}"
+     },
+     "answer": {
+      "no": "link_over",
+      "say": "*"
+     }
+    }
+   ]
+  },
+  {
    "id": "code-wrong-lengths",
    "rules": [
     "R-MAIL-5",

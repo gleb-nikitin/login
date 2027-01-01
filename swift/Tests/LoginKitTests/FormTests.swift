@@ -470,6 +470,18 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         #expect(flow.step == .signedIn && store.read("waiting") == nil)
     }
 
+    @Test func aTapOnTheMailedLinkElsewhereIsHeardOfByAsking() async {
+        let (login, store, flow) = await restarted()
+        #expect(flow.listens && flow.mailedUntil > Date())
+        login.on("/api/sign-in/check", ["ask": "wait", "signIn": "sig_1.secret"])
+        await flow.check()
+        #expect(login.calls("/api/sign-in/check").first?.body["signIn"].text == "sig_1.secret")
+        #expect(flow.step == .code(email: "rita@company.example", why: nil))
+        login.on("/api/sign-in/check", signedIn())
+        await flow.check()
+        #expect(flow.step == .signedIn && store.read("waiting") == nil && !flow.listens)
+    }
+
     @Test func aNewPasswordsCodeIsThereAfterARestartAndGoesOnToThePassword() async {
         let (login, _, flow) = await restarted(reset: true)
         #expect(flow.step == .code(email: "rita@company.example", why: "reset"))

@@ -28,11 +28,12 @@ export function mailLink(core: Core, calls: ReturnType<typeof api>, log: Log, an
     if (req.method !== "POST")
       return new Response(view.linkOpened(look, { token: "page" }), { headers: { ...headers, "content-type": "text/html; charset=utf-8" } });
 
-    // Only this page's own script asks, and nothing here signs anybody in: there is no sign-in or session to hand in.
+    // Only this page's own script asks, and nothing here signs this browser in: there is no sign-in or session to hand in.
+    // A press of the page's button (`tap`) signs in the app that asked.
     if (req.headers.get("origin") !== url.origin && req.headers.get("origin") !== `https://${url.host}`) return new Response("Refused", { status: 403 });
     const sent = await readBody(req);
     if (sent === null) return new Response("Refused", { status: 413 });
-    const token = new URLSearchParams(sent).get("token") ?? "";
+    const data = new URLSearchParams(sent), token = data.get("token") ?? "", tap = data.has("tap");
     const found = core.mails.peek(token);
     // The login page asks as the app the mail was made for, and gets back the code or a sentence.
     const app = core.settings.apps.find((a) => a.name === found?.app) ?? core.settings.apps[0]!;
@@ -40,11 +41,14 @@ export function mailLink(core: Core, calls: ReturnType<typeof api>, log: Log, an
       app, version: 1, device: core.limits.device(parseCookies(req)["__Host-login-device"]).id, network: at.network,
       label: labelOf(app, req.headers.get("user-agent") ?? ""), session: null,
     };
-    const answer = await calls.inside("/api/link", { token }, caller);
+    const answer = await calls.inside("/api/link", tap ? { token, tap } : { token }, caller);
     // A claimed https address would lead back to this page, so only an app's own scheme gets the button.
     const back = app.kind !== "host" && app.kind !== "web" ? app.returns?.find((r) => !r.startsWith("https://")) : undefined;
-    const panel = "ask" in answer && answer.ask === "show_code"
-      ? view.linkCode(answer.code!, back ? { name: app.name, address: `${back}#${token}` } : undefined, home)
+    const said = "done" in answer ? (answer.done as { said?: string }).said : undefined;
+    const panel = said ? view.linkTapped(said, home)
+      : "ask" in answer && answer.ask === "show_code"
+      ? answer.tap ? view.linkTap(answer.tap, home)
+        : view.linkCode(answer.code!, back ? { name: app.name, address: `${back}#${token}` } : undefined, home)
       : view.linkSaid("no" in answer ? answer.say : "Open this mail on the device where you are signing in.", home);
     return Response.json({ panel }, { headers });
   };

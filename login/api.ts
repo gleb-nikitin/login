@@ -34,6 +34,7 @@ const calls: Record<string, Call> = {
   "/api/sign-in/code": { mails: true, run: ({ core, caller, body }) => signIn.requestCode(core, caller, body) },
   "/api/code": { counts: true, run: ({ core, caller, body }) => signIn.submitCode(core, caller, body) },
   "/api/link": { counts: true, run: ({ core, caller, body }) => signIn.openLink(core, caller, body) },
+  "/api/sign-in/check": { counts: true, run: ({ core, caller, body }) => signIn.check(core, caller, body) },
   "/api/sign-in/create": { counts: true, run: ({ core, caller, body }) => signIn.create(core, caller, body) },
   "/api/sign-in/whose": { counts: true, run: ({ core, caller, body }) => signIn.whose(core, caller, body) },
   "/api/sign-in/second-step": { counts: true, run: ({ core, caller, body }) => signIn.secondStep(core, caller, body) },
@@ -148,6 +149,8 @@ async function readJson(req: Request): Promise<any> {
 export function api(core: Core, log: Log) {
   /** One row for each call, with its result and no more (R-LOG-1). */
   function record(app: string, name: string, given: Answer, started: number, fault?: { id: string; kind: string; place?: string }) {
+    // A waiting screen asks every 3 seconds: only the answer that moves on is kept.
+    if (name === "/api/sign-in/check" && "ask" in given && given.ask === "wait") return;
     const result = "no" in given ? `no:${given.no}` : "ask" in given ? `ask:${given.ask}` : "done";
     log.record({ app, name, result, ms: performance.now() - started, requestId: fault?.id, fault: fault?.kind, place: fault?.place });
   }
@@ -296,7 +299,10 @@ export function api(core: Core, log: Log) {
       // A live sign-in, by access token or refresh token, makes the request its account's, whatever it asks: a mobile
       // carrier's many phones share one address. A dead or made-up token buys nothing (R-LIM-11).
       const refresh = (body as { refresh?: unknown }).refresh;
-      const account = session?.account ?? (typeof refresh === "string" ? core.sessions.holds(refresh) : undefined);
+      // The secret of a sign-in under way does the same for its own questions, so that waiting screens use up no network.
+      const asked = (body as { signIn?: unknown }).signIn;
+      const account = session?.account ?? (typeof refresh === "string" ? core.sessions.holds(refresh) : undefined)
+        ?? (path === "/api/sign-in/check" && typeof asked === "string" ? signIn.holding(core, { app } as Caller, asked) : undefined);
       const full = flood(network, appName, name, headers, account);
       if (full) return new Response(JSON.stringify(full), { status: 429, headers });
 

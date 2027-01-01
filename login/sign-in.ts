@@ -59,6 +59,12 @@ type Given = {
   /** The "email" step of a new account was answered (R-NEW-4). */
   emailAsked?: boolean;
   name?: string;
+  /** What asked for the mail, as its link's page names it (R-MAIL-2). */
+  from?: { name: string; system: string };
+  /** The app has asked /api/sign-in/check: it hears of a tap on the link's page. */
+  polls?: boolean;
+  /** A tap on that page proved the mail, and the app has not gone on yet. */
+  tapped?: boolean;
 };
 export type Outside = { provider: Provider; native: boolean; code?: string; theirs?: string };
 export type Intent = "sign-in" | "sign-up" | "reset" | "prove" | "connect";
@@ -91,19 +97,34 @@ function cleanSource(core: Core, source: accounts.Source = {}): accounts.Source 
   return host && !own ? { ...tags, referrer: host } : tags;
 }
 
+// --- what asked --------------------------------------------------------------
+
+const SYSTEMS: Record<string, string> = { ios: "iPhone", android: "Android", macos: "Mac", windows: "Windows", linux: "Linux" };
+/** "Company on iPhone", or for a web page its browser: "Chrome on Mac". From the settings and the fixed names of labelOf alone. */
+function asking(core: Core, caller: Caller): { name: string; system: string } {
+  const own = SYSTEMS[caller.app.kind];
+  if (own) {
+    const system = caller.app.kind === "ios" && /iPad/.test(caller.label) ? "iPad" : own;
+    return { name: `${core.settings.company} on ${system}`, system };
+  }
+  return { name: caller.label, system: caller.label.split(" on ")[1] ?? "" };
+}
+
 // --- the row -----------------------------------------------------------------
 
 export function begin(core: Core, caller: Caller, s: Start): Under {
   const { db, keys } = core;
   const id = db.newId("sin"), secret = `${id}.${randomToken()}`, source = cleanSource(core, s.source);
+  const given: Given = { from: asking(core, caller) };
   db.run(`INSERT INTO sign_ins (id, secret_digest, app, version, intent, session_id, device_id, network_digest, account_id, email_enc,
             way, given, utm_source, utm_medium, utm_campaign, utm_term, utm_content, referrer, created_at, expires_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?, ?, ?, ?, ?)`,
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, keys.digest("sign-in", secret), caller.app.name, caller.version, s.intent, s.session ?? null, caller.device,
     keys.digest("network", caller.network), s.account ?? null, s.email === undefined ? null : keys.seal("sign-in", s.email), s.way,
+    JSON.stringify(given),
     source.utm_source ?? null, source.utm_medium ?? null, source.utm_campaign ?? null, source.utm_term ?? null, source.utm_content ?? null,
     source.referrer ?? null, db.now(), db.now() + life);
-  return { row: db.get<Row>("SELECT * FROM sign_ins WHERE id = ?", id)!, secret, given: {} };
+  return { row: db.get<Row>("SELECT * FROM sign_ins WHERE id = ?", id)!, secret, given };
 }
 
 /** The sign-in under way behind a secret, from the app that began it. */
@@ -371,7 +392,8 @@ export async function submitCode(core: Core, caller: Caller, body: { signIn: str
     const now = find(core, caller, body.signIn);
     if (!now || emailOf(core, now.row) !== email) return refusal("link_over", "code");
     Object.assign(u, { row: { ...now.row, account_id: now.row.account_id ?? u.row.account_id }, given: now.given });
-    const used = core.mails.useCode({ signIn: u.row.id }, body.code);
+    // The mail was proved by a tap on its link: the code of that mail is spent, and nothing is left to compare.
+    const used = u.given.tapped ? { ok: true as const } : core.mails.useCode({ signIn: u.row.id }, body.code);
     if (!used.ok) {
       if (used.none) {
         taken.right();
@@ -381,12 +403,63 @@ export async function submitCode(core: Core, caller: Caller, body: { signIn: str
     }
     taken.right();
     u.given.mail = true;
+    delete u.given.tapped;
     return proceed(core, caller, u);
   });
 }
 
+/** The account of a sign-in under way, by its secret: its questions are counted as its own (R-LIM-11). */
+export const holding = (core: Core, caller: Caller, secret: string): string | undefined => {
+  const u = find(core, caller, secret);
+  return u ? `sign-in ${u.row.id}` : undefined;
+};
+
+/** Whether the app that asked for this mail has heard of a tap on its link elsewhere (R-MAIL-2). Nothing is spent here. */
+export async function check(core: Core, caller: Caller, body: { signIn: string }): Promise<Answer> {
+  const theirs = (u: Under | null): u is Under => !!u && (u.row.intent !== "prove" || caller.session?.id === u.row.session_id);
+  const before = find(core, caller, body.signIn);
+  if (!theirs(before)) return refusal("link_over");
+  const wait: Answer = { ask: "wait", signIn: body.signIn };
+  if (!before.given.tapped) {
+    // Written once: from now on the link's page may offer the tap.
+    if (!before.given.polls) {
+      before.given.polls = true;
+      keep(core, before, before.row.ask);
+    }
+    return wait;
+  }
+  const email = emailOf(core, before.row);
+  const may = email && !accounts.byEmail(core.db, email) ? await signUpOpen(core, email) : undefined;
+  return core.db.tx(() => {
+    const u = find(core, caller, body.signIn);
+    if (!theirs(u) || !u.given.tapped) return wait;
+    const address = emailOf(core, u.row);
+    if (!address) return refusal("link_over");
+    u.row.account_id ??= accounts.byEmail(core.db, address)?.id ?? null;
+    u.may = may;
+    // Taken once, whatever comes of it: a refusal that keeps the sign-in open is not tried again every 3 seconds.
+    delete u.given.tapped;
+    keep(core, u, u.row.ask);
+    return proceed(core, caller, u);
+  });
+}
+
+/** The sign-in a link's page may sign in with one tap: waiting, asking, and not a proof inside a session. */
+function tappable(core: Core, action: { signIn: string | null; session: string | null }): Under | null {
+  if (!action.signIn || action.session) return null;
+  const row = core.db.get<Row>("SELECT * FROM sign_ins WHERE id = ? AND ended_at IS NULL AND expires_at > ?", action.signIn, core.db.now());
+  const given = row && (JSON.parse(row.given) as Given);
+  return row && given!.polls && row.intent !== "prove" ? { row, secret: "", given: given! } : null;
+}
+
+/** Whether the app's next question signs it in, with no step left to answer there. */
+function endsSignedIn(core: Core, u: Under, email: string): boolean {
+  const a = u.row.account_id ? accounts.get(core.db, u.row.account_id) : accounts.byEmail(core.db, email);
+  return !!a && u.row.intent !== "reset" && a.confirmedAt !== null && !a.blockedAt && !a.deletedAt && a.closedAt === null && a.deleteAt === null;
+}
+
 /** A mailed link, handed in by whoever it reached (R-MAIL-2). */
-export async function openLink(core: Core, caller: Caller, body: { token: string; signIn?: string }): Promise<Answer> {
+export async function openLink(core: Core, caller: Caller, body: { token: string; signIn?: string; tap?: boolean }): Promise<Answer> {
   const before = core.mails.peek(body.token);
   const may = before && !accounts.byEmail(core.db, before.email) ? await signUpOpen(core, before.email) : undefined;
   return core.db.tx(() => {
@@ -409,6 +482,20 @@ export async function openLink(core: Core, caller: Caller, body: { token: string
       own.may = may;
       return proceed(core, caller, own);
     }
+    const asker = tappable(core, action);
+    if (body.tap) {
+      if (!asker) return refusal("link_over");
+      core.mails.useLink(body.token);
+      const signedIn = endsSignedIn(core, asker, action.email), { system } = asker.given.from!;
+      asker.given.mail = true;
+      asker.given.tapped = true;
+      keep(core, asker, asker.row.ask);
+      return { done: { said: tappedSays(core, signedIn, asker, system) } };
+    }
+    if (asker) {
+      const { from } = asker.given;
+      return { ...elsewhere, tap: { from: from!.name, system: from!.system, minutes: Math.max(0, Math.floor((core.db.now() - action.sentAt) / 60_000)) } };
+    }
     const row = action.signIn ? core.db.get<Row>("SELECT * FROM sign_ins WHERE id = ?", action.signIn) : undefined;
     if (row) {
       row.account_id ??= accounts.byEmail(core.db, action.email)?.id ?? null;
@@ -417,6 +504,14 @@ export async function openLink(core: Core, caller: Caller, body: { token: string
     }
     return elsewhere;
   });
+}
+
+/** What the page says after the tap: "signed in" only where nothing is left to do in the app. */
+function tappedSays(core: Core, signedIn: boolean, asker: Under, system: string): string {
+  // By the app that asked, not the one whose page was pressed.
+  const web = ["web", "host"].includes(core.settings.apps.find((a) => a.name === asker.row.app)?.kind ?? ""), on = system ? ` on ${system}` : "";
+  const back = web ? "the tab where you started" : "the app";
+  return signedIn ? `You’re signed in${on}. You can go back to ${back}.` : `Done. Go back to ${back}${on} to finish signing in.`;
 }
 
 // --- password ----------------------------------------------------------------
@@ -488,7 +583,7 @@ export async function signUp(
     if (!id) return refusal("taken", "email");
     passwords.set(core.db, id, hashed, passwords.isCommon(body.password!));
     const u = begin(core, caller, { intent: "sign-up", way: "password", account: id });
-    u.given = { password: true, common: false, offer: "confirm_email" };
+    u.given = { ...u.given, password: true, common: false, offer: "confirm_email" };
     return proceed(core, caller, u);
   });
 }
@@ -632,7 +727,7 @@ export async function authenticatorSignIn(core: Core, caller: Caller, body: { em
     if (!right || account!.guardedAt !== null) return wrongCode(core, caller, email, account, right ? "guarded" : undefined);
     taken.right();
     const u = begin(core, caller, { intent: "sign-in", way: "authenticator", account: account!.id });
-    u.given = { app: true, offer: "new_password" };
+    u.given = { ...u.given, app: true, offer: "new_password" };
     return proceed(core, caller, u);
   });
 }
@@ -814,7 +909,7 @@ export const setEmail = (core: Core, u: Under, email: string | null, account: st
   u.row.email_enc = email === null ? null : core.keys.seal("sign-in", email);
   const after = whose();
   if ((before.account && before.account !== after.account) || (before.address && before.address !== after.address)) {
-    u.given = { ...u.given, password: undefined, common: undefined, mail: undefined, app: undefined, passkey: undefined, earlier: undefined };
+    u.given = { ...u.given, tapped: undefined, password: undefined, common: undefined, mail: undefined, app: undefined, passkey: undefined, earlier: undefined };
     core.mails.voidSignIn(u.row.id);
   }
   core.db.run("UPDATE sign_ins SET email_enc = ?, account_id = ?, given = ? WHERE id = ?",

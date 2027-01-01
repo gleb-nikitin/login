@@ -303,7 +303,8 @@ name apps for them, and the paths of the `https` return addresses of your apps.
 
 The calls, on every host name your server gets (the rest of `/api/` stays yours):
 
-`/api/ways` `/api/sign-up` `/api/sign-in/password` `/api/sign-in/code` `/api/code` `/api/link` `/api/sign-in/create`
+`/api/ways` `/api/sign-up` `/api/sign-in/password` `/api/sign-in/code` `/api/code` `/api/link` `/api/sign-in/check`
+`/api/sign-in/create`
 `/api/sign-in/whose` `/api/sign-in/second-step` `/api/sign-in/keep` `/api/sign-in/new-password` `/api/sign-in/email`
 `/api/passkey/options` `/api/passkey/verify` `/api/provider/start` `/api/provider/token` `/api/provider/answer`
 `/api/provider/return` `/api/authenticator/sign-in` `/api/refresh` `/api/sign-out` `/api/who` `/api/undo` `/api/account`
@@ -411,6 +412,15 @@ On a third host that your server does serve, the exact path `/mail-link` answers
 `/phone/mail-link`. In the app, add your domain as an associated domain
 (`webcredentials:company.com`, `applinks:…`) or in its asset statements. An Android app shows a passkey only once named so.
 Not yet tried on a phone.
+
+## "Check your mail" in your own forms
+
+A form built on the calls does what the kit and the web pages do (R-MAIL-2). While the screen with the code field shows,
+call `/api/sign-in/check` with the `signIn` secret: at once, every 3 seconds while the app or tab is in front, and once on
+each return to the front, until the mail expires (10 minutes; 30 for a new password). `{ask: "wait"}` means nothing yet.
+Anything else is the next step, handled as after a typed code; `link_over` means the sign-in is over. From your first
+call, the link opened in another browser names your app and offers "Sign in on …"; without it that page only shows the
+code. The code field works all along.
 
 ## Closing and the address
 

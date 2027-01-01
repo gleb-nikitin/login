@@ -146,14 +146,26 @@ const waiting = document.querySelector("[data-waiting]");
 if (waiting) {
   // Asked only while the tab is seen, and no longer once the mailed code is over: a forgotten tab stays quiet.
   const until = Date.now() + Number(waiting.dataset.minutes || 10) * 60_000;
-  const timer = setInterval(async () => {
+  // A sign-in also hears of a tap on the link's page in another browser: by POST, since that answer may sign in (R-MAIL-2).
+  const step = waiting.dataset.waiting === "step";
+  let asking = false;
+  const ask = async () => {
     if (Date.now() > until) return clearInterval(timer);
-    if (document.hidden) return;
-    const answer = await fetch(`/waiting?for=${waiting.dataset.waiting}`).then((r) => r.text()).catch(() => "");
-    if (answer !== "done") return;
+    if (document.hidden || asking) return;
+    asking = true;
+    const answer = await fetch(`/waiting?for=${waiting.dataset.waiting}`, step ? { method: "POST", body: new URLSearchParams({ form: waiting.dataset.form }) } : undefined)
+      .then((r) => (r.ok ? r.text() : "")).catch(() => "");
+    asking = false;
+    // "done": go on; an address: the next step of this sign-in.
+    const next = answer === "done" ? (waiting.dataset.waiting === "address" ? "/account/profile" : "/continue") : answer.startsWith("/") ? answer : "";
+    if (!next) return;
     clearInterval(timer);
-    location.assign(waiting.dataset.waiting === "address" ? "/account/profile" : "/continue");
-  }, 3000);
+    location.assign(next);
+  };
+  const timer = setInterval(ask, 3000);
+  // At once: from its first question on, the link's page offers the tap.
+  if (step) ask();
+  document.addEventListener("visibilitychange", ask);
 }
 
 // A mailed link: the token stands behind the "#", leaves the address bar at once and goes in by a request of this page (R-MAIL-3).
@@ -162,18 +174,22 @@ if (link) {
   const token = location.hash.slice(1);
   history.replaceState(null, "", location.pathname);
   const lost = () => (link.textContent = "Something went wrong. Open the link from your mail again.");
-  const hand = () => fetch(location.pathname, { method: "POST", body: new URLSearchParams({ form: link.dataset.link, token }) })
+  // `tap`: the press of "Sign in on ...", which signs in the app that asked (R-MAIL-2). Opening the page never does.
+  const hand = (tap) => fetch(location.pathname, { method: "POST", body: new URLSearchParams({ form: link.dataset.link, token, ...(tap ? { tap: "1" } : {}) }) })
     .then((r) => r.json())
     .then((answer) => {
       if (answer.next) return location.replace(answer.next);
       if (answer.panel) {
         link.className = "stack";
-        return (link.innerHTML = answer.panel);
+        link.innerHTML = answer.panel;
+        const press = link.querySelector("[data-tap]");
+        if (press) press.onclick = () => { press.disabled = true; hand(true); };
+        return;
       }
       // Turned away for now: the token is only in this page's memory, so the next try is offered here.
       link.innerHTML = `<p class="notice" role="alert"></p><button type="button" class="button main">Try again</button>`;
       link.querySelector("p").textContent = answer.say;
-      link.querySelector("button").onclick = hand;
+      link.querySelector("button").onclick = () => hand(tap);
     })
     .catch(lost);
   hand();

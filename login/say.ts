@@ -3,7 +3,7 @@ import type { Limited } from "./limits";
 
 export type Answer =
   | { done: Record<string, unknown> }
-  | { ask: string; /** With "code": what to know about the mail. */ also?: string; signIn?: string; warnings?: unknown[]; why?: string; code?: string; /** Of a new address (R-ACC-2). */ undo?: boolean; email?: string; /** Of "Switch from A to B?" (R-WEB-2). */ from?: string; to?: string; switch?: string }
+  | { ask: string; /** With "code": what to know about the mail. */ also?: string; signIn?: string; warnings?: unknown[]; why?: string; code?: string; /** With "show_code": a press of the page signs in the app that asked (R-MAIL-2). */ tap?: { from: string; system: string; minutes: number }; /** Of a new address (R-ACC-2). */ undo?: boolean; email?: string; /** Of "Switch from A to B?" (R-WEB-2). */ from?: string; to?: string; switch?: string }
   | { no: string; say: string; /** What else can be done, apart from `say`. */ also?: string; field?: "email" | "password" | "code" | "name"; wait?: number; at?: number; /** With "limit": too many requests in a minute; the same one is taken again after `wait`. */ flood?: true };
 
 export const sentences = {

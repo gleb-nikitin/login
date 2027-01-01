@@ -211,7 +211,8 @@
                  "new_password",
                  "second_step",
                  "keep",
-                 "email"
+                 "email",
+                 "wait"
                 ]
                }
               },
@@ -392,7 +393,8 @@
                  "new_password",
                  "second_step",
                  "keep",
-                 "email"
+                 "email",
+                 "wait"
                 ]
                }
               },
@@ -534,7 +536,8 @@
                  "new_password",
                  "second_step",
                  "keep",
-                 "email"
+                 "email",
+                 "wait"
                 ]
                }
               },
@@ -692,7 +695,8 @@
                  "new_password",
                  "second_step",
                  "keep",
-                 "email"
+                 "email",
+                 "wait"
                 ]
                }
               },
@@ -758,7 +762,7 @@
     "tags": [
      "Get in"
     ],
-    "summary": "Takes a mailed link: with the sign-in or session that asked for it, it goes on; from anywhere else it answers the code to type there. A link that confirms an address or proves a new one was asked for by a session: hand it in with that session's access token and it answers done.",
+    "summary": "Takes a mailed link: with the sign-in or session that asked for it, it goes on; from anywhere else it answers the code to type there, and what asked (tap) when that app is waiting. tap: true, from a press of that page's button, never from loading it, spends the link and proves the mail to the sign-in that asked, which goes on with /api/sign-in/check. A link that confirms an address or proves a new one was asked for by a session: hand it in with that session's access token and it answers done.",
     "x-rules": [
      "R-MAIL-2",
      "R-MAIL-3"
@@ -777,6 +781,10 @@
          "signIn": {
           "type": "string",
           "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+         },
+         "tap": {
+          "type": "boolean",
+          "description": "The user pressed the button on the page."
          }
         },
         "additionalProperties": false,
@@ -852,6 +860,28 @@
              "required": [
               "done"
              ]
+            },
+            {
+             "type": "object",
+             "properties": {
+              "done": {
+               "type": "object",
+               "properties": {
+                "said": {
+                 "type": "string",
+                 "description": "A sentence for the page: the app that asked has its proof."
+                }
+               },
+               "additionalProperties": false,
+               "required": [
+                "said"
+               ]
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "done"
+             ]
             }
            ]
           },
@@ -872,7 +902,8 @@
                  "new_password",
                  "second_step",
                  "keep",
-                 "email"
+                 "email",
+                 "wait"
                 ]
                }
               },
@@ -942,6 +973,143 @@
      "link_over",
      "refused",
      "taken",
+     "unsettled",
+     "update_app",
+     "wrong"
+    ],
+    "security": [
+     {},
+     {
+      "access": []
+     }
+    ]
+   }
+  },
+  "/api/sign-in/check": {
+   "post": {
+    "tags": [
+     "Get in"
+    ],
+    "summary": "Whether the mail of this sign-in has been proved by a tap on its link elsewhere. An app on \"Check your mail\" asks every 3 seconds while it is in front and once on each return to the front, until the mail expires. {ask: wait} until then; after it, the next step, as after a typed code.",
+    "x-rules": [
+     "R-MAIL-2",
+     "R-LIM-11"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "signIn": {
+          "type": "string",
+          "description": "The secret of a sign-in under way, from the answer that began it. Keep it in memory or the key store, never in a log."
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "signIn"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {
+              "session": {
+               "$ref": "#/components/schemas/Session"
+              }
+             },
+             "additionalProperties": false,
+             "required": [
+              "session"
+             ]
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          },
+          {
+           "allOf": [
+            {
+             "$ref": "#/components/schemas/Ask"
+            },
+            {
+             "if": {
+              "properties": {
+               "ask": {
+                "enum": [
+                 "code",
+                 "create",
+                 "whose",
+                 "earlier_way",
+                 "new_password",
+                 "second_step",
+                 "keep",
+                 "email",
+                 "wait"
+                ]
+               }
+              },
+              "required": [
+               "ask"
+              ]
+             },
+             "then": {
+              "required": [
+               "signIn"
+              ]
+             }
+            }
+           ],
+           "x-ask": [
+            "create",
+            "whose",
+            "second_step",
+            "code",
+            "keep",
+            "new_password",
+            "email",
+            "wait"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "blocked",
+     "closed_signup",
+     "invalid",
+     "limit",
+     "link_over",
+     "refused",
      "unsettled",
      "update_app",
      "wrong"
@@ -1031,7 +1199,8 @@
                  "new_password",
                  "second_step",
                  "keep",
-                 "email"
+                 "email",
+                 "wait"
                 ]
                }
               },
@@ -1154,7 +1323,8 @@
                  "new_password",
                  "second_step",
                  "keep",
-                 "email"
+                 "email",
+                 "wait"
                 ]
                }
               },
@@ -1307,7 +1477,8 @@
                  "new_password",
                  "second_step",
                  "keep",
-                 "email"
+                 "email",
+                 "wait"
                 ]
                }
               },
@@ -1455,7 +1626,8 @@
                  "new_password",
                  "second_step",
                  "keep",
-                 "email"
+                 "email",
+                 "wait"
                 ]
                }
               },
@@ -1594,7 +1766,8 @@
                  "new_password",
                  "second_step",
                  "keep",
-                 "email"
+                 "email",
+                 "wait"
                 ]
                }
               },
@@ -1856,7 +2029,8 @@
                  "new_password",
                  "second_step",
                  "keep",
-                 "email"
+                 "email",
+                 "wait"
                 ]
                }
               },
@@ -2168,7 +2342,8 @@
                  "new_password",
                  "second_step",
                  "keep",
-                 "email"
+                 "email",
+                 "wait"
                 ]
                }
               },
@@ -2444,7 +2619,8 @@
                  "new_password",
                  "second_step",
                  "keep",
-                 "email"
+                 "email",
+                 "wait"
                 ]
                }
               },
@@ -2598,7 +2774,8 @@
                  "new_password",
                  "second_step",
                  "keep",
-                 "email"
+                 "email",
+                 "wait"
                 ]
                }
               },
@@ -2744,7 +2921,8 @@
                  "new_password",
                  "second_step",
                  "keep",
-                 "email"
+                 "email",
+                 "wait"
                 ]
                }
               },
@@ -6929,7 +7107,8 @@
        "email",
        "show_code",
        "fresh_proof",
-       "switch"
+       "switch",
+       "wait"
       ]
      },
      "say": {
@@ -6999,6 +7178,30 @@
      "code": {
       "type": "string",
       "description": "With ask: show_code, the code to type where the sign-in began."
+     },
+     "tap": {
+      "type": "object",
+      "properties": {
+       "from": {
+        "type": "string",
+        "description": "What asked, such as \"Company on iPhone\"."
+       },
+       "system": {
+        "type": "string",
+        "description": "Such as iPhone; empty when unknown."
+       },
+       "minutes": {
+        "type": "integer",
+        "description": "Since the mail was sent."
+       }
+      },
+      "additionalProperties": false,
+      "required": [
+       "from",
+       "system",
+       "minutes"
+      ],
+      "description": "With ask: show_code, where one tap on this page signs in the app that asked: offered while it is waiting on /api/sign-in/check. The page shows a button instead of the code."
      },
      "from": {
       "type": "string",

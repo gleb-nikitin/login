@@ -153,7 +153,7 @@ export function checkMail(look: Look, o: CheckMail) {
 <p>${told}</p>
 ${purpose === "new-address" && o.old ? `<p class="quiet">${o.undo ? "The old address will get an “Undo this change” link, good for 7 days." : "The old address will only get a notice. There is no undo."}</p>` : ""}
 ${status(o.said)}
-<p class="quiet" data-waiting="${purpose === "confirm" ? "confirm" : purpose === "new-address" ? "address" : "step"}" data-minutes="${purpose === "confirm" ? 1440 : purpose === "reset" ? 30 : 10}" role="status">Waiting for your click, or type the code.</p>
+<p class="quiet" data-waiting="${purpose === "confirm" ? "confirm" : purpose === "new-address" ? "address" : "step"}" data-form="${esc(o.token)}" data-minutes="${purpose === "confirm" ? 1440 : purpose === "reset" ? 30 : 10}" role="status">Waiting for your click, or type the code.</p>
 ${form(o, purpose === "confirm" ? "/account/confirm/code" : purpose === "new-address" ? "/account/email/code" : "/code", `${field({ name: "code", label: "Code", autocomplete: "one-time-code", focus: true, code: true, invalid: !!o.error, note: esc(o.error ?? "") })}
 <button class="button main">${purpose === "new-address" ? "Change email" : purpose === "confirm" ? "Confirm email" : purpose === "sign-up" ? "Create account" : purpose === "reset" || purpose === "prove" ? "Continue" : "Sign in"}</button>`)}
 ${form(o, "/resend", `<button class="button">Send again</button>`)}
@@ -243,6 +243,13 @@ export const linkCode = (code: string, open?: { name: string; address: string },
   `${back(`${home}/sign-in`, "sign in")}${title("Type this code where you started")}<p class="bigcode">${esc(code.slice(0, code.length >> 1))} ${esc(code.slice(code.length >> 1))}</p>
 ${open ? `<a class="button main" href="${esc(open.address)}">Open ${esc(open.name)}</a>` : ""}
 <p>This link was not asked for in this browser, so it does not sign in here. If you did not ask for it, close this page.</p>`;
+
+/** The app that asked is waiting: one press signs it in from here (R-MAIL-2). The page's script answers the press. */
+export const linkTap = (tap: { from: string; system: string; minutes: number }, home = "") =>
+  `${back(`${home}/sign-in`, "sign in")}${title("Did you just ask to sign in?")}<p><strong>${esc(tap.from)}</strong>, ${tap.minutes < 1 ? "just now" : tap.minutes === 1 ? "1 minute ago" : `${tap.minutes} minutes ago`}</p>
+<button type="button" class="button main" data-tap>Sign in${tap.system ? ` on ${esc(tap.system)}` : ""}</button><p class="quiet">Not you? Close this page.</p>`;
+
+export const linkTapped = (said: string, home = "") => `${back(`${home}/sign-in`, "sign in")}${title(said)}`;
 
 export const linkSaid = (say: string, home = "") => `${title(say)}<a class="button main" href="${esc(home)}/sign-in">Sign in</a><a class="button" href="${esc(home)}/sign-up">Sign up</a>`;
 

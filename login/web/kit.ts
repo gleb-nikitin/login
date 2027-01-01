@@ -547,7 +547,17 @@ export function webPages(port: Port) {
       const kind = url.searchParams.get("for");
       // Another tab that confirmed the new address has dropped the step: then the account screen says how things stand.
       const done = kind === "confirm" ? !!held?.email : kind === "address" ? !!held?.email && (!step.email || same(held.email, step.email)) : !!held && !jar[COOKIE.step];
-      return plain(done ? "done" : "wait");
+      // A tap on the link's page in another browser: only the page's own script, by POST, asks and goes on (R-MAIL-2, R-SEC-3).
+      if (done || get || kind !== "step" || !step.signIn) return plain(done ? "done" : "wait");
+      const answer = await call("/api/sign-in/check", { signIn: step.signIn });
+      if ("no" in answer) {
+        if (answer.no === "link_over" || answer.no === "limit") return plain("wait");
+        say(answer.say);
+        drop(COOKIE.step);
+        return plain("/sign-in");
+      }
+      if ("ask" in answer && answer.ask === "wait") return plain("wait");
+      return plain(await lead(answer, step) ?? "wait");
     }
     if (path === "/continue") {
       drop(COOKIE.step);
@@ -667,9 +677,11 @@ export function webPages(port: Port) {
     if (path === "/mail-link") {
       if (get) return html(view.linkOpened(look, { token: formToken }));
       const token = val("token");
-      const answer = await call("/api/link", { token, ...(step.signIn ? { signIn: step.signIn } : {}) });
+      const answer = await call("/api/link", { token, ...(step.signIn ? { signIn: step.signIn } : {}), ...(val("tap") ? { tap: true } : {}) });
       const reply = (body: { next: string } | { panel: string }) => respond(JSON.stringify(body), 200, { ...headersOf("no-referrer"), "content-type": "application/json" });
-      if ("ask" in answer && answer.ask === "show_code") return reply({ panel: view.linkCode(answer.code!, port.openLink?.(token)) });
+      if ("ask" in answer && answer.ask === "show_code") return reply({ panel: answer.tap ? view.linkTap(answer.tap) : view.linkCode(answer.code!, port.openLink?.(token)) });
+      const said = "done" in answer ? (answer.done as { said?: string }).said : undefined;
+      if (said) return reply({ panel: view.linkTapped(said) });
       if ("no" in answer) return reply(held ? { next: port.home } : { panel: view.linkSaid(answer.say) });
       const to = await lead(answer, step);
       if (to) return reply({ next: to });

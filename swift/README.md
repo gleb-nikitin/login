@@ -24,6 +24,12 @@ The screens and the key store were never run. Known gaps besides that:
   `person.checked` is false until the login has answered: show nothing of the person before that, and offer a sign-out,
   as the sample does.
 
+## The mailed link
+
+While "Check your mail" shows and the app is in front, `LoginView` asks the login every 3 seconds, and once on each
+return, whether the link was tapped in another browser (`SignInFlow.check()`, R-MAIL-2). The code field works all along.
+A form of your own calls `check()` the same way while `listens` is true, until `mailedUntil`.
+
 ## What it keeps on the device
 
 In the key store: the sign-in's token, the person's name, ID and address, and, while a mailed code is waited for, what
