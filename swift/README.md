@@ -68,7 +68,7 @@ sign-in, sign-up and account screens: "password", "mail" (the emailed link and c
 "facebook". Hiding "apple" hides Google and Facebook too. Give the same `options` to `LoginView` and `AccountView`.
 Without "password", "Forgot password?" reads "Can’t get in?" and offers the authenticator app. What the login itself asks
 for still comes: a mailed code to confirm an address or in place of the authenticator app's, and the password an account
-already has after "It was me". If the account has no other way to prove itself, a hidden one is offered there. If nothing
+already has after "It was me". With "mail" hidden, sign-up asks for a password. If the account has no other way to prove itself, a hidden one is offered there. If nothing
 is left to press, the screen says so and names `LoginOptions.hidden`: try it once on both sides before you ship.
 
 **The account screen** has four parts, one open at a time: Profile, Ways to sign in, Devices, Security; tabs on the left
