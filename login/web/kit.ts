@@ -525,8 +525,8 @@ export function webPages(port: Port) {
       }
       if (val("use")) return again({}, 200);
       if (val("choose")) return again({ password: "" }, 200);
-      // "Sign in" under a taken address on the sign-up form: the sign-in form with what was typed, and nothing tried yet.
-      if (val("carry")) return again({ carried: true }, 200);
+      // The switch to the other side, and "Sign in" under a taken address: its form with what was typed, and nothing tried.
+      if (val("carry")) return again({ carried: true, from: true }, 200);
       if (!email) return again({ emailError: "Enter your email address." });
       // A page asked for with a mail that is out belongs to that address: another one does not inherit it.
       const after = safeNext(url.searchParams.get("next")) ?? (!step.signIn || step.email === email ? step.next : undefined);

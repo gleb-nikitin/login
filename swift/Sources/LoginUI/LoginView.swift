@@ -119,7 +119,12 @@ public struct LoginView: View {
         let on = flow.side == side
         return Button {
             guard !on else { return }
-            Task { password = ""; await flow.open(side) }
+            // What was typed stays in the fields; the sign-up side has not judged it yet.
+            Task {
+                await flow.open(side)
+                await flow.leave("email", email)
+                await flow.leave("password", password)
+            }
         } label: {
             Text(name).font(on ? .headline : .body).frame(maxWidth: .infinity)
         }

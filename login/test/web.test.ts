@@ -69,6 +69,21 @@ describe("in the host", () => {
     expect(carried.text).toContain(`action="/sign-in"`);
   });
 
+  test("the Sign in / Sign up switch takes what was typed to the other side, and tries nothing (R-IN-4)", async () => {
+    const w = await world(), b = browser(w.sites);
+    await w.signUp(browser(w.sites));
+    for (const side of ["/sign-up", "/sign-in"]) {
+      const there = await b.post(`${HOST}${side}`, { way: "password", email: "rita@company.com", password: PASSWORD, carry: "1" });
+      expect(there.status).toBe(200);
+      expect(there.text).toContain(`value="rita@company.com"`);
+      expect(there.text).toContain(`value="${PASSWORD}"`);
+      // Its script asks about what this side has not judged, and keeps neither field when the page is left.
+      expect(there.text).toMatch(/<form[^>]*data-carried data-from/);
+      // Nothing was tried: the address is taken, and nothing says so yet.
+      expect(there.text).not.toContain("This email has an account.");
+    }
+  });
+
   test("a form from another origin, without one, or without its token is refused (R-SEC-3)", async () => {
     const w = await world(), b = browser(w.sites);
     const form = { way: "password", email: "rita@company.com", password: PASSWORD };

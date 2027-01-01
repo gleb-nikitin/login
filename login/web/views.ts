@@ -48,6 +48,8 @@ export type Entry = Form & {
   ask?: boolean;
   /** What was typed on the sign-up form, handed to this one. */
   carried?: boolean;
+  /** It was typed on the other side, so this one has not judged it. */
+  from?: boolean;
 };
 
 const tabs = (up: boolean, query: string) => {
@@ -100,7 +102,7 @@ ${form(o, up ? "/sign-up" : "/sign-in", `${source}${o.once ? hidden("once", o.on
 <p class="quiet" data-for="link">We email you a link and a code.<br>No password needed.</p>
 ${buttons}
 ${o.passkey ? `<div class="stack" id="passkey-pane" data-for="passkey"><p class="quiet">Your device asks for your passkey.</p>${passkeySaid}<button type="button" class="button main" data-retry hidden>Try again</button></div>` : ""}
-</div>`, ` class="picker" data-way="${way}"${o.ask && o.email ? " data-came" : ""}${o.carried ? " data-carried" : ""}`)}`;
+</div>`, ` class="picker" data-way="${way}"${o.ask && o.email ? " data-came" : ""}${o.carried ? " data-carried" : ""}${o.from ? " data-from" : ""}`)}`;
   const help = up || look.solo ? "" : `<div class="help"><a class="button" href="/forgot">Forgot password?</a></div>`;
   return page(look, up ? "Sign up" : "Sign in", body, { wide: true, before: look.solo ? "" : tabs(up, o.query), after: help, inside: true, entry: true });
 }
