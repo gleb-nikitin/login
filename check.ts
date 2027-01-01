@@ -95,12 +95,37 @@ async function tryExample(tmp: string): Promise<number> {
       await Bun.sleep(100);
       up = await fetch(`http://127.0.0.1:${ports.HOST_PORT}/mailbox`).then((r) => r.ok, () => false);
     }
-    if (!up) return (console.log("The example did not start."), 1);
-    return await Bun.spawn(["bun", "login/check-app.ts", `http://app.company.localhost:${ports.HOST_PORT}`], { cwd: root, env, stdout: "inherit", stderr: "inherit" }).exited;
+    if (!up) return (heard.push("\nThe example did not start.\n"), console.log("The example did not start."), 1);
+    return await spawned(["bun", "login/check-app.ts", `http://app.company.localhost:${ports.HOST_PORT}`], env);
   } finally {
     server.kill();
     await server.exited;
   }
+}
+
+// On GitHub a failed run is also written as `::error::` lines, which show without signing in.
+const onGitHub = !!process.env.GITHUB_ACTIONS;
+const heard: string[] = [];
+/** A run of this check, its output kept for those lines. */
+async function spawned(command: string[], env: Record<string, string | undefined>): Promise<number> {
+  if (!onGitHub) return Bun.spawn(command, { cwd: root, env, stdout: "inherit", stderr: "inherit" }).exited;
+  const child = Bun.spawn(command, { cwd: root, env, stdout: "pipe", stderr: "pipe" });
+  const copy = async (from: ReadableStream<Uint8Array>, to: NodeJS.WriteStream) => {
+    const text = new TextDecoder();
+    for await (const part of from) {
+      to.write(part);
+      heard.push(text.decode(part, { stream: true }));
+    }
+  };
+  await Promise.all([copy(child.stdout, process.stdout), copy(child.stderr, process.stderr)]);
+  return child.exited;
+}
+/** GitHub shows ten of a step's error lines: what names a fault first, then how the run ended. */
+function annotate(found: string[]) {
+  const lines = Bun.stripANSI(heard.join("")).split("\n").filter((line) => line.trim() && !/^(\(pass\)|ok |::)/.test(line));
+  const faults = [...new Set([...found, ...lines.filter((line) => /^\(fail\)|^FAIL|^error:|timed out|tests left|did not start|^No chromium/.test(line))])];
+  const escape = (text: string) => text.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
+  for (const line of [...faults.slice(0, 9), lines.slice(-40).join("\n").slice(-3000)]) console.log(`::error::${escape(line)}`);
 }
 
 /** The tests in a temp folder of their own: a `login-*` folder left in it is a fault. Then the pages in a browser. */
@@ -108,10 +133,11 @@ async function run(): Promise<boolean> {
   const tmp = mkdtempSync(join(tmpdir(), "check-run-"));
   try {
     // Every password is hashed at full cost: about a second on a busy machine, against Bun's 5 seconds a test.
-    const tests = await Bun.spawn(["bun", "test", "--timeout", "30000", "--preload", "./login/test/plans.ts", "./login/test", "./check.test.ts"],
-      { cwd: root, env: { ...process.env, TMPDIR: tmp }, stdout: "inherit", stderr: "inherit" }).exited;
+    const tests = await spawned(["bun", "test", "--timeout", "30000", "--preload", "./login/test/plans.ts", "./login/test", "./check.test.ts"],
+      { ...process.env, TMPDIR: tmp });
     const left = readdirSync(tmp).filter((name) => name.startsWith("login-"));
-    if (left.length) console.log(`The tests left ${left.length} folders behind, such as ${left[0]}: close what a test opens.`);
+    const say = (line: string) => (heard.push(`\n${line}\n`), console.log(line));
+    if (left.length) say(`The tests left ${left.length} folders behind, such as ${left[0]}: close what a test opens.`);
     let pages = 0;
     if (browser()) pages = await tryExample(tmp);
     else console.log("No chromium: the pages were not tried in a browser.");
@@ -208,7 +234,10 @@ if (import.meta.main) {
     const found = await faults();
     for (const line of found) console.log(line);
     const passed = command === "--no-tests" || await run();
-    if (found.length || !passed) process.exit(1);
+    if (found.length || !passed) {
+      if (onGitHub) annotate(found);
+      process.exit(1);
+    }
     console.log("check passed");
   }
 }

@@ -33,7 +33,8 @@ process.exit(code);
 
 /** GitHub shows ten of a step's error lines: the compiler's and the tests' first, then how the run ended. */
 function annotate(output: string) {
-  const lines = output.split("\n");
+  // The compiler colours its words, on Linux too.
+  const lines = Bun.stripANSI(output).split("\n");
   const errors = [...new Set(lines.filter((line) => /: error:|^error:|recorded an issue|^✘/.test(line)))].slice(0, 9);
   const escape = (text: string) => text.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
   for (const line of [...errors, lines.slice(-30).join("\n").slice(-3000)]) console.log(`::error::${escape(line)}`);
