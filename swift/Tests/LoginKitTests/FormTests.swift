@@ -676,8 +676,7 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
                                                                      ["id": "short_password", "field": "password", "say": "Short."]])])
         await flow.open(.signUp)
         await flow.submit(email: "rita@company", password: "abcdef")
-        // What the screen does itself is no fix: the field sent, or emptied.
-        flow.edited("email", "rita@company")
+        // What the screen does itself is no fix: a field emptied after the press.
         flow.edited("password", "")
         #expect(flow.warnings.count == 2)
         flow.edited("email", "rita@company.example")
@@ -688,6 +687,27 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         #expect(flow.warnings.map(\.field) == ["email"])
         await flow.submit(email: "rita@company.example", password: "abcdefgh")
         #expect(login.calls("/api/sign-up").last?.body["accept"] == .null)
+    }
+
+    @Test func aReplyAboutTextSinceChangedIsNotShown() async {
+        let login = Played(), flow = SignInFlow(session(login, MemoryStore()))
+        await flow.open(.signUp)
+        // The user corrects the address while the login is answering about the old one.
+        login.when("/api/sign-up") { _ in
+            DispatchQueue.main.sync { MainActor.assumeIsolated { flow.edited("email", "rita@company.example") } }
+            return ["ask": "accept", "warnings": .array([["id": "doubtful_email", "field": "email", "say": "Is this an email address?"]])]
+        }
+        await flow.submit(email: "rita@company", password: "a long enough one")
+        #expect(flow.warnings.isEmpty && flow.refusal == nil)
+    }
+
+    @Test func anAppThatHidTheEmailedWayMakesNoAccountWithoutAPassword() async {
+        let login = Played(), flow = SignInFlow(session(login, MemoryStore()))
+        flow.hidden = ["mail", "passkey"]
+        await flow.open(.signUp)
+        await flow.submit(email: "rita@company.example", password: "")
+        #expect(flow.refusal?.say == "Enter your password.")
+        #expect(login.calls("/api/sign-up").isEmpty && login.calls("/api/sign-in/code").isEmpty)
     }
 
     @Test func anotherWayDoesNotKeepWhatWasSaidOfTheLast() async {
@@ -720,7 +740,7 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         login.on("/api/account/password", ["ask": "accept", "warnings": .array([["id": "short_password", "field": "password", "say": "Short."]])])
         let model = AccountModel(session)
         await model.setPassword("abc")
-        model.edited("password", "abc")
+        model.edited("password", "")
         #expect(model.holdsPassword)
         model.edited("password", "abcd")
         #expect(!model.holdsPassword)

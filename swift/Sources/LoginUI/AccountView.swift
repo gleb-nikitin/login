@@ -276,7 +276,8 @@ public struct AccountView: View {
 
     /// The new password and the setup's code say their own refusal.
     private func atField(_ refusal: Answer.Refusal, _ area: Area) -> Bool {
-        area == .ways && (refusal.field == "password" || (refusal.field == "code" && model.authenticator != nil))
+        (area == .ways && (refusal.field == "password" || (refusal.field == "code" && model.authenticator != nil)))
+            || (area == .profile && refusal.field == "email")
     }
 
     @ViewBuilder private var proofSection: some View {
@@ -323,7 +324,8 @@ public struct AccountView: View {
         }
         Part("Email") {
             Text(a.email ?? a.emailUnconfirmed ?? "No email address.")
-            EmailField(text: $email, hints: hints, note: model.warnings.first { $0.field == "email" }?.say)
+            EmailField(text: $email, hints: hints, note: model.warnings.first { $0.field == "email" }?.say
+                       ?? (model.refusal?.field == "email" ? model.refusal?.say : nil))
             Secondary(title: a.email == nil && a.emailUnconfirmed == nil ? "Add an email" : "Change email") {
                 act { await model.changeEmail(email, accept: model.warnings.isEmpty ? [] : ["doubtful_email"]) }
             }

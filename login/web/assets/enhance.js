@@ -28,6 +28,22 @@ for (const input of document.querySelectorAll('input[type="password"]')) {
   addEventListener("pageshow", set);
 }
 
+// What the login said of a field was about what stood there: typing takes it away. Set up at once, so that it also works
+// where the hints below never arrive; their own listeners come after it and judge the new text.
+for (const input of document.querySelectorAll("input[data-hint], input[data-email]")) {
+  const note = document.getElementById(`${input.id}-note`);
+  // The address the note speaks of: spaces around it are no change.
+  if (input.hasAttribute("data-email") && note.textContent) input.dataset.about = input.value.trim();
+  input.addEventListener("input", () => {
+    if (input.hasAttribute("data-email")) {
+      if (input.value.trim() === input.dataset.about) return;
+      delete input.dataset.about;
+    }
+    note.textContent = "";
+    input.removeAttribute("aria-invalid");
+  });
+}
+
 // The hints come from the login, so the page holds no rule of its own (R-IN-4).
 const hinted = document.querySelector("input[data-hint], input[data-email]")
   ? fetch("/login-assets/hints.json").then((r) => r.json()).catch(() => null)
@@ -56,11 +72,10 @@ hinted.then((hints) => {
   // An address is looked at as soon as its field is left. It only warns; nothing is held up.
   for (const input of document.querySelectorAll("input[data-email]")) {
     const note = document.getElementById(`${input.id}-note`);
-    let about = note.textContent ? input.value.trim() : null;
     input.addEventListener("blur", () => {
       const address = input.value.trim();
-      if (!address || address === about) return;
-      about = address;
+      if (!address || address === input.dataset.about) return;
+      input.dataset.about = address;
       const d = doubt(address);
       note.textContent = d?.use ? "" : d?.text ?? "";
       if (!d?.use) return;
@@ -71,17 +86,11 @@ hinted.then((hints) => {
       use.textContent = d.text;
       note.append(use);
     });
-    input.addEventListener("input", () => {
-      if (input.value.trim() === about) return;
-      about = null;
-      note.textContent = "";
-      input.removeAttribute("aria-invalid");
-    });
   }
 });
 
-// What was said about a password, a code or a name was about what stood there: typing takes it away.
-for (const input of document.querySelectorAll("input[aria-invalid]:not([data-email])")) {
+// The same for a code or a name.
+for (const input of document.querySelectorAll("input[aria-invalid]:not([data-email]):not([data-hint])")) {
   input.addEventListener("input", () => {
     const note = document.getElementById(`${input.id}-note`);
     if (note) note.textContent = "";

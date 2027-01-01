@@ -119,7 +119,9 @@ export const forgot = (look: Look, o: Form & { email?: string; error?: string; w
   return page(look, "Forgot password", `${back("/sign-in", "sign in")}${title("Forgot your password?")}
 <p>We’ll email you a link to choose a new one.</p><p class="quiet">You don’t need it to get in: <a href="/sign-in?way=link">an email link</a> works too.</p>
 ${form(o, "/forgot", `${warned ? hidden("warned", o.email ?? "") : ""}${emailField(o.email ?? "", { focus: true, invalid: !!o.error, note: warned ? emailNote(warned) : esc(o.error ?? "") })}
-<button class="button main"${warned ? ` name="accept" value="${esc(warned.id)}"` : ""}>${warned ? "Continue anyway" : "Send the link"}</button>`)}
+${warned
+    ? `<button class="button main kept" name="accept" value="${esc(warned.id)}" data-kept="${esc(o.email ?? "")}"><span class="anyway">Continue anyway</span><span class="usual">Send the link</span></button>`
+    : `<button class="button main">Send the link</button>`}`)}
 <a class="button" href="/authenticator">Use my authenticator app</a>
 <p class="foot"><a href="/sign-up">Sign up</a></p>`, { inside: true });
 };
@@ -264,7 +266,9 @@ export const addEmail = (look: Look, o: Form & { email: string; error?: string; 
   page(look, "Add an email", `${back("/sign-in", "sign in")}${title("Add your email")}
 <p>A second way in, if you lose the other one.</p>
 ${form(o, "/add-email", `${o.warning ? hidden("warned", o.email) : ""}${emailField(o.email, { focus: true, invalid: !!o.error, note: o.warning ? emailNote(o.warning) : esc(o.error ?? "") })}
-<button class="button main"${o.warning ? ` name="accept" value="${esc(o.warning.id)}"` : ""}>${o.warning ? "Continue anyway" : "Add email"}</button>
+${o.warning
+    ? `<button class="button main kept" name="accept" value="${esc(o.warning.id)}" data-kept="${esc(o.email)}"><span class="anyway">Continue anyway</span><span class="usual">Add email</span></button>`
+    : `<button class="button main">Add email</button>`}
 <button class="button" name="skip" value="1" formnovalidate>Skip</button>`)}`, { inside: true });
 
 /** On the way to the provider: a redirect after a form would need its address in the page's policy, this needs none. */

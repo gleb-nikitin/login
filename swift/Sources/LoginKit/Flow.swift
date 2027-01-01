@@ -64,8 +64,11 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
     private var signIn: String?
     /// What "Continue anyway" accepted, and about which field.
     private var accept: [(field: String, id: String)] = []
-    /// The text each field held when it was last sent: what the login says is about that.
-    private var sent: [String: String] = [:]
+    /// How often each field was typed in: what the login says of an earlier text is dropped. The text itself is not kept,
+    /// passwords and codes least of all (R-APP-6).
+    private var edits: [String: Int] = [:]
+    /// The fields typed in while the last call was under way: what it says of them is about text that is gone.
+    private var stale: Set<String> = []
     private var purpose: String?
     private var typed = ""
     private var beforeShown: Step = .form
@@ -177,7 +180,9 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
     /// A field was typed in: what the login said about its earlier text goes, and with it what "Continue anyway" accepted.
     /// An emptied field keeps it: the screens empty passwords and codes themselves after a press.
     public func edited(_ field: String, _ text: String) {
-        if !text.isEmpty && text != sent[field] { drop(field) }
+        guard !text.isEmpty else { return }
+        edits[field, default: 0] += 1
+        drop(field)
     }
 
     /// Also for "Choose another".
@@ -213,6 +218,13 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         typed = email
         switch (side, way) {
         case (.signUp, .password):
+            // Without a password the login signs up by an emailed code. An app that hid the emailed way must not make an
+            // account that has no password either, so it asks for one.
+            if password.isEmpty && hidden.contains("mail") {
+                refusal = .init(code: "invalid", say: "Enter your password.", field: "password")
+                changed()
+                return
+            }
             await send("/api/sign-up", [("email", .string(email)), ("password", password.isEmpty ? nil : .string(password)), ("accept", list(accept.map(\.id))), ("source", sourced)])
         case (.signUp, .mail):
             await send("/api/sign-in/code", [("email", .string(email)), ("purpose", "sign-up"), ("source", sourced)])
@@ -241,7 +253,6 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
 
     public func enter(code: String) async {
         if purpose == "confirm" {
-            sent["code"] = code
             await confirming("/api/account/confirm/code", .object(["code": .string(code)]))
             return
         }
@@ -261,6 +272,9 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         let asked = turn
         let answer = await session.client.call("/api/sign-in/check", .object(["signIn": signed]))
         guard asked == turn, listens else { return }
+        stale = []
+        // A code sent or typed meanwhile gets an answer that is older than this one: it is dropped.
+        if case .ask("wait", _) = answer {} else if case .no = answer {} else { turn += 1 }
         switch answer {
         case .ask("wait", _): return
         case .no(let no) where ["link_over", "limit", "unreachable"].contains(no.code): return
@@ -389,6 +403,7 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
     /// step of the sign-in, such as the list of ways.
     private func run(_ path: String, _ body: JSON, inside: Bool = false, always: Bool = false) async -> Answer? {
         let asked = turn
+        let before = edits
         refusal = nil
         warnings = []
         notice = nil
@@ -402,13 +417,13 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         // The login is in reach again: a sign-out still waiting goes now.
         if answer != LoginClient.unreachable { await session.sendPending() }
         guard always || asked == turn else { return nil }
+        stale = Set(edits.filter { before[$0.key] != $0.value }.keys)
         // Also over what a refused link said meanwhile.
-        if case .no(let no) = answer { refusal = no } else if !always { refusal = nil }
+        if case .no(let no) = answer { refusal = stale.contains(no.field ?? "") ? nil : no } else if !always { refusal = nil }
         return answer
     }
 
     private func send(_ path: String, _ body: [(String, JSON?)]) async {
-        for (name, value) in body { if let text = value?.text { sent[name] = text } }
         guard let answer = await run(path, .object(body)) else { return }
         await finish(answer, path)
     }
@@ -424,7 +439,7 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
             case "accept":
                 warnings = body["warnings"].list.map {
                     ($0["field"].text ?? "email", $0["say"].text ?? "", $0["use"].text, $0["id"].text ?? "", $0["more"].text)
-                }
+                }.filter { !stale.contains($0.field) }
             case "code":
                 let why = body["why"].text ?? (purpose == "reset" || purpose == "confirm" ? purpose : nil)
                 step = .code(email: body["email"].text ?? typed, why: why)

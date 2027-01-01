@@ -62,8 +62,10 @@ public struct AccountInfo: Sendable, Equatable {
     public private(set) var busy = false { didSet { onChange?() } }
     public var onChange: (() -> Void)?
     private var waiting: (@MainActor () async -> Void)?
-    /// The text each field held when it was last sent.
-    private var sent: [String: String] = [:]
+    /// How often each field was typed in: what is said of an earlier text is dropped. The text itself is not kept (R-APP-6).
+    private var edits: [String: Int] = [:]
+    /// Whether the field was typed in since `before`.
+    private func typed(_ field: String?, since before: [String: Int]) -> Bool { field.map { edits[$0] != before[$0] } ?? false }
     /// What the proof asks on top: "second_step" for the authenticator app's code, "code" for a mailed one.
     public private(set) var proofAsks: String?
     /// A sentence about what the login just did.
@@ -82,16 +84,14 @@ public struct AccountInfo: Sendable, Equatable {
     /// A field was typed in: what was said about its earlier text goes. An emptied field keeps it, as the screen empties
     /// passwords and codes itself.
     public func edited(_ field: String, _ text: String) {
-        guard !text.isEmpty, text != sent[field] else { return }
+        guard !text.isEmpty else { return }
+        edits[field, default: 0] += 1
         let code = field == "code" && (codeSays != nil || refusal?.field == "code")
         guard code || warnings.contains(where: { $0.field == field }) || refusal?.field == field else { return }
         warnings.removeAll { $0.field == field }
         if refusal?.field == field { refusal = nil }
         if field == "code" { codeSays = nil }
         onChange?()
-    }
-    private func keep(_ body: JSON) {
-        if case .object(let o) = body { for (name, value) in o { if let text = value.text { sent[name] = text } } }
     }
     /// "Cancel" while an authenticator app is set up. The one that is on stays as it is: the login turns to a new one only
     /// after its first right code.
@@ -195,12 +195,12 @@ public struct AccountInfo: Sendable, Equatable {
     /// then the change that waited is made.
     public func prove(_ path: String, _ body: JSON) async -> Answer {
         guard let proof else { return LoginClient.unreachable }
-        keep(body)
+        let before = edits
         var full: [String: JSON] = ["signIn": .string(proof.signIn)]
         if case .object(let o) = body { full.merge(o) { $1 } }
         let answer = await session.call(path, .object(full))
         refusal = nil
-        if case .no(let no) = answer { refusal = no }
+        if case .no(let no) = answer, !typed(no.field, since: before) { refusal = no }
         if case .ask(let ask, _) = answer, ask == "second_step" || ask == "code" { proofAsks = ask }
         // This proof is over: nothing more can be typed into it.
         if case .no(let no) = answer, no.code == "link_over", no.field == nil { cancelProof(); refusal = no }
@@ -223,7 +223,7 @@ public struct AccountInfo: Sendable, Equatable {
         codeSays = nil
         warnings = []
         said = nil
-        keep(body)
+        let before = edits
         busy = true
         let answer = await session.call(path, body)
         busy = false
@@ -243,11 +243,12 @@ public struct AccountInfo: Sendable, Equatable {
                 await begin()
             } else if ask == "accept" {
                 warnings = body["warnings"].list.map { ($0["field"].text ?? "", $0["say"].text ?? "") }
+                    .filter { !typed($0.field, since: before) }
             } else if ask == "code" {
                 await then()
             }
         case .no(let no):
-            refusal = no
+            refusal = typed(no.field, since: before) ? nil : no
         }
         onChange?()
     }

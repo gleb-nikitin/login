@@ -286,6 +286,13 @@ public struct LoginView: View {
     @ViewBuilder private var form: some View {
         if flow.noWayIn { Note(text: "This app shows no way to \(up ? "sign up" : "sign in"). Check LoginOptions.hidden.") }
         if !flow.showsFields {
+            // With the fields hidden, a login that could not be reached leaves nothing else: say so and offer another try.
+            if flow.ways.isEmpty {
+                if let refusal = flow.refusal {
+                    Note(text: refusal.say)
+                    Secondary(title: "Try again") { act { await flow.open(flow.side) } }
+                } else { ProgressView() }
+            }
             // Only buttons are left: they stand in the card, with the passkey's answer under them.
             list(twoLines: wide && !options.oneLine)
             if flow.passkeyPane != nil { chosen }
