@@ -204,7 +204,8 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
             let client = session.client
             leaving = Task { _ = await client.call("/api/sign-in/check", .object(["signIn": signed, "back": true])) }
         }
-        session.wait(nil)
+        // Another window of the app may have saved a newer step since: that one stays.
+        if session.waiting?.signIn == signIn { session.wait(nil) }
         clear()
     }
 
