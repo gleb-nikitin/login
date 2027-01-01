@@ -24,6 +24,7 @@ const say = (place, text, again) => {
     button.textContent = "Try again";
     button.onclick = () => {
       button.disabled = true;
+      button.textContent = "Trying";
       again();
     };
     place.append(button);
@@ -54,6 +55,7 @@ function question(place, from, to, answer) {
     made.textContent = text;
     made.onclick = () => {
       for (const b of place.querySelectorAll("button")) b.disabled = true;
+      made.textContent = "One moment";
       answer(go).catch(() => say(place, "Something went wrong. Open the link again."));
     };
     return made;

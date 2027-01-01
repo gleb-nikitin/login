@@ -40,6 +40,10 @@ a { color: var(--accent); }
 /* The chosen one is pressed in and tinted. */
 .button.selected { border-color: rgb(169 48 15 / .35); background: var(--tint); color: var(--accent); font-weight: 700; box-shadow: inset 3px 4px 8px rgb(150 60 30 / .28), inset -2px -3px 6px rgb(255 255 255 / .7); }
 .button:focus-visible, .input:focus-visible, .as-link:focus-visible, a:focus-visible, .reveal-button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+/* Pressed and at work; or resting, with nothing to do. Both keep readable words. */
+.button.busy { box-shadow: var(--pressed); cursor: progress; }
+.button.main.busy { box-shadow: inset 0 3px 8px rgb(110 30 5 / .4); }
+.button:disabled:not(.main):not(.busy) { color: var(--soft); box-shadow: none; border-color: var(--line); cursor: default; }
 .as-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
 
 .input { width: 100%; min-height: var(--tall); padding: .5rem 1.25rem; border: 1px solid var(--edge); border-radius: var(--round); background: var(--field); box-shadow: var(--pressed); color: var(--ink); font: inherit; }
@@ -47,6 +51,8 @@ a { color: var(--accent); }
 .input:focus-visible { outline-width: 2px; outline-offset: 1px; }
 /* A field's label stands above it; inside it only on a phone, below. */
 .input::placeholder { color: transparent; }
+.bare > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.bare .input::placeholder { color: var(--soft); }
 /* Room kept under every field, so a warning appears without moving what follows. */
 .message { min-height: 1.6em; line-height: 1.6; font-size: .875rem; color: var(--alarm); }
 .message .as-link { text-align: left; }

@@ -226,7 +226,7 @@ ${form(o, "/whose", `<button class="button" name="mine" value="no">It was someon
 export const earlierWay = (look: Look, o: Form & { email: string; error?: string; passkey?: boolean; providers?: string[] }) =>
   page(look, "It was me", `${back("/sign-in", "sign in")}${title("Type the password you set")}
 ${form(o, "/earlier", `<input type="email" autocomplete="username" value="${esc(o.email)}" hidden readonly>
-${field({ name: "password", label: "Password", type: "password", autocomplete: "current-password", focus: true, maxlength: 512, invalid: !!o.error, note: esc(o.error ?? "") })}
+${field({ name: "password", label: "Current password", bare: true, type: "password", autocomplete: "current-password", focus: true, maxlength: 512, invalid: !!o.error, note: esc(o.error ?? "") })}
 <button class="button main">It was me</button>`)}
 ${o.passkey ? passkeyButton(o, "step", "Use a passkey") + passkeySaid : ""}${providerForm(o, "/earlier", o.providers)}
 <p class="quiet">No longer have it? It goes, with any other way in. Your account stays.</p>
@@ -236,7 +236,7 @@ export const newPassword = (look: Look, o: Form & { email: string; reset: boolea
   page(look, "Choose a new password", `${back("/sign-in", "sign in")}${title("Choose a new password")}
 <p>For <strong>${esc(o.email)}</strong>.${o.reset ? " You’ll be signed out everywhere else." : " The old ways to sign in are removed."}</p>
 ${form(o, "/new-password", `<input type="email" autocomplete="username" value="${esc(o.email)}" hidden readonly>
-${field({ name: "password", label: "New password", type: "password", autocomplete: "new-password", newPassword: true, focus: true, maxlength: 512, value: o.password, invalid: !!o.error, note: esc(o.warning?.say ?? o.error ?? "") })}
+${field({ name: "password", label: "New password", type: "password", bare: true, autocomplete: "new-password", newPassword: true, focus: true, maxlength: 512, value: o.password, invalid: !!o.error, note: esc(o.warning?.say ?? o.error ?? "") })}
 ${o.warning
     ? `<button class="button main" name="choose" value="1">Choose another</button>${anyway(o.warning.id, o.reset ? "Save and sign in" : "Save password")}`
     : `<button class="button main">${o.reset ? "Save and sign in" : "Save password"}</button>`}
@@ -325,16 +325,10 @@ export type AccountPage = Form & {
 
 export function account(look: Look, o: AccountPage) {
   const { a } = o, as = hidden("as", a.user), email = a.email ?? a.email_unconfirmed ?? "";
-  const address = a.email
-    ? `<p><strong>${esc(a.email)}</strong></p>`
-    : a.email_unconfirmed
-      ? `<p><strong>${esc(a.email_unconfirmed)}</strong> <span class="quiet">not confirmed yet</span></p>`
-      : `<p class="quiet">No email address.</p>`;
-  // What asks for an action stands above the sections, whichever is open.
+  // Under the address it is about.
   const pending = !a.email && a.email_unconfirmed
     ? `<div class="stack"><p class="notice">Confirm your email. Until you do, whoever owns that mailbox can take this account.</p>${form(o, "/account/confirm", `${as}<button class="button">Send the confirmation mail</button>`)}</div>`
     : "";
-  const change = `<a class="button" href="/account/email">${email ? "Change email" : "Add an email"}</a>`;
   const devices = a.devices.map((d) => `<li class="item"><span><strong>${esc(d.label)}</strong><br><span class="quiet">${d.current ? "This browser" : `Last used ${when(d.used)}`}</span></span>${d.current ? ""
     : form(o, "/account/devices/end", `${as}${hidden("session", d.session)}<button class="button" aria-label="Sign out ${esc(d.label)}">Sign out</button>`)}</li>`).join("");
   const keys = a.passkeys.map((k) => `<li class="item"><span><strong>${esc(k.label)}</strong><br><span class="quiet">Added ${when(k.added)}</span></span>${
@@ -344,11 +338,12 @@ export function account(look: Look, o: AccountPage) {
   const connect = (o.providers ?? []).filter((p) => !a.providers.some((t) => t.provider === p))
     .map((p) => form(o, "/account/provider", `${as}${hidden("connect", p)}<button class="button">Connect ${titles[p]}</button>`)).join("");
   const bodies: Record<Section, () => string> = {
-    profile: () => `<section class="stack" aria-label="Name">${form(o, "/account/name", `${as}${field({ name: "name", label: "Name", value: a.name ?? "", autocomplete: "name", focus: !!o.nameError, maxlength: 64, note: esc(o.nameError ?? ""), invalid: !!o.nameError })}<button class="button">Save name</button>`)}</section>
-<section class="stack" aria-label="Email"><h3 class="heading">Email</h3>${address}${change}</section>`,
-    ways: () => `<section class="stack" aria-label="Password"><h3 class="heading">Password</h3>
+    profile: () => `<section class="stack" aria-label="Name">${form(o, "/account/name", `${as}${field({ name: "name", label: "Name", value: a.name ?? "", autocomplete: "name", focus: !!o.nameError, maxlength: 64, note: esc(o.nameError ?? ""), invalid: !!o.nameError, saved: true })}<button class="button save">Save name</button>`)}</section>
+<section class="stack" aria-label="Email">${form(o, "/account/email", `${as}${emailField(email, { autocomplete: "email", saved: true })}${!a.email && a.email_unconfirmed ? '<p class="quiet">Not confirmed yet.</p>' : ""}<button class="button save">Save email</button>`)}
+${pending}</section>`,
+    ways: () => `<section class="stack" aria-label="Password">
 ${form(o, "/account/password", `${as}<input type="email" autocomplete="username" value="${esc(email)}" hidden readonly>
-${field({ name: "password", label: a.password ? "New password" : "Password", type: "password", autocomplete: "new-password", focus: !!o.passwordError || !!o.warning, newPassword: true, maxlength: 512, value: o.password, invalid: !!o.passwordError, note: esc(o.warning?.say ?? o.passwordError ?? "") })}
+${field({ name: "password", label: "New password", bare: true, type: "password", autocomplete: "new-password", focus: !!o.passwordError || !!o.warning, newPassword: true, maxlength: 512, value: o.password, invalid: !!o.passwordError, note: esc(o.warning?.say ?? o.passwordError ?? "") })}
 ${o.warning
     ? `<button class="button main" name="choose" value="1">Choose another</button>${anyway(o.warning.id, a.password ? "Change password" : "Set password")}${look.also ? `<p class="quiet also" role="status">${esc(look.also)}</p>` : ""}`
     : `<button class="button">${a.password ? "Change password" : "Set password"}</button>`}`)}</section>
@@ -381,7 +376,7 @@ ${form(o, "/sign-out", `${as}<input type="hidden" name="everywhere" value="1"><b
   // What goes with a warning stands beside its choice, not at the end of the card.
   return page(look, o.section ? sections[o.section] : "Your account", `<div hidden data-account="${esc(a.user)}"></div>
 <div class="account${o.section ? " opened" : ""}">
-<header class="stack">${o.section ? back("/account", "account") : ""}${o.home === "/account" ? "" : `<div class="away">${back(o.home, look.company)}</div>`}${title("Your account")}${status(o.notice)}${moving}${status(a.only_way)}${pending}</header>
+<header class="stack">${o.section ? back("/account", "account") : ""}${o.home === "/account" ? "" : `<div class="away">${back(o.home, look.company)}</div>`}${title("Your account")}${status(o.notice)}${moving}${status(a.only_way)}</header>
 <nav class="sections" aria-label="Account">${menu}${o.operator ? `<a class="button" href="${esc(o.operator)}">Operator pages</a>` : ""}</nav>
 <div class="card"><h2 class="heading">${sections[open]}</h2>
 ${bodies[open]()}
@@ -394,7 +389,7 @@ export const prove = (look: Look, o: Form & { email: string; password: boolean; 
   page(look, "Confirm it’s you", `${back(o.from ?? "/account", "account")}${title("Confirm it’s you")}
 <p><strong>${esc(o.email)}</strong></p>
 ${o.password ? form(o, "/prove", `<input type="email" autocomplete="username" value="${esc(o.email)}" hidden readonly>
-${field({ name: "password", label: "Password", type: "password", autocomplete: "current-password", focus: true, maxlength: 512, invalid: !!o.error, note: esc(o.error ?? "") })}
+${field({ name: "password", label: "Current password", bare: true, type: "password", autocomplete: "current-password", focus: true, maxlength: 512, invalid: !!o.error, note: esc(o.error ?? "") })}
 <button class="button main">Confirm</button>`) : ""}
 ${o.email ? form(o, "/prove", `<button class="button" name="mail" value="1">Email me a code</button>`) : ""}
 ${o.passkey ? passkeyButton(o, "step", "Use a passkey") + passkeySaid : ""}${providerForm(o, "/prove", o.providers)}`);

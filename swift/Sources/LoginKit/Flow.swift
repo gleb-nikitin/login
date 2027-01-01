@@ -36,6 +36,19 @@ public func shownIds(_ ids: [String], hidden: Set<String>) -> [String] {
     ids.filter { !hidden.contains($0) && !(hidden.contains("apple") && ($0 == "google" || $0 == "facebook")) }
 }
 
+/// What a button says while its call is under way. A press that only turns the screen keeps its words.
+public func workingTitle(_ title: String) -> String {
+    let local = ["Back to", "Cancel", "Choose another", "Use another address", "Use my authenticator app", "Forgot", "Can’t get in"]
+    if local.contains(where: title.hasPrefix) { return title }
+    let last = title.split(separator: " ").last.map(String.init) ?? ""
+    if ["Google", "Apple", "Facebook"].contains(last) { return "Opening \(last)" }
+    let words = [("Sign in", "Signing in"), ("Sign up", "Signing up"), ("Sign out", "Signing out"), ("Save", "Saving"), ("Change", "Saving"),
+                 ("Set password", "Saving"), ("Send", "Sending"), ("Email me", "Sending"), ("Remove", "Removing"), ("Add", "Adding"),
+                 ("Create", "Creating"), ("Confirm", "Checking"), ("Close", "Closing"), ("Turn on", "Turning on"), ("Try again", "Trying"),
+                 ("Open", "Opening"), ("Use a passkey", "Waiting for your device")]
+    return words.first { title.hasPrefix($0.0) }?.1 ?? "One moment"
+}
+
 /// The passkey's own pane on the first screen: the device is asking, or no passkey got in and these words say so.
 public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
 
@@ -54,6 +67,8 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
     public private(set) var warnings: [(field: String, say: String, use: String?, id: String, more: String?)] = []
     /// A sentence to show once, such as after signing in.
     public private(set) var notice: String?
+    /// That another mail went out on "Send again", until the next press.
+    public private(set) var sent: String?
     public private(set) var busy = false { didSet { changed() } }
     /// What the login said of a field that was left on the sign-up form (R-IN-4). It changes no button.
     private var left: [String: (say: String, taken: Bool)] = [:]
@@ -255,6 +270,7 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
 
     private func clear() {
         turn += 1
+        sent = nil
         signIn = nil
         accept = []
         purpose = nil
@@ -364,6 +380,9 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
     public func resend() async {
         if purpose == "confirm" { await confirming("/api/account/confirm") }
         else { await send("/api/sign-in/code", [("signIn", signed)]) }
+        guard case .code = step, refusal == nil, warnings.isEmpty else { return }
+        sent = "Sent again. Only the newest mail works."
+        changed()
     }
 
     /// A call of the confirmation step. Only the login's "done" leaves it.
@@ -488,6 +507,7 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         refusal = nil
         warnings = []
         notice = nil
+        sent = nil
         busy = true
         defer { busy = false }
         // Signed in already: a proof inside the account goes with its session.

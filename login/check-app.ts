@@ -105,7 +105,8 @@ export async function checkApp(app: string, say: (line: string) => void): Promis
     await submit("form.picker .button.main", { email, password });
     check((await path()) !== "/sign-up", `sign-up as ${email} goes on`);
     await b.go(`${at}/account`);
-    check((await b.run<string>("document.body.innerText")).includes(email), "the account screen shows the address");
+    const shows = `document.body.innerText + [...document.querySelectorAll("input:not([type=hidden]):not([hidden])")].map((i) => i.value).join(" ")`;
+    check((await b.run<string>(shows)).includes(email), "the account screen shows the address");
     const signOut = `form[action="/sign-out"]:not(:has([name=everywhere],[name=then])) button`;
     await b.go(`${at}/account/devices`);
     await submit(signOut);

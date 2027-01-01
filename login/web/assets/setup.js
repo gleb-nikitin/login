@@ -27,13 +27,22 @@ function show(panel) {
     copy.onclick = () => navigator.clipboard.writeText(copy.dataset.copy).then(() => (copy.textContent = "Copied"), () => {});
   }
   const app = place.querySelector("button[data-setup=app]");
-  if (app) app.onclick = () => step({ do: "app" });
+  // Pressed once, and saying so until the next panel is here.
+  const busy = (button, say) => {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    button.textContent = say;
+  };
+  if (app) app.onclick = () => { busy(app, "One moment"); step({ do: "app" }); };
   const back = place.querySelector("button[data-setup=back]");
-  if (back) back.onclick = () => step({ do: "open" });
+  if (back) back.onclick = () => { busy(back, "One moment"); step({ do: "open" }); };
   const form = place.querySelector("form[data-setup=confirm]");
   if (form) {
     form.onsubmit = (event) => {
       event.preventDefault();
+      const send = form.querySelector("button");
+      if (send.disabled) return;
+      busy(send, "Checking");
       step({ do: "confirm", ...Object.fromEntries(new FormData(form)) });
     };
     form.querySelector("[autofocus]")?.focus();
@@ -44,7 +53,7 @@ function show(panel) {
     key.hidden = false;
     key.onclick = async () => {
       said.textContent = "";
-      key.disabled = true;
+      busy(key, "Waiting for your device");
       const begun = await step({ do: "passkey-begin" });
       if (begun.options) {
         try {
@@ -55,6 +64,8 @@ function show(panel) {
         }
       }
       key.disabled = false;
+      key.textContent = "Add a passkey";
+      key.removeAttribute("aria-busy");
     };
   }
 }

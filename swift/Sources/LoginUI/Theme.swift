@@ -126,9 +126,7 @@ private struct SoftBody<Label: View>: View {
     }
 
     var body: some View {
-        face
-            .contentShape(Look.pill)
-            .opacity(enabled ? 1 : 0.55)
+        face.contentShape(Look.pill)
     }
 
     @ViewBuilder private var face: some View {
@@ -154,7 +152,10 @@ private struct SoftBody<Label: View>: View {
                 ))
                 .overlay(shape.strokeBorder(options.tint.opacity(contrast == .increased ? 1 : 0.4), lineWidth: contrast == .increased ? 2.5 : 1))
         case .raised, .low:
-            if pressed {
+            if !enabled {
+                // Resting with nothing to do: flat, its words still readable.
+                sized.fontWeight(.medium).foregroundStyle(Look.soft).overlay(shape.strokeBorder(Look.line))
+            } else if pressed {
                 sized.fontWeight(.medium).pressedIn(shape, fill: Look.field)
             } else {
                 sized

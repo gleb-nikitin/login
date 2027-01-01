@@ -51,9 +51,12 @@ for (const button of document.querySelectorAll("button[data-passkey]")) {
     // On a phone the pane stands above the list, as the form does.
     if (matchMedia("(max-width: 639px)").matches) document.querySelector("main").scrollIntoView();
   };
+  // The button itself says it, where no pane beside it does.
+  const label = button.innerHTML;
   const failed = (text) => {
     said.textContent = text;
     button.disabled = false;
+    if (!pane) button.innerHTML = label;
     if (pane) {
       retry.hidden = false;
       waiting.hidden = true;
@@ -63,6 +66,7 @@ for (const button of document.querySelectorAll("button[data-passkey]")) {
   const use = async () => {
     said.textContent = "";
     button.disabled = true;
+    if (!pane) button.textContent = add ? "Adding" : "Waiting for your device";
     if (pane) {
       retry.hidden = true;
       waiting.hidden = false;

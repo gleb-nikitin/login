@@ -134,7 +134,7 @@ if (signUp) {
       go.type = "button";
       go.className = "as-link";
       go.textContent = "Sign in";
-      go.onclick = carry;
+      go.onclick = () => { working(go); carry(); };
       note.append(" ", go);
     };
     input.addEventListener("blur", ask);
@@ -143,6 +143,21 @@ if (signUp) {
     if (name === "email" && signUp.hasAttribute("data-came")) ask();
     else if (input.value) asked.add(input);
   }
+}
+
+// A field that shows what is saved: its button rests as "Saved" until the value differs (or rests as it is, with nothing
+// saved). Without scripts the button is always there to press. A value that was refused is not a saved one.
+for (const input of document.querySelectorAll("input[data-saved]")) {
+  const button = input.form.querySelector("button.save");
+  const label = button.textContent, saved = input.hasAttribute("aria-invalid") ? null : input.defaultValue.trim();
+  const judge = () => {
+    const rest = input.value.trim() === saved;
+    button.disabled = rest;
+    button.textContent = rest && saved ? "Saved" : label;
+  };
+  input.addEventListener("input", judge);
+  addEventListener("pageshow", judge);
+  judge();
 }
 
 // The same for a code or a name.
@@ -245,13 +260,13 @@ if (link) {
         link.className = "stack";
         link.innerHTML = answer.panel;
         const press = link.querySelector("[data-tap]");
-        if (press) press.onclick = () => { press.disabled = true; hand(true); };
+        if (press) press.onclick = () => { working(press); hand(true); };
         return;
       }
       // Turned away for now: the token is only in this page's memory, so the next try is offered here.
       link.innerHTML = `<p class="notice" role="alert"></p><button type="button" class="button main">Try again</button>`;
       link.querySelector("p").textContent = answer.say;
-      link.querySelector("button").onclick = () => hand(tap);
+      link.querySelector("button").onclick = (e) => { working(e.currentTarget); hand(tap); };
     })
     .catch(lost);
   hand();
@@ -267,7 +282,7 @@ if (shown) {
     // The whole page: nothing of the earlier account stays on it or can be pressed.
     const page = document.querySelector("main");
     page.innerHTML = `<div class="card"><p class="notice" role="alert">${"You switched accounts. Reload this page."}</p><button class="button main">${"Reload"}</button></div>`;
-    page.querySelector("button").onclick = () => location.reload();
+    page.querySelector("button").onclick = (e) => { working(e.currentTarget); location.reload(); };
   });
 }
 
@@ -283,7 +298,7 @@ document.querySelector("[data-again]")?.addEventListener("click", (e) => {
 for (const button of document.querySelectorAll("button[data-copy]")) {
   if (!navigator.clipboard) continue;
   button.hidden = false;
-  button.onclick = () => navigator.clipboard.writeText(button.dataset.copy).then(() => (button.textContent = "Copied"), () => {});
+  button.onclick = () => navigator.clipboard.writeText(button.dataset.copy).then(() => (button.textContent = "Copied"), () => (button.textContent = "Not copied"));
 }
 
 // The token of "Undo this change" stands behind the "#": it leaves the address bar and goes into the form.
@@ -292,3 +307,50 @@ if (hashed) {
   hashed.value = location.hash.slice(1);
   history.replaceState(null, "", location.pathname);
 }
+
+// Every press is answered: what was pressed says what it is doing until the next page is here, and a second press
+// sends nothing. Without scripts the next page says what happened.
+const pressed = new Map();
+function working(button, say) {
+  if (pressed.has(button)) return;
+  pressed.set(button, button.innerHTML);
+  button.classList.add("busy");
+  button.setAttribute("aria-busy", "true");
+  if (say !== "") button.textContent = say ?? doing(button.innerText.trim());
+}
+function doing(label) {
+  const words = [["Sign in", "Signing in"], ["Sign up", "Signing up"], ["Sign out", "Signing out"], ["Save", "Saving"], ["Change", "Saving"],
+    ["Set password", "Saving"], ["Send", "Sending"], ["Email me", "Sending"], ["Remove", "Removing"], ["Delete", "Deleting"], ["Add", "Adding"],
+    ["Connect", "Opening"], ["Create", "Creating"], ["Make the", "Creating"], ["Confirm", "Checking"], ["Search", "Searching"], ["Close", "Closing"]];
+  return words.find(([first]) => label.startsWith(first))?.[1] ?? "One moment";
+}
+const rest = () => {
+  for (const [button, was] of pressed) {
+    button.innerHTML = was;
+    button.classList.remove("busy");
+    button.removeAttribute("aria-busy");
+  }
+  pressed.clear();
+  for (const form of document.querySelectorAll("form[data-sent]")) delete form.dataset.sent;
+};
+// Back to this page from the next one.
+addEventListener("pageshow", (e) => { if (e.persisted) rest(); });
+// Last of all that hear a submit: one that a script has taken over is left to it.
+addEventListener("submit", (e) => {
+  if (e.defaultPrevented) return;
+  const form = e.target;
+  if (form.dataset.sent) return e.preventDefault();
+  form.dataset.sent = "1";
+  const button = e.submitter?.classList.contains("unseen") ? form.querySelector(".button.main") : e.submitter;
+  if (button && button.name === "provider") working(button, `Opening ${button.innerText.trim().split(/\s+/).pop()}`);
+  else if (button && !button.hidden) working(button);
+  // A page that never came: the buttons are usable again.
+  setTimeout(rest, 30_000);
+});
+// A button that leads to another page stays pressed until that page is here.
+addEventListener("click", (e) => {
+  const link = e.target.closest("a.button[href]");
+  if (!link || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || link.target) return;
+  working(link, "");
+  setTimeout(rest, 30_000);
+});

@@ -1016,3 +1016,55 @@ private final class Found: @unchecked Sendable {
     await other.whose(mine: false)
     #expect(other.step == .newPassword(reset: false))
 }
+
+@MainActor @Test func aPressSaysWhatItIsDoing() {
+    #expect(workingTitle("Save name") == "Saving")
+    #expect(workingTitle("Send sign-in link") == "Sending")
+    #expect(workingTitle("Sign in with Google") == "Opening Google")
+    #expect(workingTitle("Connect Facebook") == "Opening Facebook")
+    #expect(workingTitle("Keep my account") == "One moment")
+    // A press that only turns the screen keeps its words.
+    #expect(workingTitle("Cancel") == "Cancel")
+    #expect(workingTitle("Back to account") == "Back to account")
+}
+
+@MainActor @Test func anAccountActionSaysWhatItDid() async {
+    let login = Played()
+    let session = session(login, MemoryStore())
+    await session.adopt(signedIn()["done"]["session"])
+    let model = AccountModel(session)
+    login.on("/api/account", account())
+    for path in ["/api/account/password", "/api/account/passkey/remove", "/api/account/devices/end", "/api/account/provider/remove", "/api/account/email"] {
+        login.on(path, ["done": .object([:])])
+    }
+    await model.setPassword("a long enough password")
+    #expect(model.said == "Password saved.")
+    await model.removePasskey("pk_1")
+    #expect(model.said == "The passkey is removed.")
+    await model.endDevice("ses_2")
+    #expect(model.said == "Signed out on that device.")
+    await model.removeProvider("google")
+    #expect(model.said == "Removed.")
+    await model.changeEmail("new@company.example")
+    #expect(model.said == "Email saved.")
+    login.on("/api/account/password", ["no": "limit", "say": "Too many tries."])
+    await model.setPassword("another long password")
+    #expect(model.said == nil && model.refusal?.say == "Too many tries.")
+    login.on("/api/web/pass", ["no": "refused", "say": "Not for this app."])
+    let pass = await model.webPass("photos")
+    #expect(pass.url == nil && pass.say == "Not for this app.")
+}
+
+@MainActor @Test func sendingAgainSaysItWasSent() async {
+    let login = Played()
+    login.on("/api/sign-in/code", ["ask": "code", "signIn": "sig_1"])
+    let flow = SignInFlow(session(login, MemoryStore()))
+    flow.way = .mail
+    await flow.submit(email: "rita@company.example", password: "")
+    #expect(flow.sent == nil)
+    await flow.resend()
+    #expect(flow.sent == "Sent again. Only the newest mail works.")
+    login.on("/api/sign-in/code", ["no": "limit", "say": "Too many tries."])
+    await flow.resend()
+    #expect(flow.sent == nil && flow.refusal?.say == "Too many tries.")
+}

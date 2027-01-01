@@ -129,9 +129,15 @@ public struct AccountInfo: Sendable, Equatable {
         await load()
     }
     public func rename(_ name: String) async { await run("/api/account/name", ["name": .string(name)], then: load) }
+    /// Reads the account again and says what the press did.
+    private func told(_ say: String) async {
+        await load()
+        said = say
+        onChange?()
+    }
     public func confirmEmail() async {
         await run("/api/account/confirm", then: {
-            if case .ask = self.last { self.awaiting = .confirm } else { await self.load() }
+            if case .ask = self.last { self.awaiting = .confirm } else { await self.told("Your email is confirmed.") }
         })
         if let no = refusal { sendSays = no.say; onChange?() }
     }
@@ -140,32 +146,35 @@ public struct AccountInfo: Sendable, Equatable {
             if case .ask(_, let body) = self.last {
                 self.awaiting = .newEmail
                 self.undo = body["undo"].flag
-            } else { await self.load() }
+            } else { await self.told("Email saved.") }
         })
     }
     public func enter(code: String) async {
         let path = awaiting == .newEmail ? "/api/account/email/code" : "/api/account/confirm/code"
-        await run(path, ["code": .string(code)], then: { self.awaiting = nil; await self.load() })
+        let say = awaiting == .newEmail ? "Your email is changed." : "Your email is confirmed."
+        await run(path, ["code": .string(code)], then: { self.awaiting = nil; await self.told(say) })
         if awaiting != nil, let no = refusal { codeSays = no.say; onChange?() }
     }
     public func setPassword(_ password: String, accept: [String] = []) async {
         await run("/api/account/password", .object([("password", .string(password)), ("accept", accept.isEmpty ? nil : .array(accept.map(JSON.string)))]),
-                  asking: { await self.setPassword(password, accept: accept) }, then: done)
+                  asking: { await self.setPassword(password, accept: accept) }, then: { await self.done("Password saved.") })
     }
     /// A change that is what was offered: nothing more to offer.
-    private func done() async {
+    private func done(_ say: String? = nil) async {
         if case .done = last { await session.offer(nil) }
         await load()
+        said = say
+        onChange?()
     }
-    public func removePasskey(_ id: String) async { await run("/api/account/passkey/remove", ["id": .string(id)], asking: { await self.removePasskey(id) }, then: load) }
+    public func removePasskey(_ id: String) async { await run("/api/account/passkey/remove", ["id": .string(id)], asking: { await self.removePasskey(id) }, then: { await self.told("The passkey is removed.") }) }
     public func startAuthenticator() async { await run("/api/account/authenticator/start", asking: { await self.startAuthenticator() }) }
     public func confirmAuthenticator(_ code: String) async {
         await run("/api/account/authenticator/confirm", ["code": .string(code)], asking: { await self.confirmAuthenticator(code) }, then: { self.authenticator = nil; await self.done() })
     }
-    public func secondStep(_ on: Bool) async { await run("/api/account/authenticator/second-step", ["on": .bool(on)], asking: { await self.secondStep(on) }, then: done) }
+    public func secondStep(_ on: Bool) async { await run("/api/account/authenticator/second-step", ["on": .bool(on)], asking: { await self.secondStep(on) }, then: { await self.done() }) }
     public func removeAuthenticator() async { await run("/api/account/authenticator/remove", asking: { await self.removeAuthenticator() }, then: load) }
-    public func removeProvider(_ name: String) async { await run("/api/account/provider/remove", ["provider": .string(name)], asking: { await self.removeProvider(name) }, then: load) }
-    public func endDevice(_ id: String) async { await run("/api/account/devices/end", ["session": .string(id)], asking: { await self.endDevice(id) }, then: load) }
+    public func removeProvider(_ name: String) async { await run("/api/account/provider/remove", ["provider": .string(name)], asking: { await self.removeProvider(name) }, then: { await self.told("Removed.") }) }
+    public func endDevice(_ id: String) async { await run("/api/account/devices/end", ["session": .string(id)], asking: { await self.endDevice(id) }, then: { await self.told("Signed out on that device.") }) }
     /// `keeps` is `keepsPassword` as the screen showed it when pressed, never read again from the model: the account may
     /// be loaded anew before this runs. It goes with every retry, and the login does nothing if it no longer holds.
     public func secure(keeps: Bool) async {
@@ -192,7 +201,7 @@ public struct AccountInfo: Sendable, Equatable {
         return options
     }
     public func addPasskey(_ credential: JSON, label: String) async {
-        await run("/api/account/passkey/add", ["credential": credential, "label": .string(label)], then: load)
+        await run("/api/account/passkey/add", ["credential": credential, "label": .string(label)], then: { await self.told("Passkey added.") })
     }
 
     /// Begins connecting a provider: the address for the browser, or the nonce for the system's sheet.
@@ -202,7 +211,15 @@ public struct AccountInfo: Sendable, Equatable {
         guard case .done(let done) = last, let signIn = done["signIn"].text else { return nil }
         return (signIn, done["nonce"].text, done["url"].text.flatMap(URL.init(string:)))
     }
-    public func connected(_ path: String, _ body: JSON) async { await run(path, body, then: load) }
+    public func connected(_ path: String, _ body: JSON) async { await run(path, body, then: { await self.told("Connected.") }) }
+    /// The address that opens one of the company's web apps signed in, once and within a minute; else why not.
+    public func webPass(_ app: String) async -> (url: URL?, say: String?) {
+        switch await session.call("/api/web/pass", .object(["app": .string(app)])) {
+        case .done(let done): return (done["url"].text.flatMap(URL.init(string:)), nil)
+        case .no(let no): return (nil, no.say)
+        case .ask: return (nil, "Something went wrong. Try again.")
+        }
+    }
 
     /// Sets a proof under way apart from the change that waits for it.
     public func cancelProof() { proof = nil; proofAsks = nil; waiting = nil; onChange?() }

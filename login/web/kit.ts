@@ -873,7 +873,10 @@ export function webPages(port: Port) {
         keepStep({ purpose: "new-address", email, undo: answer.undo === true });
         return go("/check-mail");
       }
-      if ("done" in answer) return go("/account/profile");
+      if ("done" in answer) {
+        say("Email saved.");
+        return go("/account/profile");
+      }
       return html(view.changeEmail(look, { ...o, email, error: refusalOf(answer)?.say }), refusalOf(answer)?.no === "limit" ? 429 : 422);
     }
     if (path === "/account/email/code") {
@@ -914,7 +917,7 @@ export function webPages(port: Port) {
       const answer = await call("/api/account/confirm", {});
       if (refusalOf(answer)) {
         say(refusalOf(answer)!.say);
-        return go("/account");
+        return go("/account/profile");
       }
       keepStep({ purpose: "confirm", email: held.emailUnconfirmed });
       return go("/check-mail");

@@ -137,12 +137,10 @@ public struct LoginView: View {
     }
     private func act(_ work: @escaping @MainActor () async -> Void) { Task { await work() } }
     /// A press that sends what was typed: the password and the code are not kept after it (R-APP-6).
-    private func send(_ work: @escaping @MainActor () async -> Void) {
-        Task {
-            await work()
-            code = ""
-            if !flow.holdsPassword { password = "" }
-        }
+    private func send(_ work: @MainActor () async -> Void) async {
+        await work()
+        code = ""
+        if !flow.holdsPassword { password = "" }
     }
     private func title(_ text: String) -> some View {
         Text(text).font(.title3.bold()).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
@@ -164,26 +162,26 @@ public struct LoginView: View {
                 title("No account yet")
                 Text("There is no account with this address yet: \(to)")
                 loose
-                Primary(title: "Create account", busy: flow.busy) { act { await flow.createAccount() } }
+                Primary(title: "Create account", busy: flow.busy) { await flow.createAccount() }
                 Secondary(title: "Use another address") { flow.reset() }
             case .whose(let to):
                 back()
                 title("Is this account yours?")
                 Text("An account with this address already exists, and nobody has confirmed it. If you made it, everything stays.")
                 Text(to).bold()
-                Primary(title: "It was me", busy: flow.busy) { act { await flow.whose(mine: true) } }
+                Primary(title: "It was me", busy: flow.busy) { await flow.whose(mine: true) }
                 Text("If you didn’t make it, its password and other ways in are removed and the account is yours.").font(.footnote)
-                Secondary(title: "It was someone else") { act { await flow.whose(mine: false) } }
+                Secondary(title: "It was someone else") { await flow.whose(mine: false) }
             case .earlierWay:
                 back()
                 title("Type the password you set")
                 PasswordField(label: "Password", text: $password, note: note("password"))
                 loose
-                Primary(title: "It was me", busy: flow.busy) { send { await flow.earlier(password: password) } }
-                if flow.offeredWays.contains(where: { $0.id == "passkey" }) { Secondary(title: "Use a passkey") { act { await signWithPasskey() } } }
+                Primary(title: "It was me", busy: flow.busy) { await send { await flow.earlier(password: password) } }
+                if flow.offeredWays.contains(where: { $0.id == "passkey" }) { Secondary(title: "Use a passkey") { await signWithPasskey() } }
                 ForEach(flow.offeredWays.filter { $0.group == 3 }) { way in wayButton(way.id, twoLines: false) }
                 Text("No longer have it? It goes, with any other way in. Your account stays.").font(.footnote)
-                Secondary(title: "I don’t remember it") { act { await flow.whose(mine: false) } }
+                Secondary(title: "I don’t remember it") { await flow.whose(mine: false) }
             case .newPassword(let reset):
                 back()
                 title("Choose a new password")
@@ -191,26 +189,26 @@ public struct LoginView: View {
                 PasswordField(label: "New password", text: $password, new: true, hints: flow.hints, note: note("password"))
                 loose
                 if flow.warnings.isEmpty {
-                    Primary(title: reset ? "Save and sign in" : "Save password", busy: flow.busy) { send { await flow.newPassword(password) } }
+                    Primary(title: reset ? "Save and sign in" : "Save password", busy: flow.busy) { await send { await flow.newPassword(password) } }
                 } else {
                     Primary(title: "Choose another") { password = ""; flow.drop("password") }
-                    Secondary(title: "Continue anyway") { send { await flow.continueAnyway(email: email, password: password) } }
+                    Secondary(title: "Continue anyway") { await send { await flow.continueAnyway(email: email, password: password) } }
                 }
-                if !reset { Secondary(title: "Skip") { act { await flow.newPassword(nil) } } }
+                if !reset { Secondary(title: "Skip") { await flow.newPassword(nil) } }
             case .secondStep:
                 back()
                 title("Code from your authenticator app")
                 CodeField(label: "Six digits", text: $code, note: note("code"))
                 loose
-                Primary(title: "Sign in", busy: flow.busy) { send { await flow.secondStep(code: code) } }
-                Secondary(title: "Email me a code instead") { act { await flow.resend() } }
+                Primary(title: "Sign in", busy: flow.busy) { await send { await flow.secondStep(code: code) } }
+                Secondary(title: "Email me a code instead") { await flow.resend() }
             case .keep:
                 back()
                 title("Keep your account?")
                 Text("This account is closed and will be deleted.")
                 loose
-                Primary(title: "Keep my account", busy: flow.busy) { act { await flow.keep(true) } }
-                Secondary(title: "Leave it closed") { act { await flow.keep(false) } }
+                Primary(title: "Keep my account", busy: flow.busy) { await flow.keep(true) }
+                Secondary(title: "Leave it closed") { await flow.keep(false) }
             case .addEmail(let suggested):
                 back()
                 title("Add your email")
@@ -218,18 +216,16 @@ public struct LoginView: View {
                 EmailField(text: $email, hints: flow.hints, note: note("email")).onAppear { email = suggested }
                 loose
                 Primary(title: flow.warnings.isEmpty ? "Add email" : "Continue anyway", busy: flow.busy) {
-                    act {
-                        if flow.warnings.isEmpty { await flow.addEmail(email) } else { await flow.continueAnyway(email: email, password: "") }
-                    }
+                    if flow.warnings.isEmpty { await flow.addEmail(email) } else { await flow.continueAnyway(email: email, password: "") }
                 }
-                Secondary(title: "Skip") { act { await flow.addEmail(nil) } }
+                Secondary(title: "Skip") { await flow.addEmail(nil) }
             case .authenticator:
                 BackButton(to: options.hidden.contains("password") ? "sign in" : "forgot password") { flow.reset(); forgot = !options.hidden.contains("password") }
                 title("Use your authenticator app")
                 EmailField(text: $email, hints: flow.hints, note: note("email"))
                 CodeField(label: "Code from the app", text: $code, note: note("code"))
                 loose
-                Primary(title: "Sign in", busy: flow.busy) { send { await flow.authenticatorBack(email: email, code: code) } }
+                Primary(title: "Sign in", busy: flow.busy) { await send { await flow.authenticatorBack(email: email, code: code) } }
             case .showCode(let shown):
                 title("Type this code where you started")
                 Text(shown).font(.largeTitle.monospacedDigit()).textSelection(.enabled)
@@ -250,7 +246,7 @@ public struct LoginView: View {
             Text("We’ll email you a link to choose a new one.")
             EmailField(text: $email, hints: flow.hints, note: note("email"))
             loose
-            Primary(title: "Send the link", busy: flow.busy) { act { await flow.forgot(email: email) } }
+            Primary(title: "Send the link", busy: flow.busy) { await flow.forgot(email: email) }
         }
         Secondary(title: "Use my authenticator app") { forgot = false; flow.useAuthenticator() }
     }
@@ -269,10 +265,11 @@ public struct LoginView: View {
         CodeField(text: $code, note: note("code"))
         loose
         Primary(title: why == "confirm" ? "Confirm email" : why == "reset" ? "Continue" : up ? "Create account" : "Sign in", busy: flow.busy) {
-            send { await flow.enter(code: code) }
+            await send { await flow.enter(code: code) }
         }
-        Secondary(title: "Send again") { act { await flow.resend() } }
-        if why == "confirm" { Secondary(title: "Later") { act { await flow.later() } } }
+        Secondary(title: "Send again") { await flow.resend() }
+        if let sent = flow.sent { Text(sent).font(.footnote).foregroundStyle(Look.soft) }
+        if why == "confirm" { Secondary(title: "Later") { await flow.later() } }
     }
 
     // MARK: the first screen
@@ -284,7 +281,7 @@ public struct LoginView: View {
             if flow.ways.isEmpty {
                 if let refusal = flow.refusal {
                     Note(text: refusal.say)
-                    Secondary(title: "Try again") { act { await flow.open(flow.side) } }
+                    Secondary(title: "Try again") { await flow.open(flow.side) }
                 } else { ProgressView() }
             }
             // Only buttons are left: they stand in the card, with the passkey's answer under them.
@@ -355,7 +352,7 @@ public struct LoginView: View {
                 .accessibilityAddTraits(on ? .isSelected : [])
                 .disabled(flow.passkeyPane == .asking)
         default:
-            Button { act { await signWith(id) } } label: { WayLabel(verb: verb, name: id.capitalized, logo: id, twoLines: twoLines) }
+            Press("\(verb) \(id.capitalized)", action: { await signWith(id) }) { WayLabel(verb: verb, name: id.capitalized, logo: id, twoLines: twoLines, working: $0) }
                 .buttonStyle(SoftStyle())
                 .accessibilityLabel("\(verb) \(id.capitalized)")
         }
@@ -394,11 +391,11 @@ public struct LoginView: View {
             loose
             if flow.warnings.isEmpty {
                 Primary(title: flow.way == .mail ? (up ? "Send sign-up link" : "Send sign-in link") : (up ? "Create account" : "Sign in"), busy: flow.busy) {
-                    send { await flow.submit(email: email, password: flow.way == .password ? password : "") }
+                    await send { await flow.submit(email: email, password: flow.way == .password ? password : "") }
                 }
             } else {
                 if flow.warnings.contains(where: { $0.field == "password" }) { Primary(title: "Choose another") { password = ""; flow.drop("password") } }
-                Secondary(title: "Continue anyway") { send { await flow.continueAnyway(email: email, password: password) } }
+                Secondary(title: "Continue anyway") { await send { await flow.continueAnyway(email: email, password: password) } }
             }
         }
     }

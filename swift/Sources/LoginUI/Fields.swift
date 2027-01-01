@@ -52,12 +52,19 @@ private func inside(_ label: String) -> Text { Text(label).foregroundColor(Look.
 /// The account's name.
 struct NameField: View {
     @Binding var text: String
+    var note: String?
+    /// A change of this takes the cursor out.
+    var leave = 0
     @FocusState private var focused: Bool
     var body: some View {
-        TextField("Name", text: $text, prompt: inside("Name"))
-            .focused($focused)
-            .modifier(FieldShape(warned: false, focused: focused))
-            .onTapGesture { focused = true }
+        VStack(alignment: .leading, spacing: 2) {
+            TextField("Name", text: $text, prompt: inside("Name"))
+                .focused($focused)
+                .modifier(FieldShape(warned: note != nil, focused: focused))
+                .onTapGesture { focused = true }
+                .onChange(of: leave) { focused = false }
+            Note(text: note)
+        }
     }
 }
 
@@ -67,10 +74,13 @@ struct EmailField: View {
     var note: String?
     var signIn: (() -> Void)?
     var left: ((String) -> Void)?
+    var leave = 0
     @State private var hint: Hints.Hint?
     @FocusState private var focused: Bool
 
-    init(text: Binding<String>, hints: Hints, note: String? = nil, signIn: (() -> Void)? = nil, left: ((String) -> Void)? = nil) {
+    init(text: Binding<String>, hints: Hints, note: String? = nil, signIn: (() -> Void)? = nil, left: ((String) -> Void)? = nil,
+         leave: Int = 0) {
+        self.leave = leave
         _text = text
         self.hints = hints
         self.note = note
@@ -92,6 +102,7 @@ struct EmailField: View {
                 .onTapGesture { focused = true }
                 .onChange(of: focused) { if !focused { hint = hints.email(text); left?(text) } }
                 .onChange(of: text) { hint = nil }
+                .onChange(of: leave) { focused = false }
             Note(text: note ?? hint?.say, use: note == nil ? hint?.use.map { fix in { text = fix } } : nil, signIn: signIn)
         }
     }
@@ -176,12 +187,40 @@ struct CodeField: View {
     }
 }
 
+/// A button that answers its press: until the work is done it says what it is doing and takes no second press.
+struct Press<Content: View>: View {
+    var title: String
+    var role: ButtonRole?
+    var action: @MainActor () async -> Void
+    /// Draws the button; given the working words, or nil at rest.
+    var content: (String?) -> Content
+    @State private var working: String?
+
+    init(_ title: String, role: ButtonRole? = nil, action: @escaping @MainActor () async -> Void, @ViewBuilder content: @escaping (String?) -> Content) {
+        self.title = title
+        self.role = role
+        self.action = action
+        self.content = content
+    }
+
+    var body: some View {
+        Button(role: role) {
+            guard working == nil else { return }
+            working = workingTitle(title)
+            Task { @MainActor in
+                await action()
+                working = nil
+            }
+        } label: { content(working) }
+    }
+}
+
 struct Primary: View {
     var title: String
     var busy = false
-    var action: () -> Void
+    var action: @MainActor () async -> Void
     var body: some View {
-        Button(action: action) { Text(title).frame(maxWidth: .infinity) }
+        Press(title, action: action) { Text($0 ?? title).frame(maxWidth: .infinity) }
             .buttonStyle(SoftStyle(kind: .main))
             .keyboardShortcut(.defaultAction)
             .disabled(busy)
@@ -192,12 +231,15 @@ struct Secondary: View {
     var title: String
     /// What cannot be taken back is written in the alarm colour.
     var destructive = false
-    var action: () -> Void
+    /// Nothing to do yet, as "Saved": flat, and takes no press.
+    var resting = false
+    var action: @MainActor () async -> Void
     var body: some View {
-        Button(role: destructive ? .destructive : nil, action: action) {
-            Text(title).foregroundStyle(destructive ? Look.alarm : Look.ink).frame(maxWidth: .infinity)
+        Press(title, role: destructive ? .destructive : nil, action: action) {
+            Text($0 ?? title).foregroundStyle(destructive ? Look.alarm : resting ? Look.soft : Look.ink).frame(maxWidth: .infinity)
         }
         .buttonStyle(SoftStyle())
+        .disabled(resting)
     }
 }
 
@@ -221,12 +263,16 @@ struct WayLabel: View {
     var twoLines: Bool
     /// The login's own ways below the form of a narrow screen; the button still tells a screen reader the whole phrase.
     var nameOnly = false
+    /// Said in place of the name while the press is answered.
+    var working: String?
 
     var body: some View {
         HStack(spacing: 10) {
             if let logo { Image(logo, bundle: .module).renderingMode(.original).resizable().scaledToFit().frame(width: 20, height: 20) }
             else if let symbol { Image(systemName: symbol).frame(width: 20) }
-            if nameOnly {
+            if let working {
+                Text(working).lineLimit(1).minimumScaleFactor(0.8)
+            } else if nameOnly {
                 Text(name).lineLimit(1).minimumScaleFactor(0.8)
             } else if twoLines {
                 VStack(alignment: .leading, spacing: 0) {

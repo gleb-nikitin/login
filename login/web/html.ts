@@ -81,6 +81,10 @@ export const title = (text: string) => `<h1 class="heading">${esc(text)}</h1>`;
 type FieldOptions = {
   name: string; label: string; type?: "password"; value?: string; autocomplete?: string; focus?: boolean; email?: boolean; code?: boolean;
   newPassword?: boolean; required?: boolean; maxlength?: number;
+  /** It shows what is saved: its form's `.save` button rests until the value differs. */
+  saved?: boolean;
+  /** Its words stand inside it, on every width: no label above. A screen reader still hears them. */
+  bare?: boolean;
   /** What is wrong with it, or worth a second look. Already HTML. */
   note?: string; invalid?: boolean;
 };
@@ -88,8 +92,8 @@ type FieldOptions = {
 /** Every field keeps one line of room under it, so a warning moves nothing. */
 export function field(o: FieldOptions) {
   const extra = o.email ? ' inputmode="email" autocapitalize="none" spellcheck="false" data-email' : o.code ? ' inputmode="numeric"' : "";
-  return `<div class="fieldbox"><label for="${o.name}">${esc(o.label)}</label>
-<input class="input${o.code ? " code" : ""}" id="${o.name}" name="${o.name}" type="${o.type ?? "text"}" value="${esc(o.value ?? "")}" placeholder="${esc(o.label)}" autocomplete="${o.autocomplete ?? "off"}"${o.required ? " required" : ""}${o.focus ? " autofocus" : ""}${o.maxlength ? ` maxlength="${o.maxlength}"` : ""}${o.invalid ? ' aria-invalid="true"' : ""}${o.newPassword ? " data-hint" : ""} aria-describedby="${o.name}-note"${extra}>
+  return `<div class="fieldbox${o.bare ? " bare" : ""}"><label for="${o.name}">${esc(o.label)}</label>
+<input class="input${o.code ? " code" : ""}" id="${o.name}" name="${o.name}" type="${o.type ?? "text"}" value="${esc(o.value ?? "")}" placeholder="${esc(o.label)}" autocomplete="${o.autocomplete ?? "off"}"${o.required ? " required" : ""}${o.focus ? " autofocus" : ""}${o.maxlength ? ` maxlength="${o.maxlength}"` : ""}${o.invalid ? ' aria-invalid="true"' : ""}${o.newPassword ? " data-hint" : ""}${o.saved ? " data-saved" : ""} aria-describedby="${o.name}-note"${extra}>
 <div class="message" id="${o.name}-note" aria-live="polite">${o.note ?? ""}</div></div>`;
 }
 
