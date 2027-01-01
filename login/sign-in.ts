@@ -10,7 +10,7 @@ import * as passkeys from "./passkeys";
 import { budgetNetworks } from "./limits";
 import * as passwords from "./passwords";
 import { limited, no, refusal, sentences, type Answer } from "./say";
-import type { Purpose } from "./mail-actions";
+import { voidOfSession, type Purpose } from "./mail-actions";
 import type { Kind, Proof, Session, Tokens } from "./sessions";
 import { stopRecovery } from "./operator";
 import { offered, title, type Name as Provider } from "./providers";
@@ -488,11 +488,12 @@ export async function openLink(core: Core, caller: Caller, body: { token: string
     const elsewhere = { ask: "show_code", code: action.code } as const;
     if (action.session) {
       // Confirming or changing an address was asked for inside a session, and only that session finishes it. One that a
-      // server sent is also finished by whoever signed in to that account themselves: a mailbox owner's click alone, or
-      // in a session that a pass opened, confirms nothing.
+      // server sent is finished only by that account's own proof, in whichever session, the one the server named too: a
+      // mailbox owner's click alone, or in a session that a pass opened, confirms nothing.
       const s = caller.session;
       const byServer = action.purpose === "confirm" && !!action.device?.startsWith(BY_SERVER);
-      if (s?.id !== action.session && !(byServer && s?.account === action.account && s.provedAt !== null))
+      const theirs = byServer ? s?.account === action.account && s.provedAt !== null : s?.id === action.session;
+      if (!theirs)
         return byServer ? { ...elsewhere, email: action.email } : elsewhere;
       core.mails.useLink(body.token);
       if (action.purpose === "new-address") return changeAddress(core, caller.session!, action.email);
@@ -615,6 +616,8 @@ const BY_SERVER = "server:";
 
 function sendConfirm(core: Core, caller: Caller, account: string, email: string, session: string, byServer = false): void {
   const device = byServer ? BY_SERVER + caller.device : caller.device;
+  // One confirmation waits per session, whoever asked: a server's mark on the device must not keep the older one open.
+  voidOfSession(core.db, session, "confirm");
   const made = core.mails.create({ purpose: "confirm", email, app: caller.app.name, device, account, session });
   core.outbox.queue({
     letter: "code", to: email, action: made.id, expiresAt: core.db.now() + core.limits.of.mailLife.confirm,

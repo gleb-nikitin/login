@@ -1,11 +1,12 @@
 // What an app that brings its users over, and signs them in through its own server, needs of the login.
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { command } from "../command";
 import * as passwords from "../passwords";
 import { check } from "../settings";
 import { asker, host } from "./support";
-import { browser, closesAfterEach, HOST, LOGIN, openLink, PASSWORD, PHOTOS, world } from "./web-support";
+import { browser, closesAfterEach, HOST, LOGIN, openLink, PASSWORD, PHOTOS, SHOP, world } from "./web-support";
 
 const COMMON = "password123";
 const EMAIL = "rita@company.com";
@@ -153,6 +154,43 @@ describe("a server sends the confirmation mail for its user (R-NEW-1, R-MAIL-2)"
     await r.end();
   });
 
+  test("the session the server names confirms nothing either when a pass opened it", async () => {
+    const r = await rita(), h = r.h;
+    let named: { user: string; session: string } | undefined;
+    const app = async (req: Request) => {
+      if (new URL(req.url).pathname !== "/send-again") return h.login.handle(req);
+      const who = h.login.who(req);
+      if (who.signedOut) return new Response("signed out", { status: 400 });
+      named = { user: who.user, session: who.session };
+      return Response.json(await h.call("/api/server/confirm", named, r.server));
+    };
+    const b = browser({ [HOST]: app, [LOGIN]: h.login.handle });
+    const own = await h.call("/api/sign-in/password", { email: EMAIL, password: PASSWORD });
+    const pass = await h.call("/api/web/pass", { app: "notes" }, { token: own.done.session.access });
+    await b.visit(pass.done.url);
+    h.at.now += 60_000;
+    expect(JSON.parse((await b.send(`${HOST}/send-again`)).text)).toEqual({ done: { sent: true } });
+    await h.login.tick();
+    const { panel } = await openLink(b, h.mails.at(-1)!.text.match(/(https:\/\/\S+#\S+)/)![1]!);
+    expect(panel).toContain("/prove?next=");
+    expect(h.login.live(named!)).toMatchObject({ emailUnconfirmed: EMAIL });
+    await r.end();
+  });
+
+  test("each confirmation replaces the one before it for that session, the sign-up's and the user's own too", async () => {
+    const r = await rita(), { h } = r;
+    const db = new Database(join(h.dir, "data", "login.db"), { readonly: true });
+    const waiting = () => db.query<{ n: number }, [string]>(
+      "SELECT count(*) AS n FROM mail_actions WHERE session_id = ? AND purpose = 'confirm' AND spent_at IS NULL AND void_at IS NULL").get(r.session)!.n;
+    expect(waiting()).toBe(1);
+    for (let n = 0; n < 2; n++) {
+      await r.mailed();
+      expect(waiting()).toBe(1);
+    }
+    db.close();
+    await r.end();
+  });
+
   test("a browser where its user signed in themselves confirms at once", async () => {
     const r = await rita(), b = browser(r.sites), link = await r.mailed();
     await signIn(b);
@@ -171,6 +209,34 @@ describe("a server sends the confirmation mail for its user (R-NEW-1, R-MAIL-2)"
     expect(panel).toContain("Type this code where you started");
     expect(r.confirmed().emailUnconfirmed).toBe(EMAIL);
     await r.end();
+  });
+
+  test("signed in on another web app, the link's sign-in still shows its form, on this domain and another", async () => {
+    for (const app of [PHOTOS, SHOP]) {
+      const w = await world({ home: "/", more: true }), name = app === PHOTOS ? "photos" : "shop";
+      const headers = { "content-type": "application/json", "x-app": name, "x-app-key": app === PHOTOS ? w.key : w.keys.shop, "x-client-address": "198.51.100.20", "x-version": "1" };
+      const call = async (path: string, body: object) =>
+        (await (await w.login.handle(new Request(`${LOGIN}${path}`, { method: "POST", headers, body: JSON.stringify(body) })))!.json()) as any;
+      const made = await call("/api/sign-up", { email: EMAIL, password: PASSWORD });
+      const { user, session } = made.done.session;
+      await w.login.tick();
+      w.mails.length = 0;
+      w.clock.wait(60_000);
+      expect(await call("/api/server/confirm", { user, session })).toEqual({ done: { sent: true } });
+      await w.login.tick();
+      const b = browser(w.sites);
+      await signIn(b, EMAIL, HOST);
+      const link = w.mails.at(-1)!.text.match(/(https:\/\/\S+#\S+)/)![1]!;
+      const { panel } = await openLink(b, link);
+      expect(panel).toContain("Sign in to confirm");
+      // Neither the page nor its script signs the browser in by itself.
+      const form = await b.visit(`${app}/sign-in?email=${encodeURIComponent(EMAIL)}`);
+      expect(form.url).toStartWith(`${app}/sign-in?`);
+      expect(form.text).toContain('name="password"');
+      expect(JSON.parse((await b.send(`${app}/login-config`)).text).ask).toBe(false);
+      await signIn(b, EMAIL, app);
+      expect(w.login.live({ user, session })).toMatchObject({ email: EMAIL });
+    }
   });
 
   test("a second web app's link is finished by the sign-in on its own pages", async () => {

@@ -376,6 +376,7 @@ export function webPages(port: Port) {
     };
 
     // --- one sign-in for the web apps (R-WEB-1, R-WEB-2) ---
+    // None by itself while a confirmation waits: a pass proves nothing, so the form is what has to show (R-MAIL-2).
     /** Returns the login's address to send the browser to, or null if it gave none. */
     async function startTrip(of: { purpose: "ask" | "set"; session?: string; pass?: string }, next: string): Promise<string | null> {
       const state = randomBytes(18).toString("base64url");
@@ -389,7 +390,7 @@ export function webPages(port: Port) {
 
     if (path === "/login-config") {
       return json({
-        ask: !!web && web.sameDomain && !held && !waiting && !unsure, login, app: web?.app, form: formToken, home: port.home,
+        ask: !!web && web.sameDomain && !held && !waiting && !unsure && !jar[COOKIE.confirm], login, app: web?.app, form: formToken, home: port.home,
       });
     }
     if (web && path === "/login-join") {
@@ -483,7 +484,7 @@ export function webPages(port: Port) {
         if (unsure) return html(view.unavailable(look), 503);
         const kept = gone ?? unpack<{ say: string }>(jar[COOKIE.gone])?.say;
         // On another listed domain, opening this page counts as pressing "Sign in": to the login and straight back (R-WEB-1).
-        if (!up && web && !web.sameDomain && !waiting && !jar[COOKIE.asked] && !note && !kept) {
+        if (!up && web && !web.sameDomain && !waiting && !jar[COOKIE.asked] && !jar[COOKIE.confirm] && !note && !kept) {
           const to = await startTrip({ purpose: "ask" }, next ?? port.home);
           if (to) return go(to);
         }

@@ -247,7 +247,7 @@ export async function world(options: { home?: string; more?: boolean; onChange?:
   const request = (origin: string, b: ReturnType<typeof browser>) =>
     new Request(`${origin}/`, { headers: { cookie: [...b.jar(origin)].map(([k, v]) => `${k}=${v}`).join("; ") } });
   const tags = () => new Database(join(dir, "data", "login.db")).query("SELECT email, utm_source, signup_way FROM accounts ORDER BY email").all();
-  return { tags, dir, restoreFrom, file: join(dir, "photos", "web.db"), get login() { return login; }, photos, files, gallery, shop, key, network, sites, clock, mails, mail, signUp, confirmed, request, cut: (now: boolean) => (away = now), mailOut: (now: boolean) => (mailDown = now) };
+  return { tags, dir, restoreFrom, file: join(dir, "photos", "web.db"), get login() { return login; }, photos, files, gallery, shop, key, keys, network, sites, clock, mails, mail, signUp, confirmed, request, cut: (now: boolean) => (away = now), mailOut: (now: boolean) => (mailDown = now) };
 }
 
 /** What a mailed link does in a browser: the page opens, then its script hands the token in. */
