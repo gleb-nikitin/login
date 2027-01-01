@@ -1,5 +1,5 @@
 {
- "version": "1.7.0",
+ "version": "1.8.0",
  "releases": "https://github.com/gleb-nikitin/login/releases",
  "advisories": "https://github.com/gleb-nikitin/login/security/advisories",
  "files": {
@@ -10,7 +10,7 @@
   "Sources/LoginKit/AccountModel.swift": "4c4534c57c1f356a110ab0f902be61f2f1535faa4b36383b72a715cc4fca8680",
   "Sources/LoginKit/Answer.swift": "941ead50ddbf70c9827dcf1bf99157b7bf5f03be25c84a23b81ab3d800bac7ea",
   "Sources/LoginKit/Client.swift": "6ac18139603f36d2b58467fb4508b2026cbf84eb37b847a29fd57cbb3ad37b4d",
-  "Sources/LoginKit/Flow.swift": "d35733272347da4d0a14e8d7b1fdb0e12cb3a7b98c19fd5822f153f1ec41c31e",
+  "Sources/LoginKit/Flow.swift": "eaade3801cc846799eed90905b87a06a4ca05f65893862f6e248c2a45a365edd",
   "Sources/LoginKit/Hints.swift": "9ecc823291bb2f5c68e018b80bf17209e2e301a8174d38465d39b8482c079095",
   "Sources/LoginKit/JSON.swift": "88c01e8f45321d215ae6d762efff49a7ca81f4c72715794124ee4cee9f95a553",
   "Sources/LoginKit/LoginSession.swift": "a82d273818f6d020fc1d5712067ebe75157e5ea1c391d185bc20c0b2e785dedc",
@@ -28,9 +28,9 @@
   "Sources/LoginUI/Sheets.swift": "943d318b553e0a0427521eb9dba30cff1d1a4369ffc98c4002930de03528bb52",
   "Sources/LoginUI/Theme.swift": "ddb2c19b42505f67421ea43c0c7d792f7cdec654ff16861d796716ebf766e7b4",
   "Tests/LoginKitTests/CasesTests.swift": "d299469fa954974c27771698cc62d9fe96821e138dcb3b273c7fedcfef247a3b",
-  "Tests/LoginKitTests/FormTests.swift": "e6d6f1e2e9533bbbdc6d5f77c92031cc996eaed249843f516d6d9469a24e988b",
+  "Tests/LoginKitTests/FormTests.swift": "6c3aedff07489a3109f5ed1e858b5b1722c0cac2e2ae210a080218bba510f47e",
   "Tests/LoginKitTests/LiveTests.swift": "4da20f3b307dbfb22e6ff326dd7e8100eebc0ee35df638fb8ffbabcac43d34cc",
-  "Tests/LoginKitTests/cases.json": "dbd2d3a7791d15173d9aae2d2a6686569cda648280f29f0170b8a3df79c3d32c"
+  "Tests/LoginKitTests/cases.json": "12578b39aacbe44efc364784fe37d0657db371fdd2d80f55e94465e0fe78a13f"
  },
  "neverRun": [
   "Sources/LoginUI/AccountView.swift",
