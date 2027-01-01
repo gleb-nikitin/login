@@ -189,3 +189,51 @@ describe("a server sends the confirmation mail for its user (R-NEW-1, R-MAIL-2)"
     expect(w.login.live({ user, session })).toMatchObject({ email: EMAIL });
   });
 });
+
+describe("a server ends every session of one of its users (R-APP-4)", () => {
+  const server = (h: Awaited<ReturnType<typeof host>>) => ({ app: "notes", key: h.key, client: "198.51.100.20" });
+
+  test("by the user's id, the other apps' sessions too, and the host's changes say so", async () => {
+    const h = await host(), asHost = server(h);
+    const made = await h.call("/api/sign-up", { email: EMAIL, password: PASSWORD }, asHost);
+    const { user, session } = made.done.session as { user: string; session: string };
+    const phone = await h.call("/api/sign-in/password", { email: EMAIL, password: PASSWORD });
+    const seen = h.login.changes(null).number;
+    const end = (more: object) => h.call("/api/server/sign-out", { user }, more);
+    expect((await end({ app: "notes" })).no).toBe("refused");
+    expect((await end({ app: "phone" })).no).toBe("refused");
+    // Another server's app, which this user never used.
+    expect((await end({ app: "web", key: "w".repeat(40) })).no).toBe("refused");
+    expect(h.login.live({ user, session })).toMatchObject({ user });
+    expect((await h.call("/api/account", {}, { token: phone.done.session.access })).done).toBeDefined();
+
+    expect(await end(asHost)).toEqual({ done: {} });
+    expect(h.login.live({ user, session })).toEqual({ signedOut: true });
+    expect((await h.call("/api/refresh", { refresh: phone.done.session.refresh })).no).toBe("signed_out");
+    expect(h.login.changes(seen).changes).toContainEqual(expect.objectContaining({ kind: "user_ended", user }));
+    // With nothing left to end it says the same.
+    expect(await end(asHost)).toEqual({ done: {} });
+    await h.login.stop();
+    h.remove();
+  });
+
+  test("one of its sessions signs out everywhere with the host's key, as before (R-SES-7)", async () => {
+    const h = await host(), asHost = server(h);
+    const made = await h.call("/api/sign-up", { email: EMAIL, password: PASSWORD }, asHost);
+    const phone = await h.call("/api/sign-in/password", { email: EMAIL, password: PASSWORD });
+    expect(await h.call("/api/sign-out", { session: made.done.session.session, everywhere: true }, asHost)).toEqual({ done: {} });
+    expect((await h.call("/api/refresh", { refresh: phone.done.session.refresh })).no).toBe("signed_out");
+    await h.login.stop();
+    h.remove();
+  });
+});
+
+test("the `words` hook replaces the sentence of the close page", async () => {
+  const theirs = "Sign in within a week to keep it, together with your notes.";
+  const h = await host({ hooks: { words: (s) => (s === "It is deleted after 7 days. Sign in before then to keep it." ? theirs : undefined) } });
+  const b = browser({ [HOST]: h.login.handle, [LOGIN]: h.login.handle });
+  await b.post(`${HOST}/sign-up`, { way: "password", email: EMAIL, password: PASSWORD });
+  expect((await b.send(`${HOST}/account/close`)).text).toContain(theirs);
+  await h.login.stop();
+  h.remove();
+});

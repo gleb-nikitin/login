@@ -47,6 +47,7 @@ const calls: Record<string, Call> = {
   "/api/who": { needs: "key", run: ({ core, body }) => server.who(core, body) },
   "/api/server/changes": { needs: "key", run: ({ core, caller, body }) => server.changesFor(core, caller, body) },
   "/api/server/end": { needs: "key", run: ({ core, caller, body }) => server.end(core, caller, body) },
+  "/api/server/sign-out": { needs: "key", run: ({ core, caller, body }) => server.signOutUser(core, caller, body) },
   "/api/server/confirm": { mails: true, needs: "key", run: ({ core, caller, body }) => server.confirm(core, caller, body) },
   "/api/account": { needs: "session", run: ({ core, caller }) => screen.view(core, caller) },
   "/api/account/name": { needs: "session", run: ({ core, caller, body }) => screen.name(core, caller, body) },

@@ -6605,6 +6605,85 @@
     ]
    }
   },
+  "/api/server/sign-out": {
+   "post": {
+    "tags": [
+     "A server elsewhere"
+    ],
+    "summary": "Ends every session of a user who has signed in to this server's app, in every app: for an account that may be taken over.",
+    "x-rules": [
+     "R-APP-4",
+     "R-APP-5"
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "user": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": false,
+        "required": [
+         "user"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Done, or the next step.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "oneOf": [
+          {
+           "type": "object",
+           "properties": {
+            "done": {
+             "type": "object",
+             "properties": {},
+             "additionalProperties": false
+            }
+           },
+           "additionalProperties": false,
+           "required": [
+            "done"
+           ]
+          }
+         ]
+        }
+       }
+      }
+     },
+     "4XX": {
+      "description": "What went wrong.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/No"
+        }
+       }
+      }
+     }
+    },
+    "x-no": [
+     "invalid",
+     "limit",
+     "refused",
+     "update_app"
+    ],
+    "security": [
+     {
+      "appKey": []
+     }
+    ]
+   }
+  },
   "/api/server/confirm": {
    "post": {
     "tags": [

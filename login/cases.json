@@ -4027,6 +4027,83 @@
    ]
   },
   {
+   "id": "server-sign-out",
+   "rules": [
+    "R-APP-4",
+    "R-APP-5"
+   ],
+   "name": "A server ends everything of one of its users by id, and nothing of anybody else's.",
+   "given": {
+    "accounts": [
+     {
+      "email": "rita@example.com",
+      "confirmed": true,
+      "password": "seven quiet rivers at dawn"
+     }
+    ],
+    "apps": [
+     "web"
+    ]
+   },
+   "steps": [
+    {
+     "call": "/api/sign-in/password",
+     "body": {
+      "email": "rita@example.com",
+      "password": "seven quiet rivers at dawn"
+     },
+     "answer": {
+      "done": {
+       "session": {
+        "user": "*",
+        "email": "rita@example.com"
+       }
+      }
+     },
+     "save": {
+      "access": "done.session.access",
+      "refresh": "done.session.refresh",
+      "session": "done.session.session",
+      "user": "done.session.user"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/server/sign-out",
+     "body": {
+      "user": "usr_other"
+     },
+     "answer": {
+      "no": "refused",
+      "say": "*"
+     },
+     "key": "web"
+    },
+    {
+     "call": "/api/server/sign-out",
+     "body": {
+      "user": "{user}"
+     },
+     "answer": {
+      "done": {}
+     },
+     "key": "web",
+     "times": 2
+    },
+    {
+     "call": "/api/refresh",
+     "body": {
+      "refresh": "{refresh}"
+     },
+     "answer": {
+      "no": "signed_out",
+      "say": "*"
+     },
+     "key": "web"
+    }
+   ]
+  },
+  {
    "id": "server-confirm",
    "rules": [
     "R-NEW-1",

@@ -1,5 +1,6 @@
 // The calls of another server of the company: sign-out, who a token is, what happened to its users (R-APP-3, R-APP-4).
 import * as accounts from "./accounts";
+import * as activity from "./activity";
 import * as changes from "./changes";
 import { opensOperator, strongNow } from "./operator";
 import type { Caller, Core } from "./core";
@@ -122,4 +123,18 @@ export async function confirm(core: Core, caller: Caller, body: { user: string; 
   if (a.confirmedAt !== null) return { done: { sent: false, say: sentences.confirmed_already } };
   const answer = await signIn.confirmAddress(core, { ...caller, session: s, device: s.device ?? caller.device }, true);
   return "ask" in answer ? { done: { sent: true } } : answer;
+}
+
+/**
+ * Everything of one user of this server's app, named by id: for an account that may be taken over, where whoever got in
+ * holds a sign-in this server has never seen (R-APP-4). Like "Sign out on all devices", of which no device stays known.
+ */
+export function signOutUser(core: Core, caller: Caller, body: { user: string }): Answer {
+  return core.db.tx(() => {
+    if (!core.db.get("SELECT 1 FROM app_users WHERE app = ? AND account_id = ?", caller.app.name, body.user)) return refusal("refused");
+    core.sessions.endAccount(body.user, "ended-by-app");
+    core.limits.forget(body.user, null);
+    activity.write(core.db, { account: body.user, kind: "signed-out-by-app", by: "system", detail: caller.app.name });
+    return { done: {} };
+  });
 }

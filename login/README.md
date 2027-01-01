@@ -316,6 +316,7 @@ The calls, on every host name your server gets (the rest of `/api/` stays yours)
 `/api/account/close` `/api/web/browser/ask` `/api/web/browser/set` `/api/web/trip` `/api/web/trip/open`
 `/api/web/trip/trade` `/api/web/pass` `/api/web/pass/take` `/api/web/pass/answer` `/api/web/pass/trade`
 `/api/server/changes` `/api/server/end` `/api/server/confirm`
+`/api/server/sign-out`
 
 On the login's own host name: `/mail-link`, `/undo`, `/setup`, `/provider/return/…`, and the operator pages with the sign-in
 they need.
@@ -325,6 +326,10 @@ through that server: `/api/server/confirm` with the app's `x-app`, `x-app-key`, 
 a live session of that app (as `who` gave it). It answers `{ done: { sent: true } }`, or `sent: false` with `say` where
 there is nothing to confirm, and counts like the user's own asking. The mail's link opens your app's `/mail-link` page,
 where the user signs in to that account and it is confirmed; no code has to be typed anywhere.
+
+**Signing one of your users out everywhere**, for an account that may be taken over: `/api/server/sign-out` with the app's
+`x-app`, `x-app-key` and `{ user }`. Every session of the account ends, in every app, also ones your server never saw, and
+your changes carry `user_ended`. It is refused for a user who never signed in to your app.
 
 **Tags.** UTM tags on the sign-up address are saved with the account. To keep the tags of a landing page until a later sign-up,
 call `rememberSource(req)` (from `./login`) on it and set the cookie it returns. Nothing is stored for a visitor otherwise.
