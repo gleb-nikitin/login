@@ -10,7 +10,7 @@ edit it. iOS 17 and macOS 14 or later, Swift 6. No third-party library. Apache-2
 |---|---|
 | `Sources/LoginKit` (calls, tokens, the form's steps, the account) | tested against a running login and against every case of the contract, on Linux and on a Mac (GitHub's runner). Compiled for iPhone, never run on one. |
 | `KeychainStore` in `Sources/LoginKit/Store.swift` | compiles. **Never run.** |
-| `Sources/LoginUI` (the screens, the system sheets, the logos) and the sample, `../example/apple/App.swift` | compile for iPhone and Mac. **Never run:** nobody has seen these screens. The narrow layout of `LoginView.swift` (form first, the other ways below it) and the passkey's pane were changed since and have not been compiled. Neither has the whole new look (`Theme.swift`, `Fields.swift`, `LoginView.swift`, `AccountView.swift`): the Swift compiler has parsed these files but never type-checked them against SwiftUI, and nobody has seen them, at large text sizes or with VoiceOver either. |
+| `Sources/LoginUI` (the screens, the system sheets, the logos) and the sample, `../example/apple/App.swift` | the screens of 1.6.0, its new look included, compiled for iPhone and Mac. Changed after that and **not compiled yet**: `LoginView.swift`, `AccountView.swift`, `Theme.swift` and the sample's home screen, which the Swift compiler has only parsed. Nobody here has run any of the screens, at large text sizes or with VoiceOver either. |
 
 So: build it, run it, and try every way in on a device before you ship. Please send back what you had to change.
 
@@ -56,6 +56,14 @@ sample's home screen does. A second handler would spend the same link twice.
 Your API gets `Authorization: Bearer <token>` and asks the login who it is (`login.who(request)` in the host, or
 `/api/who` from another server). Keep `session` one for the whole app: a refresh token works once, and `LoginSession`
 makes one refresh at a time.
+
+**Leaving ways out.** `LoginOptions(returnURL: …, hidden: ["passkey", "mail"])` hides ways the user would pick, on the
+sign-in, sign-up and account screens: "password", "mail" (the emailed link and code), "passkey", "google", "apple",
+"facebook". Hiding "apple" hides Google and Facebook too. Give the same `options` to `LoginView` and `AccountView`.
+Without "password", "Forgot password?" reads "Can’t get in?" and offers the authenticator app. What the login itself asks
+for still comes: a mailed code to confirm an address or in place of the authenticator app's, and the password an account
+already has after "It was me". If the account has no other way to prove itself, a hidden one is offered there. If nothing
+is left to press, the screen says so and names `LoginOptions.hidden`: try it once on both sides before you ship.
 
 **The account screen** has four parts, one open at a time: Profile, Ways to sign in, Devices, Security; tabs on the left
 on a wide screen, a list on a phone.

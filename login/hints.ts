@@ -6,7 +6,7 @@ const shortBelow = 10;
 const moreCommon = "If you continue, a new device will also need a code by email.";
 const sayShort = "Short, so easy to guess.";
 const sayCommon = "Easy to guess.";
-const sayShape = "Is this an email address?";
+export const sayShape = "Is this an email address?";
 const saySlip = "Did you mean {domain}?";
 const slips: Record<string, string> = {
   "gmial.com": "gmail.com", "gmai.com": "gmail.com", "gamil.com": "gmail.com", "gmail.co": "gmail.com", "gmail.con": "gmail.com",
@@ -14,6 +14,12 @@ const slips: Record<string, string> = {
   "outlok.com": "outlook.com", "outlook.con": "outlook.com", "yaho.com": "yahoo.com", "yahoo.con": "yahoo.com",
   "icloud.co": "icloud.com", "icloud.con": "icloud.com", "iclod.com": "icloud.com",
 };
+
+/**
+ * Whether mail can be addressed to it at all: a name, "@" and a domain. What fails this is never mailed and never said to
+ * be, so there is nothing to continue with. A doubtful address that passes it only gets the warning.
+ */
+export const canReceive = (email: string) => /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)*$/.test(email.trim());
 
 export const hints = () => ({
   email: { slips, say_slip: saySlip, say_shape: sayShape },

@@ -10,10 +10,10 @@ import { view } from "./screen";
 import { limited, no, refusal, sentences, type Answer } from "./say";
 import type { Session } from "./sessions";
 import { forgetDevices } from "./limits";
-import { warnings } from "./hints";
+import { canReceive, warnings } from "./hints";
 import { endByHand } from "./letters";
 import { voidAt, voidFor, voidOfSession } from "./mail-actions";
-import { endFor, fresh, mayMail, notice } from "./sign-in";
+import { endFor, fresh, mayMail, noMailbox, notice } from "./sign-in";
 import { qrOf } from "./web/html";
 
 /** One change, in one transaction, by a session that still holds and has proved itself lately. */
@@ -151,8 +151,10 @@ function undoable(core: Core, account: accounts.Account, session: Session): bool
 
 export async function newAddress(core: Core, caller: Caller, body: { email: string; accept?: string[] }): Promise<Answer> {
   const email = body.email.trim();
-  if (!email) return refusal("invalid", "email");
+  if (!email) return no("invalid", sentences.email_missing, { field: "email" });
   if (Buffer.byteLength(email) > 254) return no("invalid", sentences.email_long, { field: "email" });
+  // The change is made by a mail to the new address.
+  if (!canReceive(email)) return noMailbox();
   return change(core, caller, (account, s) => {
     const doubts = warnings(email, undefined, body.accept);
     if (doubts.length) return { ask: "accept", warnings: doubts };

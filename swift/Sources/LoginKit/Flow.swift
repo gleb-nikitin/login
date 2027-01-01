@@ -30,6 +30,12 @@ public enum Step: Sendable, Equatable {
     case signedIn
 }
 
+/// The ways an app shows of those it was given. In an app from Apple's store Google and Facebook never stand without
+/// Apple (rule 4.8), so hiding Apple hides them too.
+public func shownIds(_ ids: [String], hidden: Set<String>) -> [String] {
+    ids.filter { !hidden.contains($0) && !(hidden.contains("apple") && ($0 == "google" || $0 == "facebook")) }
+}
+
 /// The passkey's own pane on the first screen: the device is asking, or no passkey got in and these words say so.
 public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
 
@@ -49,13 +55,17 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
     /// A sentence to show once, such as after signing in.
     public private(set) var notice: String?
     public private(set) var busy = false { didSet { changed() } }
-    /// Ways left out on this app. In an app from Apple's store Google and Facebook never stand without Apple (rule 4.8).
-    public var hidden: Set<String> = []
+    /// Ways left out on this app: "password", "mail", "passkey", "google", "apple", "facebook" (`shownIds`). It hides what
+    /// the user can pick; a step the login itself asks for, such as a mailed code to confirm an address, still comes.
+    public var hidden: Set<String> = [] { didSet { settle(); changed() } }
     public var onChange: (() -> Void)?
 
     private let session: LoginSession
     private var signIn: String?
-    private var accept: [String] = []
+    /// What "Continue anyway" accepted, and about which field.
+    private var accept: [(field: String, id: String)] = []
+    /// The text each field held when it was last sent: what the login says is about that.
+    private var sent: [String: String] = [:]
     private var purpose: String?
     private var typed = ""
     private var beforeShown: Step = .form
@@ -96,16 +106,35 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         hints = Hints(done["hints"])
         company = done["brand"].text ?? ""
         ways = done["ways"].list.compactMap { w in w["id"].text.map { Way(id: $0, group: w["group"].integer ?? 1) } }
+        settle()
         // A step already past the first screen stays.
         guard signIn == nil, step == .form || step == .closed else { return }
         step = Shows.after("/api/ways", answer).screen == "closed" && side == .signUp ? .closed : .form
     }
 
-    /// Google, Apple and Facebook as far as this app shows them.
-    public var shownWays: [Way] {
+    /// What this app shows of the login's ways, whichever side: Google and Facebook only where the login offers Apple.
+    public var offeredWays: [Way] {
         let apple = ways.contains { $0.id == "apple" }
-        // No passkey at sign-up, whatever the server lists: there is no account to hold one yet.
-        return ways.filter { !hidden.contains($0.id) && (apple || ($0.id != "google" && $0.id != "facebook")) && !(side == .signUp && $0.id == "passkey") }
+        let ids = Set(shownIds(ways.map(\.id), hidden: hidden))
+        return ways.filter { ids.contains($0.id) && (apple || ($0.id != "google" && $0.id != "facebook")) }
+    }
+
+    /// The ways of the side that shows. No passkey at sign-up, whatever the server lists: there is no account to hold one yet.
+    public var shownWays: [Way] { offeredWays.filter { !(side == .signUp && $0.id == "passkey") } }
+
+    /// Whether the first screen has fields: the password or the emailed code is shown.
+    public var showsFields: Bool {
+        if hidden.contains("password") && hidden.contains("mail") { return false }
+        return ways.isEmpty || shownWays.contains { $0.id == "password" || $0.id == "mail" }
+    }
+
+    /// `hidden` has left nothing to press: the screen says so, so that the app's developer sees it.
+    public var noWayIn: Bool { !hidden.isEmpty && !ways.isEmpty && shownWays.isEmpty }
+
+    /// A hidden way is never the picked one.
+    private func settle() {
+        if way == .password && hidden.contains("password") { way = .mail }
+        else if way == .mail && hidden.contains("mail") { way = .password }
     }
 
     /// The buttons a screen draws. On a narrow screen the form stands above them, so while it shows the password
@@ -118,6 +147,9 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
     public func pick(_ way: WayIn) {
         self.way = way
         passkeyPane = nil
+        // What was said was about the way left behind.
+        refusal = nil
+        warnings = []
         changed()
     }
 
@@ -137,6 +169,22 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         } else {
             passkeyPane = nil
         }
+        changed()
+    }
+
+    /// A field was typed in: what the login said about its earlier text goes, and with it what "Continue anyway" accepted.
+    /// An emptied field keeps it: the screens empty passwords and codes themselves after a press.
+    public func edited(_ field: String, _ text: String) {
+        if !text.isEmpty && text != sent[field] { drop(field) }
+    }
+
+    /// Also for "Choose another".
+    public func drop(_ field: String) {
+        let had = warnings.contains { $0.field == field } || refusal?.field == field
+        accept.removeAll { $0.field == field }
+        guard had else { return }
+        warnings.removeAll { $0.field == field }
+        if refusal?.field == field { refusal = nil }
         changed()
     }
 
@@ -163,7 +211,7 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         typed = email
         switch (side, way) {
         case (.signUp, .password):
-            await send("/api/sign-up", [("email", .string(email)), ("password", password.isEmpty ? nil : .string(password)), ("accept", list(accept)), ("source", sourced)])
+            await send("/api/sign-up", [("email", .string(email)), ("password", password.isEmpty ? nil : .string(password)), ("accept", list(accept.map(\.id))), ("source", sourced)])
         case (.signUp, .mail):
             await send("/api/sign-in/code", [("email", .string(email)), ("purpose", "sign-up"), ("source", sourced)])
         case (.signIn, .password):
@@ -174,7 +222,7 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
     }
 
     public func continueAnyway(email: String, password: String) async {
-        accept += warnings.map(\.id)
+        accept += warnings.map { (field: $0.field, id: $0.id) }
         if case .newPassword = step { await newPassword(password) }
         else if case .addEmail = step { await addEmail(email) }
         else { await submit(email: email, password: password) }
@@ -191,6 +239,7 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
 
     public func enter(code: String) async {
         if purpose == "confirm" {
+            sent["code"] = code
             await confirming("/api/account/confirm/code", .object(["code": .string(code)]))
             return
         }
@@ -232,11 +281,11 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
         if !yes { reset() }
     }
     public func newPassword(_ password: String?) async {
-        await send("/api/sign-in/new-password", [("signIn", signed), ("password", password.map(JSON.string)), ("skip", password == nil ? true : nil), ("accept", list(accept))])
+        await send("/api/sign-in/new-password", [("signIn", signed), ("password", password.map(JSON.string)), ("skip", password == nil ? true : nil), ("accept", list(accept.map(\.id)))])
     }
     public func addEmail(_ email: String?) async {
         typed = email ?? ""
-        await send("/api/sign-in/email", [("signIn", signed), ("email", email.map(JSON.string)), ("skip", email == nil ? true : nil), ("accept", list(accept))])
+        await send("/api/sign-in/email", [("signIn", signed), ("email", email.map(JSON.string)), ("skip", email == nil ? true : nil), ("accept", list(accept.map(\.id)))])
     }
     public func useAuthenticator() { refusal = nil; step = .authenticator }
     public func authenticatorBack(email: String, code: String) async {
@@ -335,6 +384,7 @@ public enum PasskeyPane: Sendable, Equatable { case asking, ended(String) }
     }
 
     private func send(_ path: String, _ body: [(String, JSON?)]) async {
+        for (name, value) in body { if let text = value?.text { sent[name] = text } }
         guard let answer = await run(path, .object(body)) else { return }
         await finish(answer, path)
     }

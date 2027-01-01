@@ -80,6 +80,39 @@ hinted.then((hints) => {
   }
 });
 
+// What was said about a password, a code or a name was about what stood there: typing takes it away.
+for (const input of document.querySelectorAll("input[aria-invalid]:not([data-email])")) {
+  input.addEventListener("input", () => {
+    const note = document.getElementById(`${input.id}-note`);
+    if (note) note.textContent = "";
+    input.removeAttribute("aria-invalid");
+  }, { once: true });
+}
+
+// The same for a warned password: changed, it gets the usual button back, and "Continue anyway" is not sent for it.
+for (const accept of document.querySelectorAll("button.repick")) {
+  const form = accept.form, input = form.querySelector("input[data-hint]");
+  const choose = form.querySelector("button.button[name=choose]"), copy = form.querySelector("button.unseen[name=choose]");
+  const also = accept.closest(".card")?.querySelector(".also");
+  const was = input.value;
+  const judge = () => {
+    const stale = input.value !== was || (form.dataset.way ?? "password") !== "password";
+    accept.classList.toggle("stale", stale);
+    accept.classList.toggle("main", stale);
+    accept.name = stale ? "" : "accept";
+    // The copy Enter presses stays a plain send; without a copy "Choose another" is what Enter would press.
+    if (copy) copy.name = stale ? "" : "choose";
+    if (choose) {
+      choose.hidden = stale;
+      choose.type = stale && !copy ? "button" : "submit";
+    }
+    if (also) also.hidden = stale;
+    if (stale && input.value !== was) input.removeAttribute("aria-invalid");
+  };
+  input.addEventListener("input", judge);
+  form.addEventListener("change", judge);
+}
+
 // "Continue anyway" was about the address as it stood.
 for (const button of document.querySelectorAll("button.kept")) {
   const input = button.form.querySelector("input[data-email]");

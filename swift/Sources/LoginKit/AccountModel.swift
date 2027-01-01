@@ -62,6 +62,8 @@ public struct AccountInfo: Sendable, Equatable {
     public private(set) var busy = false { didSet { onChange?() } }
     public var onChange: (() -> Void)?
     private var waiting: (@MainActor () async -> Void)?
+    /// The text each field held when it was last sent.
+    private var sent: [String: String] = [:]
     /// What the proof asks on top: "second_step" for the authenticator app's code, "code" for a mailed one.
     public private(set) var proofAsks: String?
     /// A sentence about what the login just did.
@@ -75,6 +77,27 @@ public struct AccountInfo: Sendable, Equatable {
         said = nil
         refusal = nil
         warnings = []
+        onChange?()
+    }
+    /// A field was typed in: what was said about its earlier text goes. An emptied field keeps it, as the screen empties
+    /// passwords and codes itself.
+    public func edited(_ field: String, _ text: String) {
+        guard !text.isEmpty, text != sent[field] else { return }
+        let code = field == "code" && (codeSays != nil || refusal?.field == "code")
+        guard code || warnings.contains(where: { $0.field == field }) || refusal?.field == field else { return }
+        warnings.removeAll { $0.field == field }
+        if refusal?.field == field { refusal = nil }
+        if field == "code" { codeSays = nil }
+        onChange?()
+    }
+    private func keep(_ body: JSON) {
+        if case .object(let o) = body { for (name, value) in o { if let text = value.text { sent[name] = text } } }
+    }
+    /// "Cancel" while an authenticator app is set up. The one that is on stays as it is: the login turns to a new one only
+    /// after its first right code.
+    public func cancelAuthenticator() {
+        authenticator = nil
+        refusal = nil
         onChange?()
     }
     /// A warning waits for "Continue anyway"; otherwise the password field is emptied after the press (R-APP-6).
@@ -172,6 +195,7 @@ public struct AccountInfo: Sendable, Equatable {
     /// then the change that waited is made.
     public func prove(_ path: String, _ body: JSON) async -> Answer {
         guard let proof else { return LoginClient.unreachable }
+        keep(body)
         var full: [String: JSON] = ["signIn": .string(proof.signIn)]
         if case .object(let o) = body { full.merge(o) { $1 } }
         let answer = await session.call(path, .object(full))
@@ -199,6 +223,7 @@ public struct AccountInfo: Sendable, Equatable {
         codeSays = nil
         warnings = []
         said = nil
+        keep(body)
         busy = true
         let answer = await session.call(path, body)
         busy = false

@@ -38,7 +38,8 @@ public struct Hints: Sendable, Equatable {
     public func password(_ text: String) -> Hint? {
         if text.isEmpty { return nil }
         let length = text.precomposedStringWithCanonicalMapping.unicodeScalars.count
-        if length <= 4 || common.contains(text.lowercased()) { return Hint(say: sayCommon) }
-        return length < shortBelow ? Hint(say: sayShort) : nil
+        let say = length <= 4 || common.contains(text.lowercased()) ? sayCommon : length < shortBelow ? sayShort : ""
+        // Without the login's words there is nothing to say, and no field to colour.
+        return say.isEmpty ? nil : Hint(say: say)
     }
 }

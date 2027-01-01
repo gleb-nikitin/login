@@ -59,6 +59,11 @@ private struct Home: View {
             }
             .padding()
         }
+        // Light like the login's screens: after them a Mac in dark mode could draw dark text on a dark window.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.white)
+        .foregroundStyle(Color.black)
+        .preferredColorScheme(.light)
         // A mailed link opened while somebody is signed in; the sign-in form handles its own.
         .onOpenURL { url in Task { linkSaid = await login.session.said(link: url) } }
         // Back in front: a sign-in not yet checked is checked now.

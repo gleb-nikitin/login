@@ -204,7 +204,7 @@ export async function email(core: Core, caller: Caller, body: { signIn: string; 
     address = sent.vouched ? sent.email ?? null : null;
   } else {
     address = body.email?.trim() || null;
-    if (!address) return refusal("invalid", "email");
+    if (!address) return no("invalid", sentences.email_missing, { field: "email" });
     if (Buffer.byteLength(address) > 254) return no("invalid", sentences.email_long, { field: "email" });
     const doubts = warnings(address, undefined, body.accept);
     if (doubts.length) return { ask: "accept", warnings: doubts, signIn: body.signIn };

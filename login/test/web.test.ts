@@ -564,3 +564,23 @@ describe("pages that never end nowhere (review F15, F32)", () => {
     expect(rememberSource(new Request(`${HOST}/?utm_source=news`))).toContain(`Max-Age=${30 * 24 * 60 * 60}`);
   });
 });
+
+describe("what a page says of a field", () => {
+  test("no mail is said to have gone to something that is no address, on any form that sends one", async () => {
+    const w = await world(), b = browser(w.sites);
+    for (const [path, form] of [["/sign-in", { way: "link" }], ["/sign-up", { way: "link" }], ["/forgot", {}]] as const) {
+      const page = await b.post(`${HOST}${path}`, { ...form, email: "not-an-address" });
+      expect(page.to).toBeNull();
+      expect(page.text).toContain('id="email-note" aria-live="polite">Is this an email address?');
+      expect(page.text).not.toContain("Continue anyway");
+    }
+    expect(w.mails).toHaveLength(0);
+  });
+
+  test("a warned password keeps the words of the usual button, for when it is changed", async () => {
+    const w = await world(), b = browser(w.sites);
+    const warned = await b.post(`${HOST}/sign-up`, { way: "password", email: "rita@company.com", password: "password123" });
+    expect(warned.text).toContain('repick" name="accept" value="common_password"><span class="anyway">Continue anyway</span><span class="usual">');
+    expect(warned.text).toContain('<span data-for="password">Create account</span>');
+  });
+});

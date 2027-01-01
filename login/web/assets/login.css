@@ -55,6 +55,8 @@ a { color: var(--accent); }
 .notice { padding: .75rem 1.125rem; border-radius: var(--soft-round); background: var(--field); box-shadow: var(--pressed); }
 .kept .usual, .kept.stale .anyway { display: none; }
 .kept.stale .usual { display: contents; }
+.repick .usual, .repick.stale .anyway { display: none; }
+.repick.stale .usual { display: contents; }
 
 /* One control with two sides: the side you are on is pushed down into the track, the other stands raised, ready to press. */
 .switch { display: flex; gap: .375rem; padding: .3125rem; background: var(--field); border: 1px solid var(--edge); border-radius: var(--round); box-shadow: var(--pressed); }

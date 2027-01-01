@@ -5,8 +5,9 @@ import LoginKit
 
 @MainActor final class SignInModel: ObservableObject {
     let flow: SignInFlow
-    init(_ session: LoginSession) {
+    init(_ session: LoginSession, hidden: Set<String>) {
         flow = SignInFlow(session)
+        flow.hidden = hidden
         flow.onChange = { [weak self] in self?.objectWillChange.send() }
     }
 }
@@ -35,7 +36,7 @@ public struct LoginView: View {
 
     public init(session: LoginSession, options: LoginOptions = LoginOptions(), onSignedIn: @escaping () -> Void = {}) {
         self.session = session
-        _model = StateObject(wrappedValue: SignInModel(session))
+        _model = StateObject(wrappedValue: SignInModel(session, hidden: options.hidden))
         self.options = options
         self.onSignedIn = onSignedIn
     }
@@ -56,9 +57,13 @@ public struct LoginView: View {
                         }
                         screen
                     }
-                    if flow.step == .form && !forgot && !up { Button("Forgot password?") { forgot = true; flow.reset() }.buttonStyle(SoftStyle(kind: .low, small: true)) }
+                    // Without the password there is none to forget; the way back with an authenticator app stays.
+                    if flow.step == .form && !forgot && !up {
+                        Button(options.hidden.contains("password") ? "Can’t get in?" : "Forgot password?") { forgot = true; flow.reset() }
+                            .buttonStyle(SoftStyle(kind: .low, small: true))
+                    }
                     // A narrow screen has the other ways below, clear of the form and of the keyboard.
-                    if !wide && flow.step == .form && !forgot && !flow.listedWays(narrow: true).isEmpty {
+                    if !wide && flow.step == .form && !forgot && flow.showsFields && !flow.listedWays(narrow: true).isEmpty {
                         waysBelow
                     }
                 }
@@ -75,6 +80,9 @@ public struct LoginView: View {
         // Back in front: a sign-out that could not reach the login goes now.
         .onChange(of: scenePhase) { if scenePhase == .active { act { await session.sendPending() } } }
         .onOpenURL { url in Task { await flow.open(link: url) } }
+        .onChange(of: email) { flow.edited("email", email) }
+        .onChange(of: password) { flow.edited("password", password) }
+        .onChange(of: code) { flow.edited("code", code) }
         .onChange(of: flow.step) {
             code = ""
             password = ""
@@ -168,8 +176,8 @@ public struct LoginView: View {
                 PasswordField(label: "Password", text: $password, note: note("password"))
                 loose
                 Primary(title: "It was me", busy: flow.busy) { send { await flow.earlier(password: password) } }
-                Secondary(title: "Use a passkey") { act { await signWithPasskey() } }
-                ForEach(flow.shownWays.filter { $0.group == 3 }) { way in wayButton(way.id, twoLines: false) }
+                if flow.offeredWays.contains(where: { $0.id == "passkey" }) { Secondary(title: "Use a passkey") { act { await signWithPasskey() } } }
+                ForEach(flow.offeredWays.filter { $0.group == 3 }) { way in wayButton(way.id, twoLines: false) }
                 Text("No longer have it? It goes, with any other way in. Your account stays.").font(.footnote)
                 Secondary(title: "I don’t remember it") { act { await flow.whose(mine: false) } }
             case .newPassword(let reset):
@@ -181,7 +189,7 @@ public struct LoginView: View {
                 if flow.warnings.isEmpty {
                     Primary(title: reset ? "Save and sign in" : "Save password", busy: flow.busy) { send { await flow.newPassword(password) } }
                 } else {
-                    Primary(title: "Choose another") { password = "" }
+                    Primary(title: "Choose another") { password = ""; flow.drop("password") }
                     Secondary(title: "Continue anyway") { send { await flow.continueAnyway(email: email, password: password) } }
                 }
                 if !reset { Secondary(title: "Skip") { act { await flow.newPassword(nil) } } }
@@ -212,7 +220,7 @@ public struct LoginView: View {
                 }
                 Secondary(title: "Skip") { act { await flow.addEmail(nil) } }
             case .authenticator:
-                BackButton(to: "forgot password") { flow.reset(); forgot = true }
+                BackButton(to: options.hidden.contains("password") ? "sign in" : "forgot password") { flow.reset(); forgot = !options.hidden.contains("password") }
                 title("Use your authenticator app")
                 EmailField(text: $email, hints: flow.hints, note: note("email"))
                 CodeField(label: "Code from the app", text: $code, note: note("code"))
@@ -231,16 +239,22 @@ public struct LoginView: View {
 
     @ViewBuilder private var forgotScreen: some View {
         back()
-        title("Forgot your password?")
-        Text("We’ll email you a link to choose a new one.")
-        EmailField(text: $email, hints: flow.hints, note: note("email"))
-        loose
-        Primary(title: "Send the link", busy: flow.busy) { act { await flow.forgot(email: email) } }
+        if options.hidden.contains("password") {
+            title("Can’t get in?")
+        } else {
+            title("Forgot your password?")
+            Text("We’ll email you a link to choose a new one.")
+            EmailField(text: $email, hints: flow.hints, note: note("email"))
+            loose
+            Primary(title: "Send the link", busy: flow.busy) { act { await flow.forgot(email: email) } }
+        }
         Secondary(title: "Use my authenticator app") { forgot = false; flow.useAuthenticator() }
     }
 
     @ViewBuilder private func codeScreen(_ to: String, _ why: String?) -> some View {
-        if why == "confirm" { BackButton(to: "account") { act { await flow.later() } } } else { back(why == "reset" ? "forgot password" : "sign in") }
+        if why == "confirm" { BackButton(to: "account") { act { await flow.later() } } }
+        else if why == "reset" { BackButton(to: "forgot password") { flow.reset(); forgot = true } }
+        else { back() }
         title("Check your mail")
         switch why {
         case "common_password": Text("Many people use this password, so on a new device we also ask for a code. We sent it to \(to). It works for 10 minutes.")
@@ -260,7 +274,12 @@ public struct LoginView: View {
     // MARK: the first screen
 
     @ViewBuilder private var form: some View {
-        if wide {
+        if flow.noWayIn { Note(text: "This app shows no way to \(up ? "sign up" : "sign in"). Check LoginOptions.hidden.") }
+        if !flow.showsFields {
+            // Only buttons are left: they stand in the card, with the passkey's answer under them.
+            list(twoLines: wide && !options.oneLine)
+            if flow.passkeyPane != nil { chosen }
+        } else if wide {
             HStack(alignment: .top, spacing: 20) {
                 list(twoLines: !options.oneLine).frame(width: options.oneLine ? 250 : 200)
                 Divider().overlay(Look.line)
@@ -363,7 +382,7 @@ public struct LoginView: View {
                     send { await flow.submit(email: email, password: flow.way == .password ? password : "") }
                 }
             } else {
-                if flow.warnings.contains(where: { $0.field == "password" }) { Primary(title: "Choose another") { password = "" } }
+                if flow.warnings.contains(where: { $0.field == "password" }) { Primary(title: "Choose another") { password = ""; flow.drop("password") } }
                 Secondary(title: "Continue anyway") { send { await flow.continueAnyway(email: email, password: password) } }
             }
         }

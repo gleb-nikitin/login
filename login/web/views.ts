@@ -50,6 +50,10 @@ const tabs = (up: boolean, query: string) => {
   return `<nav class="switch" aria-label="Sign in or sign up">${item(!up, "/sign-in", "Sign in")}${item(up, "/sign-up", "Sign up")}</nav>`;
 };
 
+/** "Continue anyway" for a password. Its script puts the usual words back once the password is changed. */
+const anyway = (ids: string, usual: string, cls = "") =>
+  `<button class="button${cls} repick" name="accept" value="${esc(ids)}"><span class="anyway">Continue anyway</span><span class="usual">${usual}</span></button>`;
+
 /** A warning about an address: a likely typo comes with a one-press fix. */
 const emailNote = (w: Warning) =>
   w.use ? `<button class="as-link" name="use" value="${esc(w.use)}" data-use="${esc(w.use)}" formnovalidate>${esc(w.say)}</button>` : esc(w.say);
@@ -66,7 +70,7 @@ function entry(look: Look, up: boolean, o: Entry) {
     : `<span data-for="password">Sign in</span><span data-for="link">Send sign-in link</span>`;
   // "Choose another" comes first, so Enter picks it.
   const buttons = onPassword
-    ? `<button class="button main" name="choose" value="1">Choose another</button><button class="button" name="accept" value="${esc(ids)}">Continue anyway</button>`
+    ? `<button class="button main" name="choose" value="1">Choose another</button>${anyway(ids, usual)}`
     : onEmail
       ? `<button class="button main kept" name="accept" value="${esc(ids)}" data-kept="${esc(o.email ?? "")}"><span class="anyway">Continue anyway</span><span class="usual">${usual}</span></button>`
       : `<button class="button main">${usual}</button>`;
@@ -224,7 +228,7 @@ export const newPassword = (look: Look, o: Form & { email: string; reset: boolea
 ${form(o, "/new-password", `<input type="email" autocomplete="username" value="${esc(o.email)}" hidden readonly>
 ${field({ name: "password", label: "New password", type: "password", autocomplete: "new-password", newPassword: true, focus: true, maxlength: 512, value: o.password, invalid: !!o.error, note: esc(o.warning?.say ?? o.error ?? "") })}
 ${o.warning
-    ? `<button class="button main" name="choose" value="1">Choose another</button><button class="button" name="accept" value="${esc(o.warning.id)}">Continue anyway</button>`
+    ? `<button class="button main" name="choose" value="1">Choose another</button>${anyway(o.warning.id, o.reset ? "Save and sign in" : "Save password")}`
     : `<button class="button main">${o.reset ? "Save and sign in" : "Save password"}</button>`}
 ${o.reset ? "" : `<button class="button" name="skip" value="1" formnovalidate>Skip</button>`}`)}`, { inside: true });
 
@@ -321,7 +325,7 @@ export function account(look: Look, o: AccountPage) {
 ${form(o, "/account/password", `${as}<input type="email" autocomplete="username" value="${esc(email)}" hidden readonly>
 ${field({ name: "password", label: a.password ? "New password" : "Password", type: "password", autocomplete: "new-password", focus: !!o.passwordError || !!o.warning, newPassword: true, maxlength: 512, value: o.password, invalid: !!o.passwordError, note: esc(o.warning?.say ?? o.passwordError ?? "") })}
 ${o.warning
-    ? `<button class="button main" name="choose" value="1">Choose another</button><button class="button" name="accept" value="${esc(o.warning.id)}">Continue anyway</button>${look.also ? `<p class="quiet also" role="status">${esc(look.also)}</p>` : ""}`
+    ? `<button class="button main" name="choose" value="1">Choose another</button>${anyway(o.warning.id, a.password ? "Change password" : "Set password")}${look.also ? `<p class="quiet also" role="status">${esc(look.also)}</p>` : ""}`
     : `<button class="button">${a.password ? "Change password" : "Set password"}</button>`}`)}</section>
 ${o.passkeys || keys ? `<section class="stack" aria-label="Passkeys"><h3 class="heading">Passkeys</h3>
 ${keys ? `<ul class="plain">${keys}</ul>` : '<p class="quiet">Sign in with your fingerprint, face or screen lock.</p>'}

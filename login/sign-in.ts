@@ -5,7 +5,7 @@ import * as authenticator from "./authenticator";
 import type { Core, Caller } from "./core";
 import type { Db } from "./db";
 import { randomToken } from "./db/keys";
-import { hints, warnings } from "./hints";
+import { canReceive, hints, sayShape, warnings } from "./hints";
 import * as passkeys from "./passkeys";
 import { budgetNetworks } from "./limits";
 import * as passwords from "./passwords";
@@ -235,7 +235,8 @@ export function proceed(core: Core, caller: Caller, u: Under): Answer {
   if (confirm && mayMail(core, caller, account.email!)) {
     confirm = false;
     given.offer = undefined;
-    given.said = sentences.confirm_later;
+    // No mail is promised to an address that has no mailbox.
+    if (canReceive(account.email!)) given.said = sentences.confirm_later;
   }
   const newDevice = !core.limits.isKnown(row.device_id, account.id);
   const made = core.sessions.start({
@@ -305,8 +306,12 @@ function sendCode(core: Core, caller: Caller, u: Under, email: string, purpose: 
   });
 }
 
+/** The answer for an address no mail can go to. */
+export const noMailbox = (): Answer => no("invalid", sayShape, { field: "email" });
+
 /** Null when a mail may go now, or what to answer. */
 export function mayMail(core: Core, caller: Caller, email: string): Answer | null {
+  if (!canReceive(email)) return noMailbox();
   const account = accounts.byEmail(core.db, email);
   const slow = core.limits.mail(email, from(core, caller, account?.id), account?.confirmedAt !== null);
   if (slow) return limited(slow, "email");
@@ -334,7 +339,7 @@ export async function requestCode(
     if (!u || (u.row.intent === "prove" && caller.session?.id !== u.row.session_id)) return refusal("link_over");
     email = emailOf(core, u.row);
   }
-  if (!email?.trim()) return refusal("invalid", "email");
+  if (!email?.trim()) return no("invalid", sentences.email_missing, { field: "email" });
   if (tooLong(email)) return no("invalid", sentences.email_long, { field: "email" });
   const slow = mayMail(core, caller, email);
   if (slow) return slow;
@@ -427,7 +432,8 @@ export async function password(
     if (!u || !(proving || u.row.ask === "earlier_way")) return refusal("link_over");
     email = emailOf(core, u.row);
   }
-  if (!email?.trim()) return refusal("invalid", "email");
+  if (!email?.trim()) return no("invalid", sentences.email_missing, { field: "email" });
+  if (!body.password) return no("invalid", sentences.password_missing, { field: "password" });
   if (!passwords.fits(body.password)) return no("invalid", sentences.password_long, { field: "password" });
   const account = accounts.byEmail(core.db, email);
   const taken = core.limits.take("password", email, from(core, caller, account?.id));
@@ -459,13 +465,14 @@ export async function signUp(
   core: Core, caller: Caller, body: { email: string; password?: string; name?: string; accept?: string[]; source?: accounts.Source },
 ): Promise<Answer> {
   if (tooLong(body.email)) return no("invalid", sentences.email_long, { field: "email" });
+  if (!body.email.trim()) return no("invalid", sentences.email_missing, { field: "email" });
   if (!(await signUpOpen(core, body.email))) return refusal("closed_signup");
   if (body.password === undefined || body.password === "") {
+    if (!canReceive(body.email)) return noMailbox();
     const doubts = warnings(body.email, undefined, body.accept);
     if (doubts.length) return { ask: "accept", warnings: doubts };
     return requestCode(core, caller, { email: body.email, purpose: "sign-up", source: body.source });
   }
-  if (!body.email.trim()) return refusal("invalid", "email");
   if (!passwords.fits(body.password)) return no("invalid", sentences.password_long, { field: "password" });
   if (body.name !== undefined && [...body.name].length > 64) return no("invalid", sentences.name_long, { field: "name" });
   const found = warnings(body.email, body.password, body.accept);
@@ -554,7 +561,8 @@ export async function newPassword(
   if (body.skip) {
     if (before.row.intent === "reset") return refusal("invalid", "password");
   } else {
-    if (!body.password || !passwords.fits(body.password)) return no("invalid", sentences.password_long, { field: "password" });
+    if (!body.password) return no("invalid", sentences.new_password_missing, { field: "password" });
+    if (!passwords.fits(body.password)) return no("invalid", sentences.password_long, { field: "password" });
     const found = warnings(undefined, body.password, body.accept);
     if (found.length) return { ask: "accept", warnings: found, signIn: body.signIn };
     hashed = await passwords.hash(body.password, asker(caller, before.row.account_id!));
@@ -613,7 +621,7 @@ export async function secondStep(core: Core, caller: Caller, body: { signIn: str
 /** The way back with the app alone: the address and one code. */
 export async function authenticatorSignIn(core: Core, caller: Caller, body: { email: string; code: string }): Promise<Answer> {
   const email = body.email.trim();
-  if (!email) return refusal("invalid", "email");
+  if (!email) return no("invalid", sentences.email_missing, { field: "email" });
   if (tooLong(email)) return no("invalid", sentences.email_long, { field: "email" });
   const account = accounts.byEmail(core.db, email);
   const taken = core.limits.take("app-only", email, from(core, caller, account?.id));
@@ -747,7 +755,8 @@ export async function confirmCode(core: Core, caller: Caller, body: { code: stri
 export async function changePassword(core: Core, caller: Caller, body: { password: string; accept?: string[] }): Promise<Answer> {
   const s = caller.session!;
   if (!fresh(core, s)) return { ask: "fresh_proof" };
-  if (!body.password || !passwords.fits(body.password)) return no("invalid", sentences.password_long, { field: "password" });
+  if (!body.password) return no("invalid", sentences.new_password_missing, { field: "password" });
+  if (!passwords.fits(body.password)) return no("invalid", sentences.password_long, { field: "password" });
   const found = warnings(undefined, body.password, body.accept);
   if (found.length) return { ask: "accept", warnings: found };
   const hashed = await passwords.hash(body.password, asker(caller, s.account));

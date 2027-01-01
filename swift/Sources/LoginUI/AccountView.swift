@@ -103,6 +103,7 @@ public struct AccountView: View {
     @Environment(\.openURL) private var openURL
     private let sheets = Authorization()
     private let browser = BrowserRound()
+    @State private var hints = Hints()
     /// The providers this app may offer to connect.
     @State private var offered: [String] = []
 
@@ -122,7 +123,8 @@ public struct AccountView: View {
             proofPassword = ""
             proofCode = ""
             confirmCode = ""
-            if !model.holdsPassword { password = "" }
+            // While a fresh proof is asked for, the change it waits for still has this password to be warned about.
+            if !model.holdsPassword && model.proof == nil { password = "" }
         }
     }
 
@@ -151,14 +153,21 @@ public struct AccountView: View {
         } message: {
             Text(AccountModel.closeSays)
         }
+        .onChange(of: password) { model.edited("password", password) }
+        .onChange(of: email) { model.edited("email", email) }
+        .onChange(of: code) { model.edited("code", code) }
+        .onChange(of: confirmCode) { model.edited("code", confirmCode) }
+        .onChange(of: proofPassword) { model.edited("password", proofPassword) }
+        .onChange(of: proofCode) { model.edited("code", proofCode) }
         .refreshable { await model.load() }
         .task {
             await model.load()
             name = model.account?.name ?? ""
             guard case .done(let done) = await model.session.client.call("/api/ways") else { return }
+            hints = Hints(done["hints"])
             let ids = done["ways"].list.compactMap { $0["id"].text }
             // In an app from Apple's store Google and Facebook never stand without Apple (rule 4.8).
-            offered = ids.filter { $0 == "apple" || (ids.contains("apple") && ($0 == "google" || $0 == "facebook")) }
+            offered = shownIds(ids, hidden: options.hidden).filter { $0 == "apple" || (ids.contains("apple") && ($0 == "google" || $0 == "facebook")) }
         }
     }
 
@@ -255,7 +264,7 @@ public struct AccountView: View {
             Text(area.rawValue).font(.title3.bold()).accessibilityAddTraits(.isHeader)
             if let said = model.said ?? signedOut { Text(said) }
             // What stands at its own field is not said twice.
-            if let refusal = model.refusal, model.codeSays == nil, model.sendSays == nil { Note(text: refusal.say) }
+            if let refusal = model.refusal, model.codeSays == nil, model.sendSays == nil, !atField(refusal, area) { Note(text: refusal.say) }
             switch area {
             case .profile: profileParts(a)
             case .ways: wayParts(a)
@@ -265,23 +274,32 @@ public struct AccountView: View {
         }
     }
 
+    /// The new password and the setup's code say their own refusal.
+    private func atField(_ refusal: Answer.Refusal, _ area: Area) -> Bool {
+        area == .ways && (refusal.field == "password" || (refusal.field == "code" && model.authenticator != nil))
+    }
+
     @ViewBuilder private var proofSection: some View {
+        // A hidden way is left out, unless nothing else could prove it: nobody is locked out of their own account.
+        let all = model.proof?.ways ?? []
+        let left = shownIds(all, hidden: options.hidden)
+        let ways = left.isEmpty ? all : left
         Part("Confirm it’s you", first: true) {
             if let refusal = model.refusal, refusal.field == nil { Note(text: refusal.say) }
             if model.proofAsks == "second_step" {
                 CodeField(label: "Code from your authenticator app", text: $proofCode, note: model.refusal?.field == "code" ? model.refusal?.say : nil)
                 Primary(title: "Confirm") { send { _ = await model.prove("/api/sign-in/second-step", .object(["code": .string(proofCode)])) } }
             } else {
-                if model.proof?.ways.contains("password") == true {
+                if ways.contains("password") {
                     PasswordField(label: "Password", text: $proofPassword, note: model.refusal?.field == "password" ? model.refusal?.say : nil)
                     Primary(title: "Confirm") { send { _ = await model.prove("/api/sign-in/password", .object(["password": .string(proofPassword)])) } }
                 }
-                if model.proof?.ways.contains("mail") == true {
+                if ways.contains("mail") {
                     Secondary(title: "Email me a code") { act { _ = await model.prove("/api/sign-in/code", .object([:])) } }
                     CodeField(text: $proofCode, note: model.refusal?.field == "code" ? model.refusal?.say : nil)
                     Primary(title: "Continue") { send { _ = await model.prove("/api/code", .object(["code": .string(proofCode)])) } }
                 }
-                if model.proof?.ways.contains("passkey") == true {
+                if ways.contains("passkey") {
                     Secondary(title: "Use a passkey") {
                         act {
                             guard case .done(let done) = await model.prove("/api/passkey/options", .object([:])),
@@ -290,11 +308,11 @@ public struct AccountView: View {
                         }
                     }
                 }
-                ForEach((model.proof?.ways ?? []).filter { ["google", "apple", "facebook"].contains($0) }, id: \.self) { provider in
+                ForEach(ways.filter { ["google", "apple", "facebook"].contains($0) }, id: \.self) { provider in
                     Secondary(title: "Continue with \(provider.capitalized)") { act { await prove(with: provider) } }
                 }
             }
-            Secondary(title: "Back to account") { model.cancelProof() }
+            Secondary(title: "Back to account") { password = ""; model.cancelProof() }
         }
     }
 
@@ -305,7 +323,7 @@ public struct AccountView: View {
         }
         Part("Email") {
             Text(a.email ?? a.emailUnconfirmed ?? "No email address.")
-            EmailField(text: $email, hints: Hints(), note: model.warnings.first { $0.field == "email" }?.say)
+            EmailField(text: $email, hints: hints, note: model.warnings.first { $0.field == "email" }?.say)
             Secondary(title: a.email == nil && a.emailUnconfirmed == nil ? "Add an email" : "Change email") {
                 act { await model.changeEmail(email, accept: model.warnings.isEmpty ? [] : ["doubtful_email"]) }
             }
@@ -317,20 +335,29 @@ public struct AccountView: View {
     }
 
     @ViewBuilder private func wayParts(_ a: AccountInfo) -> some View {
-        Part("Password", first: true) {
-            PasswordField(label: a.hasPassword ? "New password" : "Password", text: $password, new: true, note: model.warnings.first { $0.field == "password" }?.say)
-            Secondary(title: !model.warnings.isEmpty ? "Continue anyway" : a.hasPassword ? "Change password" : "Set password") {
-                send { await model.setPassword(password, accept: model.warnings.isEmpty ? [] : ["short_password", "common_password"]) }
+        let passwords = !options.hidden.contains("password")
+        if passwords {
+            Part("Password", first: true) {
+                PasswordField(label: a.hasPassword ? "New password" : "Password", text: $password, new: true, hints: hints,
+                              note: model.warnings.first { $0.field == "password" }?.say ?? (model.refusal?.field == "password" ? model.refusal?.say : nil))
+                Secondary(title: !model.warnings.isEmpty ? "Continue anyway" : a.hasPassword ? "Change password" : "Set password") {
+                    send { await model.setPassword(password, accept: model.warnings.isEmpty ? [] : ["short_password", "common_password"]) }
+                }
             }
         }
-        Part("Passkeys") {
-            ForEach(a.passkeys) { key in
-                Row(key.label) { RowButton("Remove") { act { await model.removePasskey(key.id) } } }
-            }
-            Secondary(title: "Add a passkey") {
-                act {
-                    guard let options = await model.passkeyOptions(), let made = await sheets.newPasskey(options) else { return }
-                    await model.addPasskey(made, label: a.email ?? "Passkey")
+        // A hidden way takes nothing new; what the account already has can still be removed.
+        if !options.hidden.contains("passkey") || !a.passkeys.isEmpty {
+            Part("Passkeys", first: !passwords) {
+                ForEach(a.passkeys) { key in
+                    Row(key.label) { RowButton("Remove") { act { await model.removePasskey(key.id) } } }
+                }
+                if !options.hidden.contains("passkey") {
+                    Secondary(title: "Add a passkey") {
+                        act {
+                            guard let options = await model.passkeyOptions(), let made = await sheets.newPasskey(options) else { return }
+                            await model.addPasskey(made, label: a.email ?? "Passkey")
+                        }
+                    }
                 }
             }
         }
@@ -383,8 +410,9 @@ public struct AccountView: View {
                 }
                 Text(setup.secret).font(.body.monospaced()).textSelection(.enabled)
                 Secondary(title: "Open in authenticator app") { if let url = URL(string: setup.uri) { openURL(url) } }
-                CodeField(label: "Code from the app", text: $code)
+                CodeField(label: "Code from the app", text: $code, note: model.refusal?.field == "code" ? model.refusal?.say : nil)
                 Secondary(title: "Turn on") { send { await model.confirmAuthenticator(code) } }
+                Secondary(title: "Cancel") { code = ""; model.cancelAuthenticator() }
             } else if a.authenticatorOn {
                 Text(a.secondStep ? "On. A sign-in with your password also asks for its code." : "On. It gets you back in if you lose the other ways.")
                 Secondary(title: a.secondStep ? "Turn the second step off" : "Turn the second step on") { act { await model.secondStep(!a.secondStep) } }

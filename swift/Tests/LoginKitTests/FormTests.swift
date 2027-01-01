@@ -642,4 +642,76 @@ private let wrong: JSON = ["no": "wrong", "say": "That code is not right.", "fie
         #expect(model.account?.changedSays?.contains("nothing was done") == true)
         #expect(model.account?.secureSays.contains("nothing was done") == false)
     }
+
+    @Test func aHiddenWayIsGoneAndNeverThePickedOne() async {
+        let login = Played(), flow = SignInFlow(session(login, MemoryStore()))
+        login.on("/api/ways", ["done": ["ways": .array([["id": "password"], ["id": "mail"], ["id": "passkey"], ["id": "google"], ["id": "apple"]])]])
+        flow.hidden = ["password", "passkey", "apple"]
+        await flow.open(.signIn)
+        // Google never stands without Apple, also where the app is the one hiding Apple.
+        #expect(flow.shownWays.map(\.id) == ["mail"])
+        #expect(flow.offeredWays.map(\.id) == ["mail"])
+        #expect(flow.way == .mail && flow.showsFields && !flow.noWayIn)
+        flow.hidden = ["password", "mail"]
+        #expect(!flow.showsFields && flow.shownWays.map(\.id) == ["passkey", "google", "apple"])
+        flow.hidden = ["password", "mail", "passkey", "apple"]
+        #expect(flow.noWayIn)
+    }
+
+    @Test func aWarningGoesOnceItsFieldIsFixed() async {
+        let login = Played(), flow = SignInFlow(session(login, MemoryStore()))
+        login.on("/api/sign-up", ["ask": "accept", "warnings": .array([["id": "doubtful_email", "field": "email", "say": "Is this an email address?"],
+                                                                     ["id": "short_password", "field": "password", "say": "Short."]])])
+        await flow.open(.signUp)
+        await flow.submit(email: "rita@company", password: "abcdef")
+        // What the screen does itself is no fix: the field sent, or emptied.
+        flow.edited("email", "rita@company")
+        flow.edited("password", "")
+        #expect(flow.warnings.count == 2)
+        flow.edited("email", "rita@company.example")
+        #expect(flow.warnings.map(\.field) == ["password"])
+        await flow.continueAnyway(email: "rita@company.example", password: "abcdef")
+        #expect(login.calls("/api/sign-up").last?.body["accept"] == .array(["short_password"]))
+        flow.edited("password", "abcdefgh")
+        #expect(flow.warnings.map(\.field) == ["email"])
+        await flow.submit(email: "rita@company.example", password: "abcdefgh")
+        #expect(login.calls("/api/sign-up").last?.body["accept"] == .null)
+    }
+
+    @Test func anotherWayDoesNotKeepWhatWasSaidOfTheLast() async {
+        let login = Played(), flow = SignInFlow(session(login, MemoryStore()))
+        login.on("/api/sign-in/password", ["no": "invalid", "field": "email", "say": "Enter your email address."])
+        await flow.open(.signIn)
+        await flow.submit(email: "", password: "")
+        #expect(flow.refusal?.say == "Enter your email address.")
+        flow.pick(.mail)
+        #expect(flow.refusal == nil)
+    }
+
+    @Test func settingTheAuthenticatorUpAgainCanBeCancelled() async {
+        let login = Played()
+        let session = session(login, MemoryStore())
+        await session.adopt(signedIn()["done"]["session"])
+        login.on("/api/account/authenticator/start", ["done": ["secret": "ABCD", "uri": "otpauth://totp/x", "qr": "<svg/>"]])
+        let model = AccountModel(session)
+        await model.startAuthenticator()
+        #expect(model.authenticator != nil)
+        model.cancelAuthenticator()
+        #expect(model.authenticator == nil)
+        #expect(login.calls("/api/account/authenticator/remove").isEmpty)
+    }
+
+    @Test func aWarnedNewPasswordInTheAccountIsJudgedAgainOnceChanged() async {
+        let login = Played()
+        let session = session(login, MemoryStore())
+        await session.adopt(signedIn()["done"]["session"])
+        login.on("/api/account/password", ["ask": "accept", "warnings": .array([["id": "short_password", "field": "password", "say": "Short."]])])
+        let model = AccountModel(session)
+        await model.setPassword("abc")
+        model.edited("password", "abc")
+        #expect(model.holdsPassword)
+        model.edited("password", "abcd")
+        #expect(!model.holdsPassword)
+        #expect(Hints().password("abc") == nil)
+    }
 }

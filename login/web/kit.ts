@@ -2,7 +2,7 @@
 import type { Server } from "bun";
 import { createHash, timingSafeEqual, randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { hints, warnings, type Warning } from "../hints";
+import { canReceive, hints, warnings, type Warning } from "../hints";
 import type { Answer } from "../say";
 import { sentences } from "../say";
 import { readBody } from "../front";
@@ -516,7 +516,7 @@ export function webPages(port: Port) {
       const email = (val("use") || val("email")).trim();
       if (val("use") || !email) return html(view.forgot(look, { token: formToken, email, error: email ? undefined : "Enter your email address." }), email ? 200 : 422);
       // This call has no warnings of its own.
-      const doubts = warnings(email, undefined).filter((w) => !(val("accept").includes(w.id) && val("warned") === email));
+      const doubts = !canReceive(email) ? [] : warnings(email, undefined).filter((w) => !(val("accept").includes(w.id) && val("warned") === email));
       if (doubts.length) return html(view.forgot(look, { token: formToken, email, warnings: doubts }));
       const answer = await call("/api/sign-in/code", { email, purpose: "reset" });
       const to = await lead(answer, { email, purpose: "reset" });

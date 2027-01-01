@@ -139,3 +139,41 @@ test("each page and form of the login has its own row in the log (R-LOG-1)", asy
   const rows = new Database(join(h.dir, "data", "log.db")).query("SELECT name, result FROM rows WHERE name LIKE 'page %'").all();
   expect(rows).toEqual([{ name: "page /sign-in", result: "200" }, { name: "page /sign-up", result: "200" }, { name: "page /forgot", result: "200" }]);
 });
+
+describe("the tryout of 1.6.0", () => {
+  test("empty fields are each told what is missing, never that something went wrong (R-IN-4)", async () => {
+    const h = await login();
+    const said = async (path: string, body: object) => {
+      const answer = await h.call(path, body);
+      return [answer.field, answer.say];
+    };
+    const email = ["email", "Enter your email address."];
+    expect(await said("/api/sign-in/password", { email: " ", password: "" })).toEqual(email);
+    expect(await said("/api/sign-in/password", { email: "rita@company.com", password: "" })).toEqual(["password", "Enter your password."]);
+    expect(await said("/api/sign-in/code", { email: "" })).toEqual(email);
+    expect(await said("/api/sign-up", { email: "" })).toEqual(email);
+    expect(await said("/api/sign-up", { email: "", password: "a passphrase here" })).toEqual(email);
+    expect(await said("/api/authenticator/sign-in", { email: "", code: "" })).toEqual(email);
+  });
+
+  test("no mail is said to have gone to what cannot receive one (R-IN-4)", async () => {
+    const h = await login();
+    for (const address of ["not-an-address", "rita@", "@company.com", "rita @company.com", "rita@company..com"])
+      for (const [path, body] of [["/api/sign-in/code", {}], ["/api/sign-in/code", { purpose: "reset" }], ["/api/sign-up", {}]] as const)
+        expect(await h.call(path, { email: address, ...body })).toMatchObject({ no: "invalid", field: "email", say: "Is this an email address?" });
+    // A doubtful address that mail can go to is warned about, and accepted.
+    expect((await h.call("/api/sign-up", { email: "rita@localhost" })).ask).toBe("accept");
+    expect((await h.call("/api/sign-up", { email: "rita@localhost", accept: ["doubtful_email"] })).ask).toBe("code");
+    // With a password the account is the user's to make, but nothing is mailed or promised.
+    const before = h.mails.length;
+    const made = await h.call("/api/sign-up", { email: "not-an-address", password: "a passphrase here", accept: ["doubtful_email"] }, { device: "other" });
+    expect(made.done.session).toMatchObject({ email_unconfirmed: "not-an-address" });
+    expect(made.done.session.offer).toBeUndefined();
+    expect(made.done.session.said).toBeUndefined();
+    const token = made.done.session.access;
+    expect(await h.call("/api/account/confirm", {}, { device: "other", token })).toMatchObject({ no: "invalid", field: "email" });
+    expect(await h.call("/api/account/email", { email: "still-none", accept: ["doubtful_email"] }, { device: "other", token })).toMatchObject({ no: "invalid", field: "email" });
+    await h.login.handle(new Request("https://login.company.com/nothing"));
+    expect(h.mails.slice(before)).toHaveLength(0);
+  });
+});

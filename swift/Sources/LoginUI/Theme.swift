@@ -14,8 +14,12 @@ public struct LoginOptions: Sendable {
     public var oneLine: Bool
     /// The app's own address for a provider's answer, registered in the login's settings, such as "company-example://login".
     public var returnURL: URL?
+    /// Ways this app does not offer: "password", "mail" (the emailed link and code), "passkey", "google", "apple",
+    /// "facebook". Hiding "apple" hides Google and Facebook too.
+    public var hidden: Set<String>
 
-    public init(tint: Color? = nil, cornerRadius: CGFloat = 30, oneLine: Bool = false, returnURL: URL? = nil) {
+    public init(tint: Color? = nil, cornerRadius: CGFloat = 30, oneLine: Bool = false, returnURL: URL? = nil, hidden: Set<String> = []) {
+        self.hidden = hidden
         self.tint = tint ?? Look.accent
         self.fill = tint.map { [$0, $0] } ?? [Look.fill, Look.fillDeep]
         self.cornerRadius = cornerRadius
