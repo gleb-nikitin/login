@@ -381,7 +381,7 @@ ${sendAgain(o, n?.at === "resend" ? (placed = true, n) : undefined)}</div>`;
     .map((p) => form(o, "/account/provider", `${as}${hidden("connect", p)}<button class="button">Connect ${titles[p]}</button>`) + said(`provider:${p}`)).join("");
   const bodies: Record<Section, () => string> = {
     profile: () => `<section class="stack" aria-label="Name">${form(o, "/account/name", `${as}${field({ name: "name", label: "Name", value: a.name ?? "", autocomplete: "name", focus: !!o.nameError, maxlength: 64, note: esc(o.nameError ?? ""), invalid: !!o.nameError, saved: a.name ?? "" })}${save("name", "Save name", "Name saved")}`)}</section>
-<section class="stack" aria-label="Email">${form(o, "/account/email", `${as}${o.emailWarning ? hidden("warned", o.typed ?? "") : ""}${emailField(o.typed ?? email, { autocomplete: "email", saved: email, focus: !!o.emailError || !!o.emailWarning, invalid: !!o.emailError, note: o.emailWarning ? emailNote(o.emailWarning) : esc(o.emailError ?? "") })}${!a.email && a.email_unconfirmed ? '<p class="quiet">Not confirmed yet.</p>' : ""}
+<section class="stack" aria-label="Email">${form(o, "/account/email", `${as}${o.emailWarning ? hidden("warned", o.typed ?? "") : ""}${emailField(o.typed ?? email, { autocomplete: "email", saved: email, focus: !!o.emailError || !!o.emailWarning, invalid: !!o.emailError, note: o.emailWarning ? emailNote(o.emailWarning) : esc(o.emailError ?? "") })}
 ${o.emailWarning
     ? `<button class="button kept" name="accept" value="${esc(o.emailWarning.id)}" data-kept="${esc(o.typed ?? "")}"><span class="anyway">Continue anyway</span><span class="usual">Save email</span></button>`
     : save("email", "Save email", "Email saved")}`)}

@@ -328,7 +328,6 @@ public struct AccountView: View {
         Part("Email") {
             EmailField(text: $email, hints: hints, note: model.warnings.first { $0.field == "email" }?.say
                        ?? (model.refusal?.field == "email" ? model.refusal?.say : nil), leave: saves)
-            if a.email == nil && a.emailUnconfirmed != nil { Text("Not confirmed yet.").font(.footnote).foregroundStyle(Look.soft) }
             Secondary(title: !model.warnings.isEmpty ? "Continue anyway" : sameEmail && !savedEmail.isEmpty ? "Email saved" : "Save email",
                       resting: sameEmail, rests: true, outcome: { model.carried && model.awaiting != .newEmail ? "Email saved" : nil }) {
                 saves += 1

@@ -446,7 +446,9 @@ describe("after a sign-up", () => {
   test("an unconfirmed account says what that means; the code field has no length limit (R-NEW-1, R-MAIL-5)", async () => {
     const w = await world(), b = browser(w.sites);
     await w.signUp(b);
-    expect((await b.send(`${HOST}/account`)).text).toContain("Until you do, whoever owns that mailbox can take this account.");
+    const account = (await b.send(`${HOST}/account`)).text;
+    expect(account).toContain("Until you do, whoever owns that mailbox can take this account.");
+    expect(account).not.toContain("Not confirmed");
     expect((await b.send(`${HOST}/check-mail`)).text).not.toContain("maxlength");
   });
 
