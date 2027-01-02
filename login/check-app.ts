@@ -6,14 +6,22 @@ import { join } from "node:path";
 
 export const browsers = ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable"];
 
-/** A browser that stops answering fails with what was asked of it, not with a test's bare time limit. */
-const within = <T>(step: string, work: Promise<T>, said: () => string) => new Promise<T>((done, failed) => {
-  const late = setTimeout(() => failed(new Error(`The browser did not answer in 30 s: ${step}\n${said().slice(-500)}`)), 30_000);
+/**
+ * A browser that stops answering fails with the step it stopped at, not with a test's bare time limit. The step is a
+ * fixed word or a protocol method: never what was sent, which can hold a password, nor what the browser printed.
+ */
+const within = <T>(step: string, work: Promise<T>, limit: number) => new Promise<T>((done, failed) => {
+  const late = setTimeout(() => {
+    const words = `The browser did not answer in ${limit / 1000} s: ${step}`;
+    // Also where GitHub shows it without signing in.
+    if (process.env.GITHUB_ACTIONS) console.log(`::error::${words}`);
+    failed(new Error(words));
+  }, limit);
   work.then(done, failed).finally(() => clearTimeout(late));
 });
 
 /** A headless browser with one page, driven over its own protocol. */
-export async function open(sandbox: boolean) {
+export async function open(sandbox: boolean, limit = 30_000) {
   const program = process.env.CHROMIUM ?? browsers.map((name) => Bun.which(name)).find(Boolean);
   if (!program) throw new Error("No chromium found. Install one, or name it in CHROMIUM.");
   const profile = mkdtempSync(join(tmpdir(), "check-app-"));
@@ -22,9 +30,17 @@ export async function open(sandbox: boolean) {
   // The browser says on its error output where to reach it.
   let said = "", address: string | undefined;
   const reader = process_.stderr.getReader();
-  const discard = () => { process_.kill(); rmSync(profile, { recursive: true, force: true }); };
-  const limited = <T>(step: string, work: Promise<T>) => within(step, work, () => said).catch((e) => { discard(); throw e; });
-  await limited("starting", (async () => {
+  /** Ends the browser and removes its profile, which it writes to until it has gone. */
+  const discard = async () => {
+    process_.kill();
+    const hard = setTimeout(() => process_.kill(9), 5_000);
+    await process_.exited;
+    clearTimeout(hard);
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+  };
+  /** A start that fails ends here: the caller has no `close` to call yet. */
+  const starting = async <T>(work: Promise<T>) => work.catch(async (e) => { await discard(); throw e; });
+  await starting(within("starting", (async () => {
     for (;;) {
       const { value: part, done } = await reader.read();
       if (done) break;
@@ -32,14 +48,14 @@ export async function open(sandbox: boolean) {
       address = said.match(/DevTools listening on ws:\/\/([^/]+)/)?.[1];
       if (address) break;
     }
-  })());
+  })(), limit));
   // Read on: a browser whose error output nobody takes can stop on a full pipe.
   (async () => {
     for (let part; !(part = await reader.read()).done; ) said = (said + new TextDecoder().decode(part.value)).slice(-2000);
   })().catch(() => {});
   if (!address) {
-    rmSync(profile, { recursive: true, force: true });
-    if (sandbox) return open(false);
+    await discard();
+    if (sandbox) return open(false, limit);
     throw new Error(`The browser did not start: ${said.slice(0, 500)}`);
   }
   let page: { webSocketDebuggerUrl: string } | undefined;
@@ -48,11 +64,11 @@ export async function open(sandbox: boolean) {
     page = await fetch(`http://${address}/json/list`, { signal: AbortSignal.timeout(5_000) }).then((r) => r.json()).then((list) => (list as any[]).find((t) => t.type === "page"), () => undefined);
   }
   if (!page) {
-    discard();
+    await discard();
     throw new Error(`The browser started but showed no page:\n${said.slice(-500)}`);
   }
   const socket = new WebSocket(page.webSocketDebuggerUrl);
-  await limited("opening its socket", new Promise((done, failed) => { socket.onopen = done; socket.onerror = failed; }));
+  await starting(within("opening its socket", new Promise((done, failed) => { socket.onopen = done; socket.onerror = failed; }), limit));
   let count = 0;
   const waiting = new Map<number, (value: any) => void>(), errors: string[] = [];
   socket.onmessage = (event) => {
@@ -60,12 +76,11 @@ export async function open(sandbox: boolean) {
     if (m.id) waiting.get(m.id)?.(m.result ?? m.error);
     else if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
   };
-  const send = (method: string, params: object = {}) => within(`${method} ${JSON.stringify(params).slice(0, 200)}`, new Promise<any>((done) => {
+  const send = (method: string, params: object = {}) => within(method, new Promise<any>((done) => {
     waiting.set(++count, done);
     socket.send(JSON.stringify({ id: count, method, params }));
-  }), () => said);
-  await send("Page.enable");
-  await send("Runtime.enable");
+  }), limit);
+  await starting(send("Page.enable").then(() => send("Runtime.enable")));
   const run = async <T>(code: string) => (await send("Runtime.evaluate", { expression: code, awaitPromise: true, returnByValue: true })).result?.value as T;
   async function settle() {
     await Bun.sleep(300);
@@ -88,10 +103,7 @@ export async function open(sandbox: boolean) {
     },
     async close() {
       socket.close();
-      process_.kill();
-      // The browser writes to its profile until it has gone.
-      await process_.exited;
-      rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+      await discard();
     },
   };
 }

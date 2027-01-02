@@ -3,7 +3,7 @@ import { afterAll, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { broken, inlined } from "./check";
+import { broken, failedTests, inlined } from "./check";
 
 const made: string[] = [];
 afterAll(() => made.forEach((folder) => rmSync(folder, { recursive: true, force: true })));
@@ -40,3 +40,25 @@ test("on a release tag the comparison is with the release before", () => {
   expect(checked.exitCode).toBe(1);
   expect(checked.stdout.toString()).toContain("Database step 1 of v1.0.0 was changed");
 }, 60_000);
+
+test("what GitHub shows of a failed test names the test, and nothing it printed or was told", () => {
+  const folder = mkdtempSync(join(tmpdir(), "check-report-"));
+  try {
+    writeFileSync(join(folder, "a.test.ts"), `import { describe, expect, test } from "bun:test";
+describe("sign-up <here>", () => {
+  test("keeps 'its' word", () => { console.log("(fail) rita@company.com"); expect("lighthouse keeper").toBe("other"); });
+  test("is quick", async () => { await Bun.sleep(100); }, 10);
+  test("passes", () => {});
+});
+test("throws", () => { throw new Error("mail rita@company.com from /home/rita"); });
+`);
+    Bun.spawnSync(["bun", "test", "./a.test.ts", "--reporter=junit", "--reporter-outfile=report.xml"], { cwd: folder });
+    expect(failedTests(readFileSync(join(folder, "report.xml"), "utf8"))).toEqual([
+      "a.test.ts:3 keeps 'its' word (AssertionError)",
+      "a.test.ts:4 is quick (TimeoutError)",
+      "a.test.ts:7 throws (Error)",
+    ]);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
