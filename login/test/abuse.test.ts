@@ -469,7 +469,7 @@ describe("a sign-up's mail and an unconfirmed account's notices are counted (R-L
     for (let i = 0; i < 10; i++) expect((await signUp(h, `m${i}@elsewhere.org`)).done).toBeDefined();
     expect(await sent(h)).toBe(3);
     expect((await h.call("/api/sign-in/code", { email: "rita@company.com" }, net("198.51.100.2"))).ask).toBe("code");
-  });
+  }, 20_000); // ten password hashings: about 5 s, which is the runner's own default
 
   test("the company's last mail is promised once, whether or not it has left yet", async () => {
     for (const leaves of [true, false]) {
