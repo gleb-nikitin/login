@@ -43,6 +43,12 @@ describe("settings", () => {
     expect(refused({ apps: [web, web] })).toThrow("twice");
   });
 
+  test("all users is true or false, never a word that reads as one", () => {
+    for (const allUsers of ["false", "true", 1, 0, null])
+      expect(refused({ apps: [{ ...web, allUsers } as unknown as App] })).toThrow("apps.notes.allUsers");
+    for (const allUsers of [true, false, undefined]) expect(refused({ apps: [{ ...web, allUsers } as App] })).not.toThrow();
+  });
+
   test("a limit that is unknown or not a whole number above zero is refused", () => {
     expect(refused({ limits: { codeTries: 0 } })).toThrow("limits.codeTries");
     expect(refused({ limits: { mailLife: { reset: 1.5 } } })).toThrow("limits.mailLife.reset");

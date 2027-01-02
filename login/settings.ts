@@ -216,6 +216,9 @@ export function check(settings: Settings, hooks: Hooks): Checked {
     names.add(app.name);
     if (app.title !== undefined && (typeof app.title !== "string" || !app.title.trim() || app.title.length > 40 || /\p{C}/u.test(app.title)))
       throw new Wrong(`${at}.title`, "must be 1 to 40 characters on one line");
+    // Text such as "false" must not open every user to a server (R-APP-5).
+    const all = (app as { allUsers?: unknown }).allUsers;
+    if (all !== undefined && typeof all !== "boolean") throw new Wrong(`${at}.allUsers`, "must be true or false, without quotes");
     if (app.kind === "host" || app.kind === "web") {
       webAddress(`${at}.address`, app.address);
       // Return addresses of a web app are pages of a web app; an installed app may also use a scheme of its own.

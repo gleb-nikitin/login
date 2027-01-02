@@ -333,7 +333,8 @@ where the user signs in to that account and it is confirmed; no code has to be t
 `x-app`, `x-app-key` and `{ user }`. Every session of the account ends, in every app, also ones your server never saw, and
 your changes carry `user_ended`. It is refused for a user who never signed in to your app, unless your entry in `apps` has
 `allUsers: true` (a web app, or a host with its own key): then it reaches every user of the login, also one imported who has
-signed in only on a phone. A user id nobody has, or of a deleted account, is always refused.
+signed in only on a phone. The same setting gives that server every user's name, email address, account status and
+change events, so set it only for a server that may see them all; it is `true` or `false`, without quotes. A user id nobody has, or of a deleted account, is always refused.
 
 **Tags.** UTM tags on the sign-up address are saved with the account. To keep the tags of a landing page until a later sign-up,
 call `rememberSource(req)` (from `./login`) on it and set the cookie it returns. Nothing is stored for a visitor otherwise.

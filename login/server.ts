@@ -47,7 +47,7 @@ const userOf = (a: accounts.Account) => ({
 });
 
 /** Whether the settings let this server reach every user of the login, not only those who signed in to its app (R-APP-5). */
-const allUsers = ({ app }: Caller) => (app.kind === "web" || app.kind === "host") && !!app.allUsers;
+const allUsers = ({ app }: Caller) => (app.kind === "web" || app.kind === "host") && app.allUsers === true;
 
 /** Everything after a number, for the users this app may be told of (R-APP-5). */
 export function changesFor(core: Core, caller: Caller, body: { after?: string; used?: string[] }): Answer {

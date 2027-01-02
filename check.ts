@@ -223,6 +223,8 @@ async function faults(): Promise<string[]> {
 const text = (release: object) => JSON.stringify(release, null, 1) + "\n";
 
 if (import.meta.main) {
+  // Bun in a child that sees this writes `::error` lines of its own, with a failure's values and paths.
+  delete process.env.GITHUB_ACTIONS;
   const [command, version, ...more] = process.argv.slice(2);
   if (command === "release") {
     const usage = 'bun check.ts release <version such as 1.0.1> [--security "<range such as < 1.0.1>" [--do "<what to do>"]]';
