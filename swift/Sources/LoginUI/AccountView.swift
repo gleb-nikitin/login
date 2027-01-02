@@ -169,18 +169,21 @@ public struct AccountView: View {
         .onChange(of: proofPassword) { model.edited("password", proofPassword) }
         .onChange(of: proofCode) { model.edited("code", proofCode) }
         .refreshable { await model.load() }
-        .task {
-            await model.load()
-            name = savedName
-            email = savedEmail
-            guard case .done(let done) = await model.session.client.call("/api/ways") else { return }
-            hints = Hints(done["hints"])
-            let ids: [String] = done["ways"].list.compactMap { $0["id"].text }
-            // In an app from Apple's store Google and Facebook never stand without Apple (rule 4.8).
-            // Kept in small steps: as one expression the compiler gives up on its types.
-            let providers: Set<String> = ids.contains("apple") ? ["apple", "google", "facebook"] : ["apple"]
-            offered = shownIds(ids, hidden: options.hidden).filter { providers.contains($0) }
-        }
+        .task { await loadOnAppear() }
+    }
+
+    /// A function of its own: as a closure on the view the compiler gives up on its types.
+    private func loadOnAppear() async {
+        await model.load()
+        name = savedName
+        email = savedEmail
+        guard case .done(let done) = await model.session.client.call("/api/ways") else { return }
+        hints = Hints(done["hints"])
+        let ids: [String] = done["ways"].list.compactMap { $0["id"].text }
+        // In an app from Apple's store Google and Facebook never stand without Apple (rule 4.8).
+        // Kept in small steps: as one expression the compiler gives up on its types.
+        let providers: Set<String> = ids.contains("apple") ? ["apple", "google", "facebook"] : ["apple"]
+        offered = shownIds(ids, hidden: options.hidden).filter { providers.contains($0) }
     }
 
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
