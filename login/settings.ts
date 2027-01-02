@@ -43,7 +43,7 @@ export type Platform = "ios" | "macos" | "android" | "windows" | "linux";
  */
 export type App = { title?: string } & (
   /** The pages the host itself serves. */
-  | { name: string; kind: "host"; address: string; key?: string; returns?: string[] }
+  | { name: string; kind: "host"; address: string; key?: string; returns?: string[]; allUsers?: boolean }
   /** A web app on another server: it asks the login with its own key. */
   | { name: string; kind: "web"; address: string; key: string; returns?: string[]; allUsers?: boolean }
   /**

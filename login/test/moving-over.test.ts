@@ -303,3 +303,52 @@ test("the `words` hook replaces the sentence of the close page", async () => {
   await h.login.stop();
   h.remove();
 });
+
+describe("a server with all users ends the sessions of one who never signed in to it (R-APP-4, R-APP-5)", () => {
+  const other = "o".repeat(40);
+  const server = async (allUsers: boolean, ...more: object[]) => {
+    const h = await host({ settings: { apps: [{ name: "phone", kind: "ios" },
+      { name: "notes", kind: "host", address: "https://app.company.com", key: "k".repeat(40), allUsers },
+      { name: "web", kind: "web", address: "https://web.company.com", key: other, allUsers }] } });
+    const file = join(h.dir, "users.jsonl");
+    const rita = { id: "usr_rita", email: EMAIL, confirmed: true, password: await passwords.hash(PASSWORD, asker()) };
+    await Bun.write(file, [rita, ...more].map((line) => JSON.stringify(line) + "\n").join(""));
+    const settings = { company: "Company", contact: "help@company.com", domain: "company.com", loginHost: "login.company.com", proxy: "none",
+      folder: join(h.dir, "data"), secretFile: join(h.dir, "secret"), backupFolder: join(h.dir, "away"), apps: [{ name: "phone", kind: "ios" as const }] };
+    await command(["import", file], () => {}, async () => ({ settings: check(settings, { sendMail: async () => {} }), hooks: { sendMail: async () => {} } }));
+    const phone = await h.call("/api/sign-in/password", { email: EMAIL, password: PASSWORD });
+    const end = (user: string, app = "notes") => h.call("/api/server/sign-out", { user }, { app, key: app === "notes" ? h.key : other, client: "198.51.100.20" });
+    const refresh = () => h.call("/api/refresh", { refresh: phone.done.session.refresh });
+    return { ...h, end, refresh };
+  };
+
+  for (const app of ["notes", "web"])
+    test(`a user with only a phone session is signed out, and the server's changes say so (${app})`, async () => {
+      const h = await server(true);
+      const changes = async (after?: string) =>
+        (await h.call("/api/server/changes", { after }, { app, key: app === "notes" ? h.key : other, client: "198.51.100.20" })).done;
+      const seen = (await changes()).number;
+      expect(await h.end("usr_rita", app)).toEqual({ done: {} });
+      expect((await h.refresh()).no).toBe("signed_out");
+      expect((await changes(seen)).changes).toContainEqual(expect.objectContaining({ kind: "user_ended", user: "usr_rita" }));
+      expect((await h.end("usr_nobody", app)).no).toBe("refused");
+      await h.login.stop();
+      h.remove();
+    });
+
+  test("without all users it is refused, and the phone stays signed in", async () => {
+    const h = await server(false);
+    for (const app of ["notes", "web"]) expect((await h.end("usr_rita", app)).no).toBe("refused");
+    expect((await h.refresh()).done.session).toBeDefined();
+    await h.login.stop();
+    h.remove();
+  });
+
+  test("a deleted account's id is refused", async () => {
+    // As an import brings it: the id alone.
+    const h = await server(true, { id: "usr_gone", deleted: true });
+    expect((await h.end("usr_gone")).no).toBe("refused");
+    await h.login.stop();
+    h.remove();
+  });
+});

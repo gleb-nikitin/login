@@ -46,15 +46,17 @@ const userOf = (a: accounts.Account) => ({
   ...(a.changedHandsAt !== null ? { changed_hands: a.changedHandsAt } : {}), closed: a.closedAt !== null, blocked: a.blockedAt !== null,
 });
 
+/** Whether the settings let this server reach every user of the login, not only those who signed in to its app (R-APP-5). */
+const allUsers = ({ app }: Caller) => (app.kind === "web" || app.kind === "host") && !!app.allUsers;
+
 /** Everything after a number, for the users this app may be told of (R-APP-5). */
 export function changesFor(core: Core, caller: Caller, body: { after?: string; used?: string[] }): Answer {
-  const all = caller.app.kind === "web" && !!caller.app.allUsers;
   return core.db.tx(() => {
     const used = body.used ?? [];
     core.sessions.touch(used, caller.app.name);
     // Said by id, so that the server ends them at once, also one over by time or gone, of which no change will tell (R-APP-3).
     const ended = used.filter((id) => core.sessions.find(id)?.app !== caller.app.name);
-    return { done: { ...told(core, caller.app.name, all, body.after ?? null), ...(ended.length ? { ended } : {}) } };
+    return { done: { ...told(core, caller.app.name, allUsers(caller), body.after ?? null), ...(ended.length ? { ended } : {}) } };
   });
 }
 
@@ -126,12 +128,15 @@ export async function confirm(core: Core, caller: Caller, body: { user: string; 
 }
 
 /**
- * Everything of one user of this server's app, named by id: for an account that may be taken over, where whoever got in
- * holds a sign-in this server has never seen (R-APP-4). Like "Sign out on all devices", of which no device stays known.
+ * Everything of one user, named by id: for an account that may be taken over, where whoever got in holds a sign-in this
+ * server has never seen (R-APP-4). The user is one of this server's app, or any user where the settings give it all of
+ * them. Like "Sign out on all devices", of which no device stays known.
  */
 export function signOutUser(core: Core, caller: Caller, body: { user: string }): Answer {
   return core.db.tx(() => {
-    if (!core.db.get("SELECT 1 FROM app_users WHERE app = ? AND account_id = ?", caller.app.name, body.user)) return refusal("refused");
+    const account = accounts.get(core.db, body.user);
+    const mine = allUsers(caller) || !!core.db.get("SELECT 1 FROM app_users WHERE app = ? AND account_id = ?", caller.app.name, body.user);
+    if (!account || account.deletedAt !== null || !mine) return refusal("refused");
     core.sessions.endAccount(body.user, "ended-by-app");
     core.limits.forget(body.user, null);
     activity.write(core.db, { account: body.user, kind: "signed-out-by-app", by: "system", detail: caller.app.name });

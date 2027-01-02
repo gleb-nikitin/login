@@ -6718,7 +6718,7 @@
     "tags": [
      "A server elsewhere"
     ],
-    "summary": "Ends every session of a user who has signed in to this server's app, in every app: for an account that may be taken over.",
+    "summary": "Ends every session of a user who has signed in to this server's app (any user, where the settings give the server all users), in every app: for an account that may be taken over.",
     "x-rules": [
      "R-APP-4",
      "R-APP-5"
